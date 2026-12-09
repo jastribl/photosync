@@ -1,0 +1,36 @@
+body { font-family: -apple-system, "Segoe UI", sans-serif; margin: 0; color: #222; }
+header { padding: 12px 20px; border-bottom: 1px solid #ddd; }
+header h1 { font-size: 20px; margin: 0 0 4px; }
+header p { margin: 0; color: #666; }
+#layout { display: flex; align-items: flex-start; }
+#folders { width: 280px; flex-shrink: 0; padding: 12px; border-right: 1px solid #ddd; }
+#folders button { display: block; width: 100%; text-align: left; margin: 0 0 6px; padding: 8px 10px; border: 1px solid #ccc; border-radius: 6px; background: #fff; cursor: pointer; font-size: 14px; }
+#folders button:hover { background: #f2f6ff; }
+#folders button.current { border-color: #2563eb; background: #eaf1fe; }
+#folders button .status { display: block; font-size: 12px; color: #666; }
+#folders button.done .status { color: #15803d; }
+#detail { flex: 1; padding: 16px 20px; min-width: 0; }
+#detail h2 { margin-top: 0; }
+.hint { color: #666; }
+.error { color: #b91c1c; }
+.cluster { border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin-bottom: 16px; }
+.cluster h3 { margin: 0 0 8px; font-size: 15px; }
+.photos { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.photos figure { margin: 0; width: 160px; }
+.photos img { width: 160px; height: 120px; object-fit: cover; border-radius: 4px; background: #eee; display: block; }
+.photos figcaption { font-size: 11px; color: #666; word-break: break-all; }
+.candidates { list-style: none; padding: 0; margin: 0 0 8px; }
+.candidates li { margin-bottom: 6px; }
+.candidates button { width: 100%; text-align: left; padding: 8px 10px; border: 1px solid #ccc; border-radius: 6px; background: #fff; cursor: pointer; font-size: 14px; }
+.candidates button:hover { background: #f2f6ff; }
+.candidates button.picked { border-color: #2563eb; background: #eaf1fe; }
+.candidates .meta { display: block; font-size: 12px; color: #666; }
+.cluster-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.cluster-actions input[type="text"] { flex: 1; min-width: 180px; padding: 7px 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; }
+button { padding: 8px 12px; border: 1px solid #ccc; border-radius: 6px; background: #fff; cursor: pointer; font-size: 14px; }
+button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+button:disabled { opacity: 0.5; cursor: default; }
+.proposed { background: #f6f6f6; border-radius: 8px; padding: 12px; margin-top: 8px; }
+.proposed code { font-size: 15px; }
+.folder-actions { display: flex; gap: 8px; margin-top: 12px; }
+#done { padding: 20px; }

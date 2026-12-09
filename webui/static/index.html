@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Suggest folder names</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>Suggest folder names</h1>
+  <p id="progress"></p>
+</header>
+<div id="layout">
+  <nav id="folders" aria-label="Folders"></nav>
+  <main id="detail">
+    <p class="hint">Pick a folder on the left to start naming it.</p>
+  </main>
+</div>
+<div id="done" hidden>
+  <h2>All done</h2>
+  <p id="summary"></p>
+  <p>Stop the server with Ctrl-C in the terminal when you're finished.</p>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>

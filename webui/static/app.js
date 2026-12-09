@@ -1,0 +1,263 @@
+// Suggestnames web UI: plain JS, no build step. The server holds the
+// state; this page just renders it and posts picks back.
+(function () {
+  "use strict";
+
+  var currentId = null;
+  var currentDetail = null;
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = text;
+    return n;
+  }
+
+  function api(path, options) {
+    return fetch(path, options).then(function (resp) {
+      return resp.json().then(function (body) {
+        if (!resp.ok) throw new Error(body.error || ("request failed: " + resp.status));
+        return body;
+      });
+    });
+  }
+
+  function doneCount(folders) {
+    return folders.filter(function (f) { return f.status !== "pending"; }).length;
+  }
+
+  function loadState() {
+    return api("/api/state").then(function (state) {
+      renderFolders(state.folders);
+      var done = doneCount(state.folders);
+      document.getElementById("progress").textContent =
+        done + " of " + state.folders.length + " folders done";
+      var doneBox = document.getElementById("done");
+      if (state.folders.length > 0 && done === state.folders.length) {
+        var renamed = state.folders.filter(function (f) { return f.status === "renamed"; }).length;
+        var skipped = state.folders.filter(function (f) { return f.status === "skipped"; }).length;
+        var noGps = state.folders.filter(function (f) { return f.status === "no-gps"; }).length;
+        var empty = state.folders.filter(function (f) { return f.status === "empty"; }).length;
+        document.getElementById("summary").textContent =
+          renamed + " renamed, " + skipped + " skipped, " + noGps + " with no GPS, " + empty + " empty.";
+        doneBox.hidden = false;
+      } else {
+        doneBox.hidden = true;
+      }
+      return state;
+    });
+  }
+
+  function renderFolders(folders) {
+    var nav = document.getElementById("folders");
+    nav.innerHTML = "";
+    folders.forEach(function (f) {
+      var b = el("button", f.status !== "pending" ? "done" : "");
+      if (f.id === currentId) b.classList.add("current");
+      b.textContent = f.name;
+      b.appendChild(el("span", "status", statusLabel(f.status)));
+      b.addEventListener("click", function () { openFolder(f.id); });
+      nav.appendChild(b);
+    });
+  }
+
+  function statusLabel(status) {
+    switch (status) {
+      case "renamed": return "renamed";
+      case "skipped": return "skipped";
+      case "no-gps": return "no GPS in photos";
+      case "empty": return "no photos";
+      case "unchanged": return "name already right";
+      default: return "to do";
+    }
+  }
+
+  function openFolder(id) {
+    currentId = id;
+    return api("/api/folders/" + id).then(function (detail) {
+      currentDetail = detail;
+      renderDetail(detail);
+      return loadState();
+    }).catch(function (err) {
+      showError(err.message);
+    });
+  }
+
+  function showError(msg) {
+    var detail = document.getElementById("detail");
+    var p = el("p", "error", msg);
+    detail.prepend(p);
+    setTimeout(function () { p.remove(); }, 8000);
+  }
+
+  function renderDetail(d) {
+    var detail = document.getElementById("detail");
+    detail.innerHTML = "";
+    detail.appendChild(el("h2", null, d.name));
+    if (d.loadErr) {
+      detail.appendChild(el("p", "error", "Could not load this folder: " + d.loadErr));
+      return;
+    }
+    if (d.status === "no-gps") {
+      detail.appendChild(el("p", null, "No photo in this folder has GPS data, so there is nothing to look up. Skipped."));
+      return;
+    }
+    if (d.status === "empty") {
+      detail.appendChild(el("p", null, "This folder has no photos. Skipped."));
+      return;
+    }
+    if (d.status !== "pending") {
+      detail.appendChild(el("p", null, "This folder is " + statusLabel(d.status) + "."));
+      return;
+    }
+    d.clusters.forEach(function (cluster) {
+      detail.appendChild(renderCluster(d, cluster));
+    });
+
+    var box = el("div", "proposed");
+    box.appendChild(el("label", null, "Folder name:"));
+    var input = el("input");
+    input.type = "text";
+    input.id = "proposed-name";
+    input.value = d.proposedName || d.date + " - ";
+    input.style.width = "100%";
+    input.style.boxSizing = "border-box";
+    input.style.padding = "7px 8px";
+    input.style.fontSize = "15px";
+    input.style.margin = "6px 0";
+    box.appendChild(input);
+    box.appendChild(el("p", "hint", "Edit the name if you like — fix a typo, add a place the search missed, drop one you don't want. It must still start with " + d.date + ", and names over 255 bytes are shortened."));
+    var actions = el("div", "folder-actions");
+    var confirm = el("button", "primary", "Confirm rename");
+    confirm.disabled = !d.proposedName;
+    confirm.addEventListener("click", function () {
+      confirmRename(d.id, input.value);
+    });
+    var skip = el("button", null, "Skip this folder");
+    skip.addEventListener("click", function () { skipFolder(d.id); });
+    actions.appendChild(confirm);
+    actions.appendChild(skip);
+    box.appendChild(actions);
+    detail.appendChild(box);
+  }
+
+  function renderCluster(d, cluster) {
+    var div = el("div", "cluster");
+    var start = new Date(cluster.start);
+    var end = new Date(cluster.end);
+    var title = "Stop " + (cluster.index + 1) + " of " + d.clusters.length + " — " +
+      cluster.photos.length + " photo" + (cluster.photos.length === 1 ? "" : "s") + ", " +
+      fmtTime(start) + "–" + fmtTime(end);
+    div.appendChild(el("h3", null, title));
+
+    var strip = el("div", "photos");
+    cluster.photos.forEach(function (photo) {
+      var fig = el("figure");
+      var img = document.createElement("img");
+      img.src = photo.thumb;
+      img.alt = photo.name;
+      img.loading = "lazy";
+      fig.appendChild(img);
+      fig.appendChild(el("figcaption", null, photo.name + " · " + fmtTime(new Date(photo.taken))));
+      strip.appendChild(fig);
+    });
+    div.appendChild(strip);
+
+    var pick = d.picks[cluster.index] || { mode: "none" };
+    if (cluster.lookupErr) {
+      div.appendChild(el("p", "error", "Places lookup failed: " + cluster.lookupErr));
+    } else if (cluster.candidates.length === 0) {
+      div.appendChild(el("p", null, "No places found nearby."));
+    } else {
+      var ul = el("ul", "candidates");
+      cluster.candidates.forEach(function (cand, i) {
+        var li = document.createElement("li");
+        var b = el("button", pick.mode === "place" && pick.name === cand.name ? "picked" : "");
+        b.textContent = cand.name;
+        var meta = el("span", "meta", cand.type + " · " + cand.distanceM + " m · " + cand.address);
+        b.appendChild(meta);
+        b.addEventListener("click", function () {
+          postPick(d.id, cluster.index, { mode: "place", placeIndex: i });
+        });
+        li.appendChild(b);
+        ul.appendChild(li);
+      });
+      div.appendChild(ul);
+    }
+
+    var actions = el("div", "cluster-actions");
+    var custom = el("input");
+    custom.type = "text";
+    custom.placeholder = "Or type a place name…";
+    custom.value = pick.mode === "custom" ? pick.name : "";
+    var customBtn = el("button", null, "Use this name");
+    customBtn.addEventListener("click", function () {
+      if (!custom.value.trim()) { showError("Type a name first."); return; }
+      postPick(d.id, cluster.index, { mode: "custom", name: custom.value.trim() });
+    });
+    var noneBtn = el("button", null, pick.mode === "skip" ? "✓ None for this stop" : "None for this stop");
+    noneBtn.addEventListener("click", function () {
+      postPick(d.id, cluster.index, { mode: "skip" });
+    });
+    actions.appendChild(custom);
+    actions.appendChild(customBtn);
+    actions.appendChild(noneBtn);
+    div.appendChild(actions);
+    return div;
+  }
+
+  function fmtTime(d) {
+    return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+  }
+
+  function postPick(folderId, clusterIndex, body) {
+    body.cluster = clusterIndex;
+    api("/api/folders/" + folderId + "/pick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    }).then(function (detail) {
+      currentDetail = detail;
+      renderDetail(detail);
+    }).catch(function (err) {
+      showError(err.message);
+    });
+  }
+
+  function confirmRename(folderId, editedName) {
+    api("/api/folders/" + folderId + "/confirm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: editedName })
+    }).then(function (result) {
+      if (result.truncated) {
+        showError("That name was over 255 bytes, so it was shortened to: " + result.newName);
+      }
+      return loadState().then(function (state) {
+        var next = state.folders.find(function (f) { return f.status === "pending"; });
+        if (next) return openFolder(next.id);
+        document.getElementById("detail").innerHTML = "";
+        document.getElementById("detail").appendChild(el("p", "hint", "Renamed to “" + result.newName + "”."));
+      });
+    }).catch(function (err) {
+      showError(err.message);
+    });
+  }
+
+  function skipFolder(folderId) {
+    api("/api/folders/" + folderId + "/skip", { method: "POST" }).then(function () {
+      return loadState().then(function (state) {
+        var next = state.folders.find(function (f) { return f.status === "pending"; });
+        if (next) return openFolder(next.id);
+        document.getElementById("detail").innerHTML = "";
+      });
+    }).catch(function (err) {
+      showError(err.message);
+    });
+  }
+
+  loadState().catch(function (err) {
+    document.getElementById("detail").innerHTML = "";
+    document.getElementById("detail").appendChild(el("p", "error", "Could not reach the server: " + err.message));
+  });
+})();
