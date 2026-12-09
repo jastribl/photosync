@@ -195,7 +195,9 @@
           (pick.mode === "edited" && pick.place === cand.name);
         var b = el("button", isPicked ? "picked" : "");
         b.textContent = cand.name;
-        var meta = el("span", "meta", cand.type + " · " + cand.distanceM + " m · " + cand.address);
+        var meta = el("span", "meta");
+        meta.appendChild(el("span", "type-badge", cand.type));
+        meta.appendChild(document.createTextNode(cand.distanceM + " m · " + cand.address));
         b.appendChild(meta);
         b.addEventListener("click", function () {
           cancelScheduledPick();
