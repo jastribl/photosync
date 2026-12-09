@@ -191,6 +191,19 @@
       div.appendChild(ul);
     }
 
+    var countBox = el("div", "count-control");
+    countBox.appendChild(el("span", "hint", "Places shown: "));
+    [5, 10, 20].forEach(function (n) {
+      var b = el("button", (cluster.resultCount || 5) === n ? "active" : "", String(n));
+      if ((cluster.resultCount || 5) === n) b.disabled = true;
+      b.addEventListener("click", function () {
+        postResearch(d.id, cluster.index, n);
+      });
+      countBox.appendChild(b);
+    });
+    countBox.appendChild(el("span", "hint", " — re-searches this stop with more options."));
+    div.appendChild(countBox);
+
     var actions = el("div", "cluster-actions");
     var custom = el("input");
     custom.type = "text";
@@ -222,6 +235,19 @@
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body)
+    }).then(function (detail) {
+      currentDetail = detail;
+      renderDetail(detail);
+    }).catch(function (err) {
+      showError(err.message);
+    });
+  }
+
+  function postResearch(folderId, clusterIndex, count) {
+    api("/api/folders/" + folderId + "/research", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cluster: clusterIndex, count: count })
     }).then(function (detail) {
       currentDetail = detail;
       renderDetail(detail);

@@ -24,9 +24,9 @@ type countingClient struct {
 	calls int
 }
 
-func (c *countingClient) SearchNearby(ctx context.Context, lat, lng, radiusM float64) ([]suggest.Place, error) {
+func (c *countingClient) SearchNearby(ctx context.Context, lat, lng, radiusM float64, maxResults int) ([]suggest.Place, error) {
 	c.calls++
-	return c.inner.SearchNearby(ctx, lat, lng, radiusM)
+	return c.inner.SearchNearby(ctx, lat, lng, radiusM, maxResults)
 }
 
 // fixtureRoot builds a root dir with two date folders (two clusters
@@ -147,8 +147,8 @@ func TestFolderLoadIsLazyAndOnce(t *testing.T) {
 	}
 	first := clusters[0].(map[string]any)
 	candidates, ok := first["candidates"].([]any)
-	if !ok || len(candidates) != 3 {
-		t.Fatalf("candidates = %v, want the 3 stub places", first["candidates"])
+	if !ok || len(candidates) != suggest.DefaultMaxResults {
+		t.Fatalf("candidates = %v, want the %d stub places", first["candidates"], suggest.DefaultMaxResults)
 	}
 	if name := candidates[0].(map[string]any)["name"]; name != "Stub Restaurant" {
 		t.Errorf("first candidate = %v, want Stub Restaurant", name)
@@ -420,12 +420,54 @@ type emptyMiddleClient struct {
 	emptyCall int // which call (1-based) returns zero results
 }
 
-func (c *emptyMiddleClient) SearchNearby(ctx context.Context, lat, lng, radiusM float64) ([]suggest.Place, error) {
+func (c *emptyMiddleClient) SearchNearby(ctx context.Context, lat, lng, radiusM float64, maxResults int) ([]suggest.Place, error) {
 	c.calls++
 	if c.calls == c.emptyCall {
 		return []suggest.Place{}, nil
 	}
-	return suggest.NewStubClient().SearchNearby(ctx, lat, lng, radiusM)
+	return suggest.NewStubClient().SearchNearby(ctx, lat, lng, radiusM, maxResults)
+}
+
+func TestResearchWithMoreResults(t *testing.T) {
+	root, places := fixtureRoot(t)
+	s := newTestServer(t, root, places)
+	status, body := getJSON(t, s, "/api/folders/0")
+	if status != http.StatusOK {
+		t.Fatalf("folder status = %d", status)
+	}
+	clusters := body["clusters"].([]any)
+	if got := clusters[0].(map[string]any)["resultCount"]; got != float64(5) {
+		t.Fatalf("resultCount = %v, want 5 by default", got)
+	}
+	if places.calls != 2 {
+		t.Fatalf("calls = %d after open, want 2", places.calls)
+	}
+	// Re-search the first cluster with 10: more candidates come back.
+	status, body = postJSON(t, s, "/api/folders/0/research", `{"cluster":0,"count":10}`)
+	if status != http.StatusOK {
+		t.Fatalf("research status = %d: %v", status, body)
+	}
+	clusters = body["clusters"].([]any)
+	first := clusters[0].(map[string]any)
+	if got := first["resultCount"]; got != float64(10) {
+		t.Errorf("resultCount = %v, want 10 after re-search", got)
+	}
+	if got := len(first["candidates"].([]any)); got != 10 {
+		t.Errorf("candidates = %d, want 10 after re-search", got)
+	}
+	if places.calls != 3 {
+		t.Errorf("calls = %d, want 3 — the re-search is one more call", places.calls)
+	}
+	// The other cluster is untouched.
+	if got := clusters[1].(map[string]any)["resultCount"]; got != float64(5) {
+		t.Errorf("second cluster resultCount = %v, want still 5", got)
+	}
+	// Invalid counts are rejected.
+	for _, bad := range []string{`{"cluster":0,"count":0}`, `{"cluster":0,"count":25}`, `{"cluster":9,"count":10}`} {
+		if status, _ := postJSON(t, s, "/api/folders/0/research", bad); status != http.StatusBadRequest {
+			t.Errorf("research %s: status = %d, want 400", bad, status)
+		}
+	}
 }
 
 func TestZeroResultClusterDoesNotNullTheFolder(t *testing.T) {

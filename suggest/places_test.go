@@ -48,7 +48,7 @@ func TestRESTClientRequestShapeAndParsing(t *testing.T) {
 	defer server.Close()
 
 	client := &restClient{apiKey: "test-key", httpClient: server.Client(), baseURL: server.URL}
-	places, err := client.SearchNearby(context.Background(), 41.0082, 28.9784, 200)
+	places, err := client.SearchNearby(context.Background(), 41.0082, 28.9784, 200, 5)
 	if err != nil {
 		t.Fatalf("SearchNearby: %v", err)
 	}
@@ -72,6 +72,14 @@ func TestRESTClientRequestShapeAndParsing(t *testing.T) {
 	}
 	if gotBody.MaxResultCount != 5 {
 		t.Errorf("maxResultCount = %d, want 5", gotBody.MaxResultCount)
+	}
+	// A larger count is passed through untouched, so the web UI can
+	// re-search a cluster with more options.
+	if _, err := client.SearchNearby(context.Background(), 41.0082, 28.9784, 200, 10); err != nil {
+		t.Fatalf("SearchNearby with 10: %v", err)
+	}
+	if gotBody.MaxResultCount != 10 {
+		t.Errorf("maxResultCount = %d, want 10", gotBody.MaxResultCount)
 	}
 	if gotBody.RankPreference != "DISTANCE" {
 		t.Errorf("rankPreference = %q, want DISTANCE", gotBody.RankPreference)
@@ -107,7 +115,7 @@ func TestRESTClientNonOK(t *testing.T) {
 	defer server.Close()
 
 	client := &restClient{apiKey: "bad-key", httpClient: server.Client(), baseURL: server.URL}
-	_, err := client.SearchNearby(context.Background(), 41.0, 28.9, 200)
+	_, err := client.SearchNearby(context.Background(), 41.0, 28.9, 200, 5)
 	if err == nil {
 		t.Fatal("expected an error for HTTP 400")
 	}
@@ -133,7 +141,7 @@ func TestRESTClientForcesHTTP11(t *testing.T) {
 }
 
 func TestStubClient(t *testing.T) {
-	places, err := NewStubClient().SearchNearby(context.Background(), 41.0082, 28.9784, 200)
+	places, err := NewStubClient().SearchNearby(context.Background(), 41.0082, 28.9784, 200, 3)
 	if err != nil {
 		t.Fatalf("stub SearchNearby: %v", err)
 	}
@@ -147,5 +155,17 @@ func TestStubClient(t *testing.T) {
 		if d := haversineM(41.0082, 28.9784, p.Lat, p.Long); d > 500 {
 			t.Errorf("stub place %q is %v m from the centroid, want it nearby", p.Name, d)
 		}
+	}
+	// A larger count returns more canned places, nearest first, so
+	// the web UI's "show more" control works offline too.
+	more, err := NewStubClient().SearchNearby(context.Background(), 41.0082, 28.9784, 200, 10)
+	if err != nil {
+		t.Fatalf("stub SearchNearby with 10: %v", err)
+	}
+	if len(more) != 10 {
+		t.Fatalf("expected 10 stub places, got %d", len(more))
+	}
+	if more[0].Name != "Stub Restaurant" || more[9].Name == "" {
+		t.Errorf("stub places with 10 = %v", more)
 	}
 }

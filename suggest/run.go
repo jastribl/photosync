@@ -146,7 +146,7 @@ func processFolder(cfg Config, reader *bufio.Reader, stdout io.Writer, folderPat
 // picked place name, or "" if the cluster is skipped. An API error is
 // not fatal: the cluster is skipped with a note and the run continues.
 func pickForCluster(cfg Config, reader *bufio.Reader, stdout io.Writer, folderName string, index, total int, cluster Cluster) (string, error) {
-	places, err := cfg.Places.SearchNearby(context.Background(), cluster.CenterLat, cluster.CenterLong, cfg.RadiusM)
+	places, err := cfg.Places.SearchNearby(context.Background(), cluster.CenterLat, cluster.CenterLong, cfg.RadiusM, DefaultMaxResults)
 	if err != nil {
 		fmt.Fprintf(stdout, "Cluster %d/%d in '%s': places lookup failed (%v), skipping cluster\n", index, total, folderName, err)
 		return "", nil

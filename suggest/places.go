@@ -26,8 +26,11 @@ type Place struct {
 // PlacesClient is the one call suggestnames needs: the places near a
 // point. The interface keeps the real API and the offline stub
 // interchangeable, and lets tests drive the flow without a network.
+// maxResults caps how many candidates come back; the CLI always uses
+// DefaultMaxResults, while the web UI lets the user re-search a
+// cluster with more when the place is not in the first few.
 type PlacesClient interface {
-	SearchNearby(ctx context.Context, lat, lng, radiusM float64) ([]Place, error)
+	SearchNearby(ctx context.Context, lat, lng, radiusM float64, maxResults int) ([]Place, error)
 }
 
 // nearbySearchTypes is what a day's stops are: somewhere to eat, or
@@ -50,9 +53,14 @@ const proFieldMask = "places.id,places.displayName,places.formattedAddress,place
 
 const (
 	placesBaseURL  = "https://places.googleapis.com"
-	maxResults     = 5
 	searchEndpoint = "/v1/places:searchNearby"
 )
+
+// DefaultMaxResults is how many candidates a Nearby Search returns
+// unless the caller asks for more. A search costs the same per call
+// regardless of result count, so asking for more is free — it just
+// returns a longer shortlist.
+const DefaultMaxResults = 5
 
 // restClient talks to the Places API (New) over plain REST: one POST per
 // call, API key in a header, no SDK and no new dependencies.
@@ -117,7 +125,7 @@ type nearbySearchResponse struct {
 	} `json:"places"`
 }
 
-func (c *restClient) SearchNearby(ctx context.Context, lat, lng, radiusM float64) ([]Place, error) {
+func (c *restClient) SearchNearby(ctx context.Context, lat, lng, radiusM float64, maxResults int) ([]Place, error) {
 	var req nearbySearchRequest
 	req.IncludedTypes = nearbySearchTypes
 	req.MaxResultCount = maxResults
@@ -172,17 +180,68 @@ func (c *restClient) SearchNearby(ctx context.Context, lat, lng, radiusM float64
 // stubClient returns canned places near the requested point, with no
 // network. It exists so the tool and its tests can run end to end
 // offline (--stub); the places are fixed, only their positions move with
-// the requested centroid.
+// the requested centroid. It honors maxResults up to the size of its
+// canned list, so the web UI's "show more" control can be exercised
+// offline too.
 type stubClient struct{}
 
 // NewStubClient returns a PlacesClient that answers every search with
-// three canned places near the requested point.
+// canned places near the requested point.
 func NewStubClient() PlacesClient { return &stubClient{} }
 
-func (s *stubClient) SearchNearby(ctx context.Context, lat, lng, radiusM float64) ([]Place, error) {
-	return []Place{
-		{ID: "stub-1", Name: "Stub Restaurant", Address: "1 Stub Street", PrimaryType: "restaurant", Types: []string{"restaurant", "food"}, Lat: lat + 0.0004, Long: lng},
-		{ID: "stub-2", Name: "Stub Cafe", Address: "2 Stub Street", PrimaryType: "cafe", Types: []string{"cafe", "food"}, Lat: lat, Long: lng + 0.0011},
-		{ID: "stub-3", Name: "Stub Park", Address: "3 Stub Street", PrimaryType: "park", Types: []string{"park", "tourist_attraction"}, Lat: lat - 0.002, Long: lng},
-	}, nil
+// stubPlaces is the canned shortlist, nearest first. The first three
+// keep their long-standing names; the rest are filler so a larger
+// maxResults actually returns more.
+var stubPlaces = []struct {
+	name string
+	kind string
+}{
+	{"Stub Restaurant", "restaurant"},
+	{"Stub Cafe", "cafe"},
+	{"Stub Park", "park"},
+	{"Stub Bakery", "bakery"},
+	{"Stub Museum", "museum"},
+	{"Stub Trailhead", "hiking_area"},
+	{"Stub Bar", "bar"},
+	{"Stub Bookstore", "book_store"},
+	{"Stub Viewpoint", "tourist_attraction"},
+	{"Stub Market", "supermarket"},
+	{"Stub Diner", "restaurant"},
+	{"Stub Coffee House", "cafe"},
+	{"Stub Garden", "park"},
+	{"Stub Gallery", "art_gallery"},
+	{"Stub Deli", "restaurant"},
+	{"Stub Tea House", "cafe"},
+	{"Stub Beach", "tourist_attraction"},
+	{"Stub Library", "library"},
+	{"Stub Pizzeria", "restaurant"},
+	{"Stub Brewery", "bar"},
+}
+
+func (s *stubClient) SearchNearby(ctx context.Context, lat, lng, radiusM float64, maxResults int) ([]Place, error) {
+	if maxResults < 0 {
+		maxResults = 0
+	}
+	if maxResults > len(stubPlaces) {
+		maxResults = len(stubPlaces)
+	}
+	places := make([]Place, 0, maxResults)
+	for i := 0; i < maxResults; i++ {
+		// Spread the filler around the centroid so distances differ.
+		dLat := 0.0004 * float64((i%5)+1)
+		dLng := 0.0011 * float64((i%3)+1)
+		if i%2 == 1 {
+			dLat = -dLat
+		}
+		places = append(places, Place{
+			ID:          fmt.Sprintf("stub-%d", i+1),
+			Name:        stubPlaces[i].name,
+			Address:     fmt.Sprintf("%d Stub Street", i+1),
+			PrimaryType: stubPlaces[i].kind,
+			Types:       []string{stubPlaces[i].kind, "food"},
+			Lat:         lat + dLat,
+			Long:        lng + dLng,
+		})
+	}
+	return places, nil
 }

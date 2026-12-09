@@ -94,14 +94,20 @@ type folderState struct {
 }
 
 // clusterView is one cluster as the UI shows it: its photos and the
-// Places candidates near it, in time order.
+// Places candidates near it, in time order. ResultCount is how many
+// candidates the last search asked for, so the UI can offer to
+// re-search with more.
 type clusterView struct {
-	Index      int         `json:"index"`
-	Start      time.Time   `json:"start"`
-	End        time.Time   `json:"end"`
-	Photos     []photoView `json:"photos"`
-	Candidates []placeView `json:"candidates"`
-	LookupErr  string      `json:"lookupErr,omitempty"`
+	Index       int         `json:"index"`
+	Start       time.Time   `json:"start"`
+	End         time.Time   `json:"end"`
+	Photos      []photoView `json:"photos"`
+	Candidates  []placeView `json:"candidates"`
+	ResultCount int         `json:"resultCount"`
+	LookupErr   string      `json:"lookupErr,omitempty"`
+
+	centerLat  float64
+	centerLong float64
 }
 
 type photoView struct {
@@ -184,6 +190,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("GET /api/folders/{id}", s.handleFolder)
 	s.mux.HandleFunc("POST /api/folders/{id}/pick", s.handlePick)
+	s.mux.HandleFunc("POST /api/folders/{id}/research", s.handleResearch)
 	s.mux.HandleFunc("POST /api/folders/{id}/confirm", s.handleConfirm)
 	s.mux.HandleFunc("POST /api/folders/{id}/skip", s.handleSkip)
 	s.mux.HandleFunc("GET /api/thumb/{id}/{file}", s.handleThumb)
@@ -291,6 +298,8 @@ func (s *Server) loadFolderLocked(f *folderState) {
 			// third having zero Nearby Search results).
 			Photos:     []photoView{},
 			Candidates: []placeView{},
+			centerLat:  cluster.CenterLat,
+			centerLong: cluster.CenterLong,
 		}
 		for _, p := range cluster.Photos {
 			view.Photos = append(view.Photos, photoView{
@@ -299,25 +308,38 @@ func (s *Server) loadFolderLocked(f *folderState) {
 				Thumb: fmt.Sprintf("/api/thumb/%d/%s", f.id, url.PathEscape(p.Name)),
 			})
 		}
-		places, err := s.cfg.Places.SearchNearby(context.Background(), cluster.CenterLat, cluster.CenterLong, s.cfg.RadiusM)
-		if err != nil {
-			view.LookupErr = err.Error()
-		} else {
-			for _, place := range places {
-				kind := place.PrimaryType
-				if kind == "" && len(place.Types) > 0 {
-					kind = place.Types[0]
-				}
-				view.Candidates = append(view.Candidates, placeView{
-					Name:      place.Name,
-					Type:      kind,
-					DistanceM: int(haversineM(cluster.CenterLat, cluster.CenterLong, place.Lat, place.Long) + 0.5),
-					Address:   place.Address,
-				})
-			}
-		}
+		s.searchClusterLocked(&view, suggest.DefaultMaxResults)
 		f.clusters = append(f.clusters, view)
 	}
+}
+
+// searchClusterLocked runs one Nearby Search for a cluster and fills
+// in its candidates. count caps how many results come back; the API
+// charges per call regardless of count, so re-searching with more
+// costs nothing extra. A fresh empty list (never nil) is installed
+// first, so a failed or empty search still leaves the cluster
+// renderable.
+func (s *Server) searchClusterLocked(view *clusterView, count int) {
+	places, err := s.cfg.Places.SearchNearby(context.Background(), view.centerLat, view.centerLong, s.cfg.RadiusM, count)
+	view.Candidates = []placeView{}
+	view.LookupErr = ""
+	if err != nil {
+		view.LookupErr = err.Error()
+		return
+	}
+	for _, place := range places {
+		kind := place.PrimaryType
+		if kind == "" && len(place.Types) > 0 {
+			kind = place.Types[0]
+		}
+		view.Candidates = append(view.Candidates, placeView{
+			Name:      place.Name,
+			Type:      kind,
+			DistanceM: int(haversineM(view.centerLat, view.centerLong, place.Lat, place.Long) + 0.5),
+			Address:   place.Address,
+		})
+	}
+	view.ResultCount = count
 }
 
 func (s *Server) detailLocked(f *folderState) folderDetail {
@@ -421,6 +443,44 @@ func (s *Server) handlePick(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown pick mode"})
 		return
 	}
+	writeJSON(w, http.StatusOK, s.detailLocked(f))
+}
+
+type researchRequest struct {
+	Cluster int `json:"cluster"`
+	Count   int `json:"count"`
+}
+
+// handleResearch re-runs the Nearby Search for one cluster with a
+// larger result count, when the place the user wants is not in the
+// first few candidates. It is an explicit user action, so it may call
+// Places again even though folder loading is otherwise once-only.
+func (s *Server) handleResearch(w http.ResponseWriter, r *http.Request) {
+	f, ok := s.folderFromRequest(w, r)
+	if !ok {
+		return
+	}
+	var req researchRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request: " + err.Error()})
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f.status != statusPending {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "folder is already " + f.status})
+		return
+	}
+	s.loadFolderLocked(f)
+	if req.Cluster < 0 || req.Cluster >= len(f.clusters) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no such cluster"})
+		return
+	}
+	if req.Count < 1 || req.Count > 20 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "count must be between 1 and 20"})
+		return
+	}
+	s.searchClusterLocked(&f.clusters[req.Cluster], req.Count)
 	writeJSON(w, http.StatusOK, s.detailLocked(f))
 }
 
