@@ -185,7 +185,13 @@
         var meta = el("span", "meta", cand.type + " · " + cand.distanceM + " m · " + cand.address);
         b.appendChild(meta);
         b.addEventListener("click", function () {
-          postPick(d.id, cluster.index, { mode: "place", placeIndex: i });
+          cancelScheduledPick();
+          if (isPicked) {
+            // Clicking the selected candidate again deselects it.
+            postPick(d.id, cluster.index, { mode: "skip" });
+          } else {
+            postPick(d.id, cluster.index, { mode: "place", placeIndex: i });
+          }
         });
         li.appendChild(b);
         if (isPicked) {
@@ -194,16 +200,21 @@
           // "Dumpling Kitchen" is a small edit, not a retype.
           var edit = el("input", "edit-pick");
           edit.type = "text";
+          edit.id = "edit-" + cluster.index;
           edit.value = pick.name;
           edit.setAttribute("aria-label", "Edit the picked name");
-          edit.addEventListener("change", function () {
+          edit.addEventListener("input", function () {
             var value = edit.value.trim();
-            if (!value) { showError("Type a name first."); edit.value = pick.name; return; }
-            if (value === pick.name) return;
-            postPick(d.id, cluster.index, { mode: "edited", place: cand.name, name: value });
+            if (!value) {
+              // Clearing the edit removes the pick.
+              schedulePick(d.id, cluster.index, { mode: "skip" }, edit.id);
+            } else if (value !== pick.name) {
+              schedulePick(d.id, cluster.index, { mode: "edited", place: cand.name, name: value }, edit.id);
+            }
           });
+          edit.addEventListener("change", function () { flushScheduledPick(); });
           li.appendChild(edit);
-          li.appendChild(el("span", "hint", "Edit the name above — changes save when you click away or press Enter."));
+          li.appendChild(el("span", "hint", "Edit the name — it saves as you type; clearing it removes the pick."));
         }
         ul.appendChild(li);
       });
@@ -226,20 +237,22 @@
     var actions = el("div", "cluster-actions");
     var custom = el("input");
     custom.type = "text";
+    custom.id = "custom-" + cluster.index;
     custom.placeholder = "Or type a place name…";
     custom.value = pick.mode === "custom" ? pick.name : "";
-    var customBtn = el("button", null, "Use this name");
-    customBtn.addEventListener("click", function () {
-      if (!custom.value.trim()) { showError("Type a name first."); return; }
-      postPick(d.id, cluster.index, { mode: "custom", name: custom.value.trim() });
+    custom.setAttribute("aria-label", "Type a custom place name");
+    custom.addEventListener("input", function () {
+      var value = custom.value.trim();
+      if (!value) {
+        // Clearing the box removes the pick.
+        schedulePick(d.id, cluster.index, { mode: "skip" }, custom.id);
+      } else if (pick.mode !== "custom" || value !== pick.name) {
+        schedulePick(d.id, cluster.index, { mode: "custom", name: value }, custom.id);
+      }
     });
-    var noneBtn = el("button", null, pick.mode === "skip" ? "✓ None for this stop" : "None for this stop");
-    noneBtn.addEventListener("click", function () {
-      postPick(d.id, cluster.index, { mode: "skip" });
-    });
+    custom.addEventListener("change", function () { flushScheduledPick(); });
     actions.appendChild(custom);
-    actions.appendChild(customBtn);
-    actions.appendChild(noneBtn);
+    actions.appendChild(el("span", "hint", "Click a place to select it — click again to undo. Or just type a name: typing sets the pick, clearing it removes it."));
     div.appendChild(actions);
     return div;
   }
@@ -248,15 +261,59 @@
     return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
   }
 
-  function postPick(folderId, clusterIndex, body) {
+  // Live typing posts picks on a short debounce, so typing in a box
+  // is the pick without a separate button. The detail re-renders on
+  // every post, which would drop focus mid-word, so postPick restores
+  // it. Posts are sequenced: if a newer pick is sent while an older
+  // one is still in flight, the older response is ignored, so a fast
+  // type-then-click can't leave the UI showing a stale pick.
+  var pickSeq = 0;
+  var pickTimer = null;
+  var pendingPick = null;
+
+  function schedulePick(folderId, clusterIndex, body, focusId) {
+    pendingPick = { folderId: folderId, clusterIndex: clusterIndex, body: body, focusId: focusId };
+    if (pickTimer) clearTimeout(pickTimer);
+    pickTimer = setTimeout(function () {
+      pickTimer = null;
+      var p = pendingPick;
+      pendingPick = null;
+      if (p) postPick(p.folderId, p.clusterIndex, p.body, p.focusId);
+    }, 350);
+  }
+
+  function cancelScheduledPick() {
+    if (pickTimer) { clearTimeout(pickTimer); pickTimer = null; }
+    pendingPick = null;
+  }
+
+  function flushScheduledPick() {
+    if (!pendingPick) return;
+    var p = pendingPick;
+    cancelScheduledPick();
+    postPick(p.folderId, p.clusterIndex, p.body, p.focusId);
+  }
+
+  function postPick(folderId, clusterIndex, body, focusId) {
+    var seq = ++pickSeq;
     body.cluster = clusterIndex;
     api("/api/folders/" + folderId + "/pick", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body)
     }).then(function (detail) {
+      if (seq !== pickSeq) return; // superseded by a newer pick
       currentDetail = detail;
       renderDetail(detail);
+      if (focusId) {
+        var t = document.getElementById(focusId);
+        if (t) {
+          t.focus();
+          if (t.setSelectionRange) {
+            try { t.setSelectionRange(t.value.length, t.value.length); } catch (e) {}
+          }
+        }
+      }
     }).catch(function (err) {
       showError(err.message);
     });
