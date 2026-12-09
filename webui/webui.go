@@ -283,6 +283,14 @@ func (s *Server) loadFolderLocked(f *folderState) {
 			Index: i,
 			Start: cluster.Start,
 			End:   cluster.End,
+			// Initialize both lists empty, never nil: a Go nil slice
+			// encodes as JSON null, and the client reads .length on
+			// both — a null on one middle cluster threw mid-render
+			// and every cluster after it never rendered (Dec 2026:
+			// a 10-stop folder showed only its first 2 stops, the
+			// third having zero Nearby Search results).
+			Photos:     []photoView{},
+			Candidates: []placeView{},
 		}
 		for _, p := range cluster.Photos {
 			view.Photos = append(view.Photos, photoView{
@@ -316,6 +324,17 @@ func (s *Server) detailLocked(f *folderState) folderDetail {
 	clusters := f.clusters
 	if clusters == nil {
 		clusters = []clusterView{}
+	}
+	// Never hand the client a null list, whatever path built the
+	// cluster: the client reads .length on both, and one null aborts
+	// the whole folder's render.
+	for i := range clusters {
+		if clusters[i].Photos == nil {
+			clusters[i].Photos = []photoView{}
+		}
+		if clusters[i].Candidates == nil {
+			clusters[i].Candidates = []placeView{}
+		}
 	}
 	picks := f.picks
 	if picks == nil {

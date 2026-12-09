@@ -28,8 +28,9 @@
 
   function loadState() {
     return api("/api/state").then(function (state) {
-      renderFolders(state.folders);
-      var done = doneCount(state.folders);
+      var folders = state.folders || [];
+      renderFolders(folders);
+      var done = doneCount(folders);
       document.getElementById("progress").textContent =
         done + " of " + state.folders.length + " folders done";
       var doneBox = document.getElementById("done");
@@ -110,6 +111,7 @@
       detail.appendChild(el("p", null, "This folder is " + statusLabel(d.status) + "."));
       return;
     }
+    d.clusters = d.clusters || [];
     d.clusters.forEach(function (cluster) {
       detail.appendChild(renderCluster(d, cluster));
     });
@@ -143,15 +145,19 @@
 
   function renderCluster(d, cluster) {
     var div = el("div", "cluster");
+    // Defensive: the server now always sends arrays, but a null here
+    // used to throw on .length mid-folder and hide every later stop.
+    var photos = cluster.photos || [];
+    var candidates = cluster.candidates || [];
     var start = new Date(cluster.start);
     var end = new Date(cluster.end);
     var title = "Stop " + (cluster.index + 1) + " of " + d.clusters.length + " — " +
-      cluster.photos.length + " photo" + (cluster.photos.length === 1 ? "" : "s") + ", " +
+      photos.length + " photo" + (photos.length === 1 ? "" : "s") + ", " +
       fmtTime(start) + "–" + fmtTime(end);
     div.appendChild(el("h3", null, title));
 
     var strip = el("div", "photos");
-    cluster.photos.forEach(function (photo) {
+    photos.forEach(function (photo) {
       var fig = el("figure");
       var img = document.createElement("img");
       img.src = photo.thumb;
@@ -166,11 +172,11 @@
     var pick = d.picks[cluster.index] || { mode: "none" };
     if (cluster.lookupErr) {
       div.appendChild(el("p", "error", "Places lookup failed: " + cluster.lookupErr));
-    } else if (cluster.candidates.length === 0) {
+    } else if (candidates.length === 0) {
       div.appendChild(el("p", null, "No places found nearby."));
     } else {
       var ul = el("ul", "candidates");
-      cluster.candidates.forEach(function (cand, i) {
+      candidates.forEach(function (cand, i) {
         var li = document.createElement("li");
         var b = el("button", pick.mode === "place" && pick.name === cand.name ? "picked" : "");
         b.textContent = cand.name;

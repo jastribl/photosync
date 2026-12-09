@@ -409,3 +409,61 @@ func TestCleanupRemovesThumbDir(t *testing.T) {
 		t.Errorf("thumb dir still exists after Cleanup")
 	}
 }
+
+// emptyMiddleClient returns stub places for every cluster except one
+// (by call order), where it returns zero results — the shape a real
+// Nearby Search produces for a stop with nothing nearby. It reproduces
+// Justin's report: a folder with several clusters where a middle one
+// has no candidates at all.
+type emptyMiddleClient struct {
+	calls     int
+	emptyCall int // which call (1-based) returns zero results
+}
+
+func (c *emptyMiddleClient) SearchNearby(ctx context.Context, lat, lng, radiusM float64) ([]suggest.Place, error) {
+	c.calls++
+	if c.calls == c.emptyCall {
+		return []suggest.Place{}, nil
+	}
+	return suggest.NewStubClient().SearchNearby(ctx, lat, lng, radiusM)
+}
+
+func TestZeroResultClusterDoesNotNullTheFolder(t *testing.T) {
+	root := t.TempDir()
+	day := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	d := filepath.Join(root, "2026-12-01")
+	if err := os.Mkdir(d, 0755); err != nil {
+		t.Fatal(err)
+	}
+	// Three clusters, two hours apart: the middle one has no places.
+	testutil.WritePhoto(t, d, "a.jpg", 41.0082, 28.9784, day.Add(10*time.Hour))
+	testutil.WritePhoto(t, d, "b.jpg", 41.0082, 28.9784, day.Add(12*time.Hour))
+	testutil.WritePhoto(t, d, "c.jpg", 41.0082, 28.9784, day.Add(14*time.Hour))
+	s := newTestServer(t, root, &emptyMiddleClient{emptyCall: 2})
+
+	status, body := getJSON(t, s, "/api/folders/0")
+	if status != http.StatusOK {
+		t.Fatalf("folder status = %d: %v", status, body)
+	}
+	clusters, ok := body["clusters"].([]any)
+	if !ok || len(clusters) != 3 {
+		t.Fatalf("clusters = %v, want 3", body["clusters"])
+	}
+	for i, c := range clusters {
+		cl := c.(map[string]any)
+		// A JSON null decodes to a nil interface; an empty array
+		// decodes to a non-nil empty slice. The client reads
+		// .length on both, so null aborts the whole render loop
+		// and every cluster after the bad one never renders.
+		if cl["candidates"] == nil {
+			t.Errorf("cluster %d: candidates is null, want [] — a null aborts rendering of the rest of the folder", i)
+		}
+		if cl["photos"] == nil {
+			t.Errorf("cluster %d: photos is null, want []", i)
+		}
+	}
+	middle := clusters[1].(map[string]any)
+	if cands, ok := middle["candidates"].([]any); !ok || len(cands) != 0 {
+		t.Errorf("middle cluster candidates = %v, want an empty array", middle["candidates"])
+	}
+}
