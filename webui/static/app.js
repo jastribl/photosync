@@ -171,13 +171,17 @@
     var strip = el("div", "photos");
     photos.forEach(function (photo, i) {
       var fig = el("figure");
+      if (photo.isVideo) fig.className = "video";
       var img = document.createElement("img");
       img.src = photo.thumb;
       img.alt = photo.name;
       img.loading = "lazy";
       img.addEventListener("click", function () { openLightbox(photos, i); });
       fig.appendChild(img);
-      fig.appendChild(el("figcaption", null, photo.name + " · " + fmtTime(new Date(photo.taken))));
+      if (photo.isVideo) fig.appendChild(el("span", "play-badge", "▶"));
+      var caption = photo.name + " · " + fmtTime(new Date(photo.taken));
+      if (photo.isVideo && photo.durationSec) caption += " · " + fmtDuration(photo.durationSec);
+      fig.appendChild(el("figcaption", null, caption));
       strip.appendChild(fig);
     });
     div.appendChild(strip);
@@ -293,8 +297,8 @@
     var close = el("button", "lightbox-close", "×");
     close.setAttribute("aria-label", "Close");
     close.addEventListener("click", closeLightbox);
-    var img = document.createElement("img");
-    img.id = "lightbox-img";
+    var media = el("div", "lightbox-media");
+    media.id = "lightbox-media";
     var caption = el("p", "lightbox-caption");
     caption.id = "lightbox-caption";
     var prev = el("button", "lightbox-nav prev", "‹");
@@ -305,7 +309,7 @@
     next.addEventListener("click", function (e) { e.stopPropagation(); stepLightbox(1); });
     content.appendChild(close);
     content.appendChild(prev);
-    content.appendChild(img);
+    content.appendChild(media);
     content.appendChild(next);
     content.appendChild(caption);
     overlay.appendChild(content);
@@ -317,12 +321,32 @@
   function showLightboxPhoto() {
     if (!lightboxState) return;
     var photo = lightboxState.photos[lightboxState.index];
-    var img = document.getElementById("lightbox-img");
-    img.src = photo.thumb + "?size=large";
-    img.alt = photo.name;
+    var media = document.getElementById("lightbox-media");
+    media.innerHTML = "";
+    if (photo.isVideo && photo.video) {
+      var video = document.createElement("video");
+      video.src = photo.video;
+      video.poster = photo.thumb;
+      video.controls = true;
+      video.autoplay = true;
+      video.playsInline = true;
+      media.appendChild(video);
+    } else {
+      var img = document.createElement("img");
+      img.src = photo.thumb + "?size=large";
+      img.alt = photo.name;
+      media.appendChild(img);
+    }
+    var caption = photo.name + " · " + fmtTime(new Date(photo.taken));
+    if (photo.isVideo && photo.durationSec) caption += " · " + fmtDuration(photo.durationSec);
     document.getElementById("lightbox-caption").textContent =
-      photo.name + " · " + fmtTime(new Date(photo.taken)) +
-      " (" + (lightboxState.index + 1) + " of " + lightboxState.photos.length + ")";
+      caption + " (" + (lightboxState.index + 1) + " of " + lightboxState.photos.length + ")";
+  }
+
+  function fmtDuration(sec) {
+    var m = Math.floor(sec / 60);
+    var s = Math.floor(sec % 60);
+    return m + ":" + ("0" + s).slice(-2);
   }
 
   function stepLightbox(delta) {

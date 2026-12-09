@@ -14,6 +14,11 @@
 // root dir passed on the command line. Thumbnails are converted with
 // macOS `sips` when it exists; without it, JPEG/PNG files are served
 // directly and HEIC files get a placeholder tile, never an error.
+// Videos (.mov/.mp4) are clustered alongside photos — their own
+// creation time and GPS come from ffprobe when it is available — and
+// are made playable by remuxing to MP4 with ffmpeg, with a poster
+// frame for the grid. Without ffmpeg, videos still appear in their
+// clusters but show a placeholder tile and no player.
 package webui
 
 import (
@@ -34,6 +39,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jastribl/photosync/metadata"
 	"github.com/jastribl/photosync/suggest"
 )
 
@@ -75,12 +81,19 @@ type Server struct {
 	folders []*folderState
 	mux     *http.ServeMux
 
-	thumbDir string
-	hasSips  bool
+	thumbDir  string
+	hasSips   bool
+	hasFFmpeg bool
 	// convertImage turns src into a JPEG thumbnail at dst, at most
 	// sizePx on its longest side. It defaults to sips on macOS; tests
 	// replace it with a stub.
 	convertImage func(src, dst string, sizePx int) error
+	// convertVideo remuxes a video file into a browser-playable MP4
+	// at dst (stream copy, no re-encode). convertPoster extracts one
+	// frame as a JPEG poster at dst. Both default to ffmpeg; tests
+	// replace them with stubs.
+	convertVideo  func(src, dst string) error
+	convertPoster func(src, dst string) error
 }
 
 type folderState struct {
@@ -116,6 +129,12 @@ type photoView struct {
 	Name  string    `json:"name"`
 	Taken time.Time `json:"taken"`
 	Thumb string    `json:"thumb"`
+	// Videos only: IsVideo marks the file, Video is the playable MP4
+	// URL (empty when no playable version can be made), and
+	// DurationSec is the clip length in seconds.
+	IsVideo     bool    `json:"isVideo"`
+	Video       string  `json:"video,omitempty"`
+	DurationSec float64 `json:"durationSec,omitempty"`
 }
 
 type placeView struct {
@@ -154,6 +173,11 @@ func NewServer(cfg suggest.Config) (*Server, error) {
 	s.convertImage = convertWithSips
 	if _, err := exec.LookPath("sips"); err == nil {
 		s.hasSips = true
+	}
+	s.convertVideo = convertVideoWithFFmpeg
+	s.convertPoster = convertPosterWithFFmpeg
+	if _, err := exec.LookPath("ffmpeg"); err == nil {
+		s.hasFFmpeg = true
 	}
 	thumbDir, err := os.MkdirTemp("", "photosync-thumbs-*")
 	if err != nil {
@@ -200,6 +224,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/folders/{id}/confirm", s.handleConfirm)
 	s.mux.HandleFunc("POST /api/folders/{id}/skip", s.handleSkip)
 	s.mux.HandleFunc("GET /api/thumb/{id}/{file}", s.handleThumb)
+	s.mux.HandleFunc("GET /api/video/{id}/{file}", s.handleVideo)
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -308,11 +333,22 @@ func (s *Server) loadFolderLocked(f *folderState) {
 			centerLong: cluster.CenterLong,
 		}
 		for _, p := range cluster.Photos {
-			view.Photos = append(view.Photos, photoView{
+			pv := photoView{
 				Name:  p.Name,
 				Taken: p.Taken,
 				Thumb: fmt.Sprintf("/api/thumb/%d/%s", f.id, url.PathEscape(p.Name)),
-			})
+			}
+			if p.IsVideo {
+				pv.IsVideo = true
+				pv.DurationSec = p.Duration.Seconds()
+				// The video URL is only advertised when a playable
+				// version can be produced; otherwise the grid shows
+				// the poster (or placeholder) with no player.
+				if s.playableCodec(p.VideoCodec) {
+					pv.Video = fmt.Sprintf("/api/video/%d/%s", f.id, url.PathEscape(p.Name))
+				}
+			}
+			view.Photos = append(view.Photos, pv)
 		}
 		s.searchClusterLocked(&view, suggest.DefaultMaxResults)
 		f.clusters = append(f.clusters, view)
@@ -668,7 +704,17 @@ const (
 	largeSize = 1600
 )
 
-// handleThumb serves one photo as a thumbnail, or as a larger image
+// playableCodec reports whether a video with this codec can be made
+// playable in the browser: ffmpeg present, and a codec whose MP4
+// remux Chrome and Safari can play. H.264 plays everywhere; HEVC
+// remuxes to MP4 and plays in Safari and recent Chrome on Mac, but
+// may not play in other browsers — the file is served as-is and the
+// limitation is documented, not transcoded (transcoding a whole clip
+// on every open would be slow and fragile).
+func (s *Server) playableCodec(codec string) bool {
+	return s.hasFFmpeg && (codec == "h264" || codec == "hevc")
+}
+
 // for the lightbox when ?size=large is passed. Only files under the
 // root dir are ever served: the folder comes from the server's own
 // list (by id) and the filename must be a plain name with no path
@@ -723,6 +769,16 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s.servePlaceholder(w, "HEIC preview unavailable on this machine")
+	case ".mov", ".mp4":
+		// Videos show a poster frame from ffmpeg; without it, a
+		// clear placeholder tile — never an error.
+		if s.hasFFmpeg {
+			if poster, ok := s.convertedPoster(path, info); ok {
+				http.ServeFile(w, r, poster)
+				return
+			}
+		}
+		s.servePlaceholder(w, "Video preview unavailable on this machine")
 	default:
 		s.servePlaceholder(w, "No preview for this file")
 	}
@@ -750,6 +806,111 @@ func convertWithSips(src, dst string, sizePx int) error {
 	cmd := exec.Command("sips", "-s", "format", "jpeg", "-Z", strconv.Itoa(sizePx), src, "--out", dst)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("sips: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// convertedPoster returns the cached JPEG poster frame for a video,
+// extracting it first when the cache misses.
+func (s *Server) convertedPoster(path string, info os.FileInfo) (string, bool) {
+	sum := sha1.Sum([]byte(fmt.Sprintf("poster|%s|%d|%d", path, info.ModTime().UnixNano(), info.Size())))
+	poster := filepath.Join(s.thumbDir, hex.EncodeToString(sum[:])+".jpg")
+	if _, err := os.Stat(poster); err == nil {
+		return poster, true
+	}
+	if err := s.convertPoster(path, poster); err != nil {
+		return "", false
+	}
+	return poster, true
+}
+
+// convertPosterWithFFmpeg extracts the first frame of a video as a
+// JPEG poster, using ffmpeg.
+func convertPosterWithFFmpeg(src, dst string) error {
+	cmd := exec.Command("ffmpeg", "-v", "error", "-ss", "0", "-i", src, "-frames:v", "1", "-q:v", "4", dst)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("ffmpeg poster: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// handleVideo serves one video as a browser-playable MP4. An H.264
+// .mp4 is already playable and is served as-is; anything else is
+// remuxed with a stream copy (fast, no re-encode) into a cached MP4.
+// Only files under the root dir are ever served, as with thumbs.
+func (s *Server) handleVideo(w http.ResponseWriter, r *http.Request) {
+	f, ok := s.folderFromRequest(w, r)
+	if !ok {
+		return
+	}
+	name := r.PathValue("file")
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
+		http.Error(w, "invalid file name", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	folderName := f.name
+	s.mu.Unlock()
+	path := filepath.Join(s.rootDir, folderName, name)
+	if !strings.HasPrefix(path, s.rootDir+string(filepath.Separator)) {
+		http.Error(w, "file is outside the photo folders", http.StatusForbidden)
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if !s.hasFFmpeg {
+		http.Error(w, "video playback needs ffmpeg", http.StatusNotFound)
+		return
+	}
+	ext := strings.ToLower(filepath.Ext(name))
+	if ext != ".mov" && ext != ".mp4" {
+		http.NotFound(w, r)
+		return
+	}
+	if served, ok := s.playableVideo(path, info); ok {
+		w.Header().Set("Content-Type", "video/mp4")
+		http.ServeFile(w, r, served)
+		return
+	}
+	http.NotFound(w, r)
+}
+
+// playableVideo returns the file to serve for a video at path: the
+// original when it is already a browser-playable MP4 (H.264), or a
+// cached stream-copy remux otherwise. ok is false when no playable
+// version can be produced.
+func (s *Server) playableVideo(path string, info os.FileInfo) (string, bool) {
+	md := metadata.Extract(path, info.Name())
+	if !md.IsVideo {
+		return "", false
+	}
+	if strings.ToLower(filepath.Ext(path)) == ".mp4" && md.VideoCodec == "h264" {
+		return path, true
+	}
+	if md.VideoCodec != "h264" && md.VideoCodec != "hevc" {
+		return "", false
+	}
+	sum := sha1.Sum([]byte(fmt.Sprintf("video|%s|%d|%d", path, info.ModTime().UnixNano(), info.Size())))
+	out := filepath.Join(s.thumbDir, hex.EncodeToString(sum[:])+".mp4")
+	if _, err := os.Stat(out); err == nil {
+		return out, true
+	}
+	if err := s.convertVideo(path, out); err != nil {
+		return "", false
+	}
+	return out, true
+}
+
+// convertVideoWithFFmpeg remuxes a video into an MP4 with a stream
+// copy: no re-encode, so it is fast. The container change is what
+// makes a .mov playable in the browser.
+func convertVideoWithFFmpeg(src, dst string) error {
+	cmd := exec.Command("ffmpeg", "-v", "error", "-i", src, "-c", "copy", "-movflags", "+faststart", dst)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("ffmpeg remux: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

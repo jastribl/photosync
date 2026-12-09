@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -422,6 +423,152 @@ func TestCleanupRemovesThumbDir(t *testing.T) {
 	}
 	if _, err := os.Stat(s.thumbDir); !os.IsNotExist(err) {
 		t.Errorf("thumb dir still exists after Cleanup")
+	}
+}
+
+// makeTestMOV generates a small H.264 .mov with creation_time and
+// location metadata, the way an iPhone clip carries them. It skips
+// the test when ffmpeg is not installed.
+func makeTestMOV(t *testing.T, dir, name string, taken time.Time) {
+	t.Helper()
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	path := filepath.Join(dir, name)
+	cmd := exec.Command("ffmpeg", "-v", "error",
+		"-f", "lavfi", "-i", "testsrc=duration=2:size=320x240:rate=10",
+		"-c:v", "libx264", "-pix_fmt", "yuv420p",
+		"-metadata", "creation_time="+taken.Format("2006-01-02T15:04:05Z"),
+		"-metadata", "location=+41.0082+028.9784/",
+		"-y", path)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg: %v: %s", err, out)
+	}
+}
+
+func getRaw(t *testing.T, s *Server, path string) (int, string, []byte) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	resp := rec.Result()
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, resp.Header.Get("Content-Type"), body
+}
+
+func TestVideoInClusterPlays(t *testing.T) {
+	root := t.TempDir()
+	day := time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)
+	d := filepath.Join(root, "2026-11-27")
+	if err := os.Mkdir(d, 0755); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WritePhoto(t, d, "a.jpg", 41.0082, 28.9784, day.Add(19*time.Hour+30*time.Minute))
+	testutil.WritePhoto(t, d, "b.jpg", 41.0082, 28.9784, day.Add(19*time.Hour+32*time.Minute))
+	makeTestMOV(t, d, "clip.mov", day.Add(19*time.Hour+31*time.Minute))
+	s := newTestServer(t, root, &countingClient{inner: suggest.NewStubClient()})
+	if !s.hasFFmpeg {
+		t.Fatal("expected ffmpeg on this machine")
+	}
+
+	status, body := getJSON(t, s, "/api/folders/0")
+	if status != http.StatusOK {
+		t.Fatalf("folder status = %d: %v", status, body)
+	}
+	clusters := body["clusters"].([]any)
+	if len(clusters) != 1 {
+		t.Fatalf("clusters = %d, want 1 — the clip belongs with the photos", len(clusters))
+	}
+	photos := clusters[0].(map[string]any)["photos"].([]any)
+	if len(photos) != 3 {
+		t.Fatalf("photos = %d, want 3 (2 photos + the clip)", len(photos))
+	}
+	var clip map[string]any
+	for _, p := range photos {
+		if p.(map[string]any)["name"] == "clip.mov" {
+			clip = p.(map[string]any)
+		}
+	}
+	if clip == nil {
+		t.Fatal("clip.mov not in the cluster")
+	}
+	if clip["isVideo"] != true {
+		t.Errorf("isVideo = %v, want true", clip["isVideo"])
+	}
+	if clip["video"] == "" || clip["video"] == nil {
+		t.Fatalf("video URL empty, want a playable URL: %v", clip)
+	}
+	if dur, ok := clip["durationSec"].(float64); !ok || dur < 1.5 || dur > 2.5 {
+		t.Errorf("durationSec = %v, want ~2", clip["durationSec"])
+	}
+	// The playable MP4 serves as video/mp4.
+	status, ct, _ := getRaw(t, s, clip["video"].(string))
+	if status != http.StatusOK {
+		t.Fatalf("video status = %d", status)
+	}
+	if !strings.HasPrefix(ct, "video/mp4") {
+		t.Errorf("video content-type = %q, want video/mp4", ct)
+	}
+	// The poster frame serves as a JPEG.
+	status, ct, _ = getRaw(t, s, "/api/thumb/0/clip.mov")
+	if status != http.StatusOK {
+		t.Fatalf("poster status = %d", status)
+	}
+	if ct != "image/jpeg" {
+		t.Errorf("poster content-type = %q, want image/jpeg", ct)
+	}
+}
+
+func TestVideoWithoutFFmpegDegrades(t *testing.T) {
+	root := t.TempDir()
+	day := time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)
+	d := filepath.Join(root, "2026-11-27")
+	if err := os.Mkdir(d, 0755); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WritePhoto(t, d, "a.jpg", 41.0082, 28.9784, day.Add(19*time.Hour+30*time.Minute))
+	makeTestMOV(t, d, "clip.mov", day.Add(19*time.Hour+31*time.Minute))
+	s := newTestServer(t, root, &countingClient{inner: suggest.NewStubClient()})
+	s.hasFFmpeg = false
+
+	status, body := getJSON(t, s, "/api/folders/0")
+	if status != http.StatusOK {
+		t.Fatalf("folder status = %d: %v", status, body)
+	}
+	clusters := body["clusters"].([]any)
+	if len(clusters) != 1 {
+		t.Fatalf("clusters = %d, want 1 — the clip still clusters by its own metadata", len(clusters))
+	}
+	photos := clusters[0].(map[string]any)["photos"].([]any)
+	if len(photos) != 2 {
+		t.Fatalf("photos = %d, want 2 (photo + clip)", len(photos))
+	}
+	var clip map[string]any
+	for _, p := range photos {
+		if p.(map[string]any)["name"] == "clip.mov" {
+			clip = p.(map[string]any)
+		}
+	}
+	if clip == nil {
+		t.Fatal("clip.mov not in the cluster")
+	}
+	// No player without ffmpeg, but the clip is still there with its
+	// real taken time and GPS.
+	if clip["video"] != nil && clip["video"] != "" {
+		t.Errorf("video URL = %v, want empty without ffmpeg", clip["video"])
+	}
+	// The thumb degrades to a placeholder tile, not an error.
+	status, ct, _ := getRaw(t, s, "/api/thumb/0/clip.mov")
+	if status != http.StatusOK {
+		t.Fatalf("thumb status = %d, want 200 with a placeholder", status)
+	}
+	if !strings.Contains(ct, "svg") {
+		t.Errorf("thumb content-type = %q, want an SVG placeholder", ct)
+	}
+	status, _, _ = getRaw(t, s, "/api/video/0/clip.mov")
+	if status == http.StatusOK {
+		t.Errorf("video status = %d, want it rejected without ffmpeg", status)
 	}
 }
 

@@ -22,12 +22,17 @@ import (
 
 // Metadata is the GPS position and taken time of one photo file, as far
 // as they could be determined. HasGPS / HasDateTime say whether each
-// field is meaningful.
+// field is meaningful. For videos, IsVideo is set by file extension,
+// VideoCodec is the video stream's codec (e.g. "h264", "hevc"), and
+// Duration is the clip length.
 type Metadata struct {
 	Lat, Long   float64
 	HasGPS      bool
 	DateTime    time.Time
 	HasDateTime bool
+	IsVideo     bool
+	VideoCodec  string
+	Duration    time.Duration
 }
 
 // Extract reads the metadata of the file at filePath. filename is only
@@ -35,6 +40,13 @@ type Metadata struct {
 // be parsed, yields an empty Metadata rather than an error: callers treat
 // missing GPS / time as "unknown" and fall back.
 func Extract(filePath, filename string) Metadata {
+	// Videos never go through the EXIF path: imagemeta cannot read
+	// them, so skip straight to ffprobe.
+	if IsVideoFile(filePath) {
+		md := extractVideoMetadata(filePath)
+		md.IsVideo = true
+		return md
+	}
 	f, err := os.Open(filePath)
 	if err != nil {
 		return extractMetadataMdls(filePath)

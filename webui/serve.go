@@ -2,6 +2,7 @@ package webui
 
 import (
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -32,6 +33,11 @@ func Serve(cfg suggest.Config) error {
 	}
 	url := "http://" + listener.Addr().String()
 	fmt.Printf("Suggestnames web UI running at %s\n", url)
+	if !s.hasFFmpeg {
+		// One line, once: videos still list in their clusters, but
+		// there is no poster or player without ffmpeg.
+		log.Println("ffmpeg not found: video previews are disabled; install it with: brew install ffmpeg")
+	}
 	fmt.Println("Open that page in your browser, and press Ctrl-C here when done.")
 	if runtime.GOOS == "darwin" {
 		// Best-effort: the server works fine if the browser open

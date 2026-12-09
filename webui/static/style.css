@@ -100,6 +100,17 @@ header p { margin: 0; color: var(--muted); font-size: 13px; }
 }
 .photos img:hover { box-shadow: 0 0 0 2px var(--accent); transform: translateY(-1px); }
 .photos figcaption { font-size: 11px; color: var(--muted); word-break: break-all; margin-top: 4px; line-height: 1.4; }
+.photos figure.video { position: relative; }
+.play-badge {
+  position: absolute;
+  left: 50%;
+  top: 60px;
+  transform: translate(-50%, -50%);
+  color: #fff;
+  font-size: 30px;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+}
 
 .candidates { list-style: none; padding: 0; margin: 0 0 10px; }
 .candidates li { margin-bottom: 8px; }
@@ -227,6 +238,13 @@ button:disabled { opacity: 0.5; cursor: default; }
   max-width: 92vw;
   max-height: 84vh;
   object-fit: contain;
+  border-radius: 8px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+  background: #111;
+}
+.lightbox-content video {
+  max-width: 92vw;
+  max-height: 84vh;
   border-radius: 8px;
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
   background: #111;

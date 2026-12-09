@@ -24,15 +24,21 @@ import (
 // Photo is one local photo file with the position and taken time read
 // from its EXIF data. Taken falls back to the file's modification time
 // when the photo has no EXIF date, so clustering always has a time to
-// work with; HasGPS says whether Lat/Long are real.
+// work with; HasGPS says whether Lat/Long are real. Videos are photos
+// too for clustering purposes: IsVideo marks them, VideoCodec is the
+// stream's codec (for deciding playability), and Duration is the clip
+// length.
 type Photo struct {
-	Path    string
-	Name    string
-	Lat     float64
-	Long    float64
-	HasGPS  bool
-	Taken   time.Time
-	HasEXIF bool
+	Path       string
+	Name       string
+	Lat        float64
+	Long       float64
+	HasGPS     bool
+	Taken      time.Time
+	HasEXIF    bool
+	IsVideo    bool
+	VideoCodec string
+	Duration   time.Duration
 }
 
 // LoadPhotos reads every file in dir (top level only, .DS_Store skipped)
@@ -50,12 +56,15 @@ func LoadPhotos(dir string) ([]Photo, error) {
 		path := filepath.Join(dir, entry.Name())
 		md := metadata.Extract(path, entry.Name())
 		photo := Photo{
-			Path:    path,
-			Name:    entry.Name(),
-			Lat:     md.Lat,
-			Long:    md.Long,
-			HasGPS:  md.HasGPS,
-			HasEXIF: md.HasDateTime,
+			Path:       path,
+			Name:       entry.Name(),
+			Lat:        md.Lat,
+			Long:       md.Long,
+			HasGPS:     md.HasGPS,
+			HasEXIF:    md.HasDateTime,
+			IsVideo:    md.IsVideo,
+			VideoCodec: md.VideoCodec,
+			Duration:   md.Duration,
 		}
 		if md.HasDateTime {
 			photo.Taken = md.DateTime
