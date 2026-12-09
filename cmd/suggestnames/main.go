@@ -28,7 +28,10 @@
 // and no network, for offline testing. --dry-run prints suggestions and
 // proposed names without renaming (it still calls Places unless
 // --stub). --yes picks the nearest candidate per cluster and renames
-// without prompting.
+// without prompting. --web starts a local web page instead of
+// prompting in the terminal: it shows each cluster's photos next to
+// the candidate places, and the rename is confirmed from the page
+// (see webui). --dry-run and --yes do not apply with --web.
 package main
 
 import (
@@ -40,6 +43,7 @@ import (
 	"time"
 
 	"github.com/jastribl/photosync/suggest"
+	"github.com/jastribl/photosync/webui"
 )
 
 func main() {
@@ -50,6 +54,7 @@ func main() {
 	stub := flag.Bool("stub", false, "use canned places with no network calls")
 	dryRun := flag.Bool("dry-run", false, "print suggestions and proposed names without renaming")
 	autoYes := flag.Bool("yes", false, "pick the nearest candidate per cluster and rename without prompting")
+	web := flag.Bool("web", false, "open a local web page to pick places visually instead of prompting in the terminal")
 	timeGap := flag.Duration("time-gap", 45*time.Minute, "photos more than this apart in time start a new cluster")
 	distanceM := flag.Float64("distance-m", 100, "photos more than this far (meters) from the cluster center start a new cluster")
 	radiusM := flag.Float64("radius-m", 200, "Places search radius in meters around each cluster")
@@ -81,6 +86,14 @@ func main() {
 		DryRun:    *dryRun,
 		AutoYes:   *autoYes,
 		Places:    client,
+	}
+	if *web {
+		// The web UI is always interactive: --dry-run and --yes do
+		// not apply to it, and the rename happens from the page.
+		if err := webui.Serve(cfg); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 	if _, err := suggest.Run(cfg, os.Stdin, os.Stdout); err != nil {
 		log.Fatal(err)
