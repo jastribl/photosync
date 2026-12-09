@@ -99,3 +99,36 @@ with an `mdls` fallback on macOS for files it cannot parse. Verified
 Nov 26, 2026 on real iPhone HEICs downloaded from a shared album: all
 71 HEICs yielded GPS + EXIF dates on this Linux box, so no `mdls`
 fallback is needed for them.
+
+## Suggest folder names — web mode
+The terminal prompts are hard to use blind: you can't see the photos
+while picking places. `--web` runs the same flow in a browser page
+instead:
+
+```
+go run cmd/suggestnames/main.go --web [--stub] /path/to/date/folders
+```
+
+It starts a local server on 127.0.0.1 with an OS-assigned port (never
+8080 — the Photos OAuth callback uses that), prints the URL, and opens
+it in the browser on macOS. The page lists the folders with progress;
+per folder it shows each cluster's photos as thumbnails next to the
+candidate shortlist (name, type, distance, address — the type is shown
+so a cafe, a restaurant, and a trailhead are easy to tell apart), and
+you pick a candidate, type a custom name, or choose none, per cluster.
+After all clusters it shows the proposed folder name in an editable
+field — fix a typo, add a place the search missed, drop one you don't
+want — and the confirm button renames with the edited text. The edited
+name must keep the folder's date prefix, and the 255-byte cap is
+re-applied (an over-long edit is shortened, and the page says so).
+Places is only called for folders you actually open, one call per
+cluster, and `--dry-run` / `--yes` do not apply with `--web`.
+
+Thumbnails: Chrome cannot display HEIC, so on macOS the server
+converts HEICs (and large JPEGs) to 800 px JPEG thumbnails with the
+built-in `sips` tool, cached in a per-run temp dir keyed by source
+path + modtime + size. The cache dir is deleted when the server exits,
+including on Ctrl-C, so nothing lingers. Without `sips` (Linux),
+JPEG/PNG files are served directly and a HEIC gets a clear placeholder
+tile instead of an error. Only files under the root dir are ever
+served.
