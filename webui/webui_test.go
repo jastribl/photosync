@@ -428,6 +428,50 @@ func (c *emptyMiddleClient) SearchNearby(ctx context.Context, lat, lng, radiusM 
 	return suggest.NewStubClient().SearchNearby(ctx, lat, lng, radiusM, maxResults)
 }
 
+func TestPickEditedKeepsCandidateAndTrimsName(t *testing.T) {
+	root, places := fixtureRoot(t)
+	s := newTestServer(t, root, places)
+	status, _ := postJSON(t, s, "/api/folders/0/pick", `{"cluster":0,"mode":"place","placeIndex":0}`)
+	if status != http.StatusOK {
+		t.Fatalf("pick status = %d", status)
+	}
+	// Edit the picked candidate in place: "Stub Restaurant" -> "Stub".
+	status, body := postJSON(t, s, "/api/folders/0/pick", `{"cluster":0,"mode":"edited","place":"Stub Restaurant","name":"Stub"}`)
+	if status != http.StatusOK {
+		t.Fatalf("edited pick status = %d: %v", status, body)
+	}
+	if got := body["proposedName"]; got != "2026-11-27 - Stub" {
+		t.Fatalf("proposedName = %q, want the edited name", got)
+	}
+	picks := body["picks"].([]any)
+	pick := picks[0].(map[string]any)
+	if pick["mode"] != "edited" || pick["name"] != "Stub" || pick["place"] != "Stub Restaurant" {
+		t.Errorf("pick = %v, want mode edited, name Stub, place Stub Restaurant", pick)
+	}
+	// The edited name lands in the actual rename.
+	status, body = postJSON(t, s, "/api/folders/0/confirm", `{}`)
+	if status != http.StatusOK || body["newName"] != "2026-11-27 - Stub" {
+		t.Fatalf("confirm = %d %v, want rename to the edited name", status, body)
+	}
+}
+
+func TestPickEditedRejectsBadInput(t *testing.T) {
+	root, places := fixtureRoot(t)
+	s := newTestServer(t, root, places)
+	if status, _ := postJSON(t, s, "/api/folders/0/pick", `{"cluster":0,"mode":"place","placeIndex":0}`); status != http.StatusOK {
+		t.Fatalf("pick status = %d", status)
+	}
+	for _, bad := range []string{
+		`{"cluster":0,"mode":"edited","place":"No Such Place","name":"Stub"}`,
+		`{"cluster":0,"mode":"edited","place":"Stub Restaurant","name":""}`,
+		`{"cluster":0,"mode":"edited","place":"Stub Restaurant","name":"y"}`,
+	} {
+		if status, body := postJSON(t, s, "/api/folders/0/pick", bad); status != http.StatusBadRequest {
+			t.Errorf("edited pick %s: status = %d, want 400: %v", bad, status, body)
+		}
+	}
+}
+
 func TestResearchWithMoreResults(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)

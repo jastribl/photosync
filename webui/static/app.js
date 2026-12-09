@@ -178,7 +178,9 @@
       var ul = el("ul", "candidates");
       candidates.forEach(function (cand, i) {
         var li = document.createElement("li");
-        var b = el("button", pick.mode === "place" && pick.name === cand.name ? "picked" : "");
+        var isPicked = (pick.mode === "place" && pick.name === cand.name) ||
+          (pick.mode === "edited" && pick.place === cand.name);
+        var b = el("button", isPicked ? "picked" : "");
         b.textContent = cand.name;
         var meta = el("span", "meta", cand.type + " · " + cand.distanceM + " m · " + cand.address);
         b.appendChild(meta);
@@ -186,6 +188,23 @@
           postPick(d.id, cluster.index, { mode: "place", placeIndex: i });
         });
         li.appendChild(b);
+        if (isPicked) {
+          // Edit in place: the field starts with the candidate's
+          // name, so trimming "Dumpling Kitchen - Millbrae" down to
+          // "Dumpling Kitchen" is a small edit, not a retype.
+          var edit = el("input", "edit-pick");
+          edit.type = "text";
+          edit.value = pick.name;
+          edit.setAttribute("aria-label", "Edit the picked name");
+          edit.addEventListener("change", function () {
+            var value = edit.value.trim();
+            if (!value) { showError("Type a name first."); edit.value = pick.name; return; }
+            if (value === pick.name) return;
+            postPick(d.id, cluster.index, { mode: "edited", place: cand.name, name: value });
+          });
+          li.appendChild(edit);
+          li.appendChild(el("span", "hint", "Edit the name above — changes save when you click away or press Enter."));
+        }
         ul.appendChild(li);
       });
       div.appendChild(ul);

@@ -61,6 +61,7 @@ const (
 	pickNone   = "none"
 	pickPlace  = "place"
 	pickCustom = "custom"
+	pickEdited = "edited" // a candidate picked, then edited in place
 	pickSkip   = "skip"
 )
 
@@ -126,6 +127,10 @@ type placeView struct {
 type pickState struct {
 	Mode string `json:"mode"`
 	Name string `json:"name,omitempty"`
+	// Place is the candidate this pick came from, for place and edited
+	// picks: the name the edited text started from, so the UI can keep
+	// highlighting the right candidate after the text changes.
+	Place string `json:"place,omitempty"`
 }
 
 // NewServer builds the web UI for the folders under cfg.RootDir. Only
@@ -379,7 +384,7 @@ func (s *Server) detailLocked(f *folderState) folderDetail {
 func (s *Server) proposedNameLocked(f *folderState) string {
 	names := []string{}
 	for _, pick := range f.picks {
-		if pick.Mode == pickPlace || pick.Mode == pickCustom {
+		if pick.Mode == pickPlace || pick.Mode == pickCustom || pick.Mode == pickEdited {
 			names = append(names, pick.Name)
 		}
 	}
@@ -387,9 +392,12 @@ func (s *Server) proposedNameLocked(f *folderState) string {
 }
 
 type pickRequest struct {
-	Cluster    int    `json:"cluster"`
-	Mode       string `json:"mode"`
+	Cluster int    `json:"cluster"`
+	Mode    string `json:"mode"`
+	// PlaceIndex selects a candidate for mode "place"; Place names the
+	// candidate an "edited" pick started from.
 	PlaceIndex int    `json:"placeIndex"`
+	Place      string `json:"place"`
 	Name       string `json:"name"`
 }
 
@@ -421,19 +429,23 @@ func (s *Server) handlePick(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no such place"})
 			return
 		}
-		f.picks[req.Cluster] = pickState{Mode: pickPlace, Name: candidates[req.PlaceIndex].Name}
-	case pickCustom:
-		name := strings.TrimSpace(req.Name)
-		if name == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "type a name first"})
+		f.picks[req.Cluster] = pickState{Mode: pickPlace, Name: candidates[req.PlaceIndex].Name, Place: candidates[req.PlaceIndex].Name}
+	case pickEdited:
+		// An edited pick starts from a candidate and keeps its name,
+		// so the UI can keep highlighting the right row.
+		if name, err := validatePickName(req.Name); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
+		} else if !candidateNamed(f.clusters[req.Cluster].Candidates, req.Place) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no such place"})
+			return
+		} else {
+			f.picks[req.Cluster] = pickState{Mode: pickEdited, Name: name, Place: req.Place}
 		}
-		// A bare y/n here is almost certainly meant for the rename
-		// confirmation, not a place name — never accept it as one,
-		// same rule as the CLI.
-		switch strings.ToLower(name) {
-		case "y", "yes", "n", "no":
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "that is not a place name"})
+	case pickCustom:
+		name, err := validatePickName(req.Name)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		f.picks[req.Cluster] = pickState{Mode: pickCustom, Name: name}
@@ -444,6 +456,32 @@ func (s *Server) handlePick(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.detailLocked(f))
+}
+
+// validatePickName trims a typed name and rejects the ones that are
+// never a place name. A bare y/n here is almost certainly meant for
+// the rename confirmation, not a place name — never accept it as one,
+// same rule as the CLI.
+func validatePickName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", fmt.Errorf("type a name first")
+	}
+	switch strings.ToLower(name) {
+	case "y", "yes", "n", "no":
+		return "", fmt.Errorf("that is not a place name")
+	}
+	return name, nil
+}
+
+// candidateNamed reports whether any candidate in the list has this name.
+func candidateNamed(candidates []placeView, name string) bool {
+	for _, c := range candidates {
+		if c.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 type researchRequest struct {
