@@ -90,8 +90,11 @@ func main() {
 // resolveAPIKey finds the Places API key in priority order: the
 // --api-key flag, then GOOGLE_PLACES_API_KEY, then the "places-api-key"
 // field of config/config.json (the repo's gitignored config file, read
-// from the current directory like the other tools do). A missing or
-// unreadable config file is not an error — it just means no key there.
+// from the current directory like the other tools do). When the config
+// file is the source being tried, a failure to read or parse it is
+// logged rather than swallowed: the bare "no Places API key" error
+// gives no clue which of "wrong directory", "wrong file", or "broken
+// JSON" is the cause, and that cost a debugging round on 2026-12-08.
 func resolveAPIKey(flagKey string) string {
 	if flagKey != "" {
 		return flagKey
@@ -99,15 +102,21 @@ func resolveAPIKey(flagKey string) string {
 	if key := os.Getenv("GOOGLE_PLACES_API_KEY"); key != "" {
 		return key
 	}
+	cwd, _ := os.Getwd()
 	data, err := os.ReadFile("config/config.json")
 	if err != nil {
+		log.Printf("could not read config/config.json from %s: %v", cwd, err)
 		return ""
 	}
 	var cfg struct {
 		PlacesAPIKey string `json:"places-api-key"`
 	}
 	if err := json.Unmarshal(data, &cfg); err != nil {
+		log.Printf("config/config.json is not valid JSON: %v", err)
 		return ""
+	}
+	if cfg.PlacesAPIKey == "" {
+		log.Printf("config/config.json has no \"places-api-key\" value set")
 	}
 	return cfg.PlacesAPIKey
 }
