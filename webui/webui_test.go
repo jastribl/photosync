@@ -373,8 +373,10 @@ func TestThumbConversionUsesCache(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
 	conversions := 0
-	s.convertImage = func(src, dst string) error {
+	var sizes []int
+	s.convertImage = func(src, dst string, sizePx int) error {
 		conversions++
+		sizes = append(sizes, sizePx)
 		return os.WriteFile(dst, []byte("fake jpeg"), 0644)
 	}
 	s.hasSips = true
@@ -390,6 +392,19 @@ func TestThumbConversionUsesCache(t *testing.T) {
 	}
 	if conversions != 1 {
 		t.Errorf("conversions = %d, want 1 — the second request should hit the cache", conversions)
+	}
+	// The lightbox asks for the larger size: a separate cache entry,
+	// converted once at the larger size.
+	req := httptest.NewRequest(http.MethodGet, "/api/thumb/0/a.jpg?size=large", nil)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	resp := rec.Result()
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("large thumb status = %d", resp.StatusCode)
+	}
+	if conversions != 2 || len(sizes) != 2 || sizes[1] != largeSize {
+		t.Errorf("conversions = %d sizes = %v, want a second conversion at %d", conversions, sizes, largeSize)
 	}
 }
 

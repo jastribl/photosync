@@ -78,10 +78,22 @@
     return api("/api/folders/" + id).then(function (detail) {
       currentDetail = detail;
       renderDetail(detail);
+      scrollMainToTop();
       return loadState();
     }).catch(function (err) {
       showError(err.message);
     });
+  }
+
+  function scrollMainToTop() {
+    // The page scrolls as a whole and the detail pane is not a
+    // separate scroller, so scroll the window — and the pane too, so
+    // this still works if the layout ever gains its own scroller.
+    // Called when a new folder opens, so the next folder starts at
+    // the top instead of wherever the last one ended.
+    window.scrollTo(0, 0);
+    var detail = document.getElementById("detail");
+    if (detail) detail.scrollTop = 0;
   }
 
   function showError(msg) {
@@ -157,12 +169,13 @@
     div.appendChild(el("h3", null, title));
 
     var strip = el("div", "photos");
-    photos.forEach(function (photo) {
+    photos.forEach(function (photo, i) {
       var fig = el("figure");
       var img = document.createElement("img");
       img.src = photo.thumb;
       img.alt = photo.name;
       img.loading = "lazy";
+      img.addEventListener("click", function () { openLightbox(photos, i); });
       fig.appendChild(img);
       fig.appendChild(el("figcaption", null, photo.name + " · " + fmtTime(new Date(photo.taken))));
       strip.appendChild(fig);
@@ -259,6 +272,77 @@
 
   function fmtTime(d) {
     return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+  }
+
+  // Lightbox: click a thumbnail to see the photo larger, with
+  // prev/next inside the same stop. Closes on the × button, a click
+  // outside the photo, or Esc.
+  var lightboxState = null; // { photos, index }
+
+  function openLightbox(photos, index) {
+    closeLightbox();
+    lightboxState = { photos: photos, index: index };
+    var overlay = el("div", "lightbox");
+    overlay.id = "lightbox";
+    overlay.addEventListener("click", function (e) {
+      if (e.target === overlay) closeLightbox();
+    });
+    var content = el("div", "lightbox-content");
+    var close = el("button", "lightbox-close", "×");
+    close.setAttribute("aria-label", "Close");
+    close.addEventListener("click", closeLightbox);
+    var img = document.createElement("img");
+    img.id = "lightbox-img";
+    var caption = el("p", "lightbox-caption");
+    caption.id = "lightbox-caption";
+    var prev = el("button", "lightbox-nav prev", "‹");
+    prev.setAttribute("aria-label", "Previous photo");
+    prev.addEventListener("click", function (e) { e.stopPropagation(); stepLightbox(-1); });
+    var next = el("button", "lightbox-nav next", "›");
+    next.setAttribute("aria-label", "Next photo");
+    next.addEventListener("click", function (e) { e.stopPropagation(); stepLightbox(1); });
+    content.appendChild(close);
+    content.appendChild(prev);
+    content.appendChild(img);
+    content.appendChild(next);
+    content.appendChild(caption);
+    overlay.appendChild(content);
+    document.body.appendChild(overlay);
+    document.addEventListener("keydown", lightboxKeys);
+    showLightboxPhoto();
+  }
+
+  function showLightboxPhoto() {
+    if (!lightboxState) return;
+    var photo = lightboxState.photos[lightboxState.index];
+    var img = document.getElementById("lightbox-img");
+    img.src = photo.thumb + "?size=large";
+    img.alt = photo.name;
+    document.getElementById("lightbox-caption").textContent =
+      photo.name + " · " + fmtTime(new Date(photo.taken)) +
+      " (" + (lightboxState.index + 1) + " of " + lightboxState.photos.length + ")";
+  }
+
+  function stepLightbox(delta) {
+    if (!lightboxState) return;
+    var n = lightboxState.photos.length;
+    lightboxState.index = (lightboxState.index + delta + n) % n;
+    showLightboxPhoto();
+  }
+
+  function lightboxKeys(e) {
+    if (!lightboxState) return;
+    if (e.key === "Escape") closeLightbox();
+    else if (e.key === "ArrowLeft") stepLightbox(-1);
+    else if (e.key === "ArrowRight") stepLightbox(1);
+  }
+
+  function closeLightbox() {
+    if (!lightboxState) return;
+    lightboxState = null;
+    var overlay = document.getElementById("lightbox");
+    if (overlay) overlay.remove();
+    document.removeEventListener("keydown", lightboxKeys);
   }
 
   // Live typing posts picks on a short debounce, so typing in a box

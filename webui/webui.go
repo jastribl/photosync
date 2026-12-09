@@ -77,9 +77,10 @@ type Server struct {
 
 	thumbDir string
 	hasSips  bool
-	// convertImage turns src into a JPEG thumbnail at dst. It defaults
-	// to sips on macOS; tests replace it with a stub.
-	convertImage func(src, dst string) error
+	// convertImage turns src into a JPEG thumbnail at dst, at most
+	// sizePx on its longest side. It defaults to sips on macOS; tests
+	// replace it with a stub.
+	convertImage func(src, dst string, sizePx int) error
 }
 
 type folderState struct {
@@ -659,7 +660,16 @@ func haversineM(lat1, lng1, lat2, lng2 float64) float64 {
 	return 2 * earthRadiusM * math.Asin(math.Sqrt(a))
 }
 
-// handleThumb serves one photo as a thumbnail. Only files under the
+// thumbSize is the thumbnail's longest side in pixels; largeSize is
+// the enlarged lightbox version. Both go through the same converter
+// and cache; the lightbox just asks for the bigger one.
+const (
+	thumbSize = 800
+	largeSize = 1600
+)
+
+// handleThumb serves one photo as a thumbnail, or as a larger image
+// for the lightbox when ?size=large is passed. Only files under the
 // root dir are ever served: the folder comes from the server's own
 // list (by id) and the filename must be a plain name with no path
 // separators, so a request cannot escape the root.
@@ -686,11 +696,15 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	size := thumbSize
+	if r.URL.Query().Get("size") == "large" {
+		size = largeSize
+	}
 	ext := strings.ToLower(filepath.Ext(name))
 	switch ext {
 	case ".jpg", ".jpeg", ".png":
 		if s.hasSips {
-			if thumb, ok := s.convertedThumb(path, info); ok {
+			if thumb, ok := s.convertedThumb(path, info, size); ok {
 				http.ServeFile(w, r, thumb)
 				return
 			}
@@ -703,7 +717,7 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 		// Chrome cannot display HEIC. With sips, convert it; without
 		// one, a clear placeholder tile — never an error.
 		if s.hasSips {
-			if thumb, ok := s.convertedThumb(path, info); ok {
+			if thumb, ok := s.convertedThumb(path, info, size); ok {
 				http.ServeFile(w, r, thumb)
 				return
 			}
@@ -714,25 +728,26 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// convertedThumb returns the cached JPEG thumbnail for path, converting
-// it first when the cache misses. The cache key is the source path plus
-// its modtime and size, so an edited or replaced photo re-converts.
-func (s *Server) convertedThumb(path string, info os.FileInfo) (string, bool) {
-	sum := sha1.Sum([]byte(fmt.Sprintf("%s|%d|%d", path, info.ModTime().UnixNano(), info.Size())))
+// convertedThumb returns the cached JPEG thumbnail for path at the
+// given size, converting it first when the cache misses. The cache
+// key is the source path plus its modtime, size, and the requested
+// size, so an edited or replaced photo re-converts.
+func (s *Server) convertedThumb(path string, info os.FileInfo, sizePx int) (string, bool) {
+	sum := sha1.Sum([]byte(fmt.Sprintf("%s|%d|%d|%d", path, info.ModTime().UnixNano(), info.Size(), sizePx)))
 	thumb := filepath.Join(s.thumbDir, hex.EncodeToString(sum[:])+".jpg")
 	if _, err := os.Stat(thumb); err == nil {
 		return thumb, true
 	}
-	if err := s.convertImage(path, thumb); err != nil {
+	if err := s.convertImage(path, thumb, sizePx); err != nil {
 		return "", false
 	}
 	return thumb, true
 }
 
-// convertWithSips converts src to a JPEG thumbnail at most 800 px on
+// convertWithSips converts src to a JPEG thumbnail at most sizePx on
 // its longest side, using macOS's built-in sips tool.
-func convertWithSips(src, dst string) error {
-	cmd := exec.Command("sips", "-s", "format", "jpeg", "-Z", "800", src, "--out", dst)
+func convertWithSips(src, dst string, sizePx int) error {
+	cmd := exec.Command("sips", "-s", "format", "jpeg", "-Z", strconv.Itoa(sizePx), src, "--out", dst)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("sips: %w: %s", err, strings.TrimSpace(string(out)))
 	}
