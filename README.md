@@ -114,14 +114,23 @@ It starts a local server on 127.0.0.1 with an OS-assigned port (never
 it in the browser on macOS. The page lists the folders with progress;
 per folder it shows each cluster's photos as thumbnails next to the
 candidate shortlist (name, type, distance, address — the type is shown
-so a cafe, a restaurant, and a trailhead are easy to tell apart), and
-you pick a candidate, type a custom name, or choose none, per cluster.
+so a cafe, a restaurant, and a trailhead are easy to tell apart).
+Click a thumbnail to see it larger in a lightbox (prev/next inside the
+same stop, Esc or a click outside closes it). Picking is simple: click
+a candidate to select it, click it again to undo; or just type a name
+in the box — typing is the pick, clearing it removes it. Clicking a
+selected candidate reveals an edit field prefilled with its name, so
+trimming "Dumpling Kitchen - Millbrae" down to "Dumpling Kitchen" is a
+small edit, not a retype. If the place is not in the first 5 options,
+each stop has a 5 / 10 / 20 control that re-searches it with more
+results (a search costs the same per call regardless of count).
 After all clusters it shows the proposed folder name in an editable
 field — fix a typo, add a place the search missed, drop one you don't
 want — and the confirm button renames with the edited text. The edited
 name must keep the folder's date prefix, and the 255-byte cap is
 re-applied (an over-long edit is shortened, and the page says so).
-Places is only called for folders you actually open, one call per
+Confirming a rename moves to the next folder, scrolled back to the
+top. Places is only called for folders you actually open, one call per
 cluster, and `--dry-run` / `--yes` do not apply with `--web`.
 
 Thumbnails: Chrome cannot display HEIC, so on macOS the server
@@ -132,3 +141,15 @@ including on Ctrl-C, so nothing lingers. Without `sips` (Linux),
 JPEG/PNG files are served directly and a HEIC gets a clear placeholder
 tile instead of an error. Only files under the root dir are ever
 served.
+
+Videos: iPhone `.mov` clips appear in their clusters alongside the
+photos, using their own creation time and GPS (read with `ffprobe`),
+so a clip taken at lunch sits with the lunch photos. The grid shows a
+poster frame with a play badge, and the lightbox plays the clip from a
+stream-copy MP4 remux — fast, no re-encode. That needs `ffmpeg`
+(`brew install ffmpeg` on a Mac); without it, videos still cluster
+correctly but show a placeholder tile and no player, and the server
+says so once at startup. H.264 plays everywhere; HEVC remuxes to MP4
+and plays in Safari and recent Chrome on Mac. An H.264 `.mp4` is
+served as-is. Converted files live in the same per-run temp dir as
+thumbnails and are cleaned up on exit.
