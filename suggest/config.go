@@ -2,8 +2,6 @@ package suggest
 
 import "time"
 
-// Config is everything the web UI needs: the root dir of date folders,
-// the clustering and search knobs, and the Places client.
 type Config struct {
 	RootDir   string
 	TimeGap   time.Duration

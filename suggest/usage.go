@@ -13,10 +13,6 @@ import (
 // then $32 per 1,000. The usage display measures against this.
 const MonthlyFreeTierCalls = 5000
 
-// DefaultUsagePath is where the Places usage tally lives, relative to
-// the working directory the tool runs from (the repo root, like
-// config/config.json). cache/ is gitignored, so the tally is local
-// state, never committed.
 const DefaultUsagePath = "cache/places-usage.json"
 
 // Usage is the Places Nearby Search tally: one count per calendar
@@ -63,8 +59,6 @@ func LoadUsage(path string) Usage {
 	return u
 }
 
-// save writes the tally atomically (see atomicWrite), so a crash
-// mid-write never leaves a half-written file.
 func (u Usage) save(path string) error {
 	u.ensureMaps()
 	data, err := json.MarshalIndent(u, "", "  ")
@@ -75,10 +69,8 @@ func (u Usage) save(path string) error {
 	return atomicWrite(path, data, ".places-usage-*.tmp")
 }
 
-// MonthCount returns the calls recorded for t's calendar month.
 func (u Usage) MonthCount(t time.Time) int { return u.Months[monthKey(t)] }
 
-// DayCount returns the calls recorded for t's calendar day.
 func (u Usage) DayCount(t time.Time) int { return u.Days[dayKey(t)] }
 
 // SinceDate returns the date counting started ("2006-01-02"), or ""
@@ -98,7 +90,6 @@ func (u Usage) SinceDate() string {
 	return earliest
 }
 
-// SinceDisplay renders SinceDate as "Dec 9, 2026", or "" when unknown.
 func (u Usage) SinceDisplay() string {
 	since := u.SinceDate()
 	if since == "" {

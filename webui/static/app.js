@@ -146,17 +146,12 @@
     });
   }
 
-  // Refresh re-reads the folders from disk and re-renders the list:
-  // folders renamed by hand show up under their new names, new
-  // folders appear, deleted ones drop out, and a folder whose photos
-  // changed reloads from disk. (The list also re-scans automatically
-  // on every loadState, so this is just the manual trigger.) The
-  // folder on screen is re-opened after the refresh, so a photo
-  // moved between folders shows up in its new place instead of the
-  // cached one: a folder whose contents did not change re-opens from
-  // its cache (no new Places calls), one whose contents changed
-  // reloads and re-searches. A name being typed in the name box is
-  // kept across the re-open.
+  // Refresh re-reads the folders from disk and re-renders the list.
+  // The folder on screen is re-opened after the refresh, so a photo
+  // moved between folders shows up in its new place: a folder whose
+  // contents did not change re-opens from its cache (no new Places
+  // calls), one whose contents changed reloads and re-searches. A
+  // name being typed in the name box is kept across the re-open.
   function refreshFolders() {
     return api("/api/refresh", { method: "POST" }).then(function () {
       return loadState();
@@ -274,9 +269,6 @@
     // it back in the queue (the server flips it to pending), so
     // there is no separate skipped view — the editor below is
     // how a skipped folder gets worked on again.
-    // Renamed folders stay editable: opening one reloads its stops
-    // and derives the starting picks from the name it has now, so
-    // editing continues from where it left off.
     if (d.status === "renamed" || d.status === "unchanged") {
       detail.appendChild(el("p", "hint", "Already renamed — change the picks or the name below to edit it again."));
     }
@@ -404,7 +396,6 @@
         b.addEventListener("click", function () {
           cancelScheduledPick();
           if (isPicked) {
-            // Clicking the selected candidate again deselects it.
             postPick(d.id, cluster.index, { mode: "skip" });
           } else {
             postPick(d.id, cluster.index, { mode: "place", placeIndex: i });
@@ -412,14 +403,8 @@
         });
         row.appendChild(b);
         if (cand.id) {
-          // The address is hidden to keep the list clean; the Maps
-          // link is how a place is checked instead. It is built
-          // from the place ID and name the search already returned,
-          // so it costs no extra API call. The name has to be there
-          // as the query: Google requires query on every search URL,
-          // and a place ID on its own does not load. It sits beside
-          // the button, not inside it, so clicking it never picks
-          // the place.
+          // The Maps link sits beside the button, not inside it, so
+          // clicking it never picks the place.
           var link = document.createElement("a");
           link.href = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(cand.name) + "&query_place_id=" + encodeURIComponent(cand.id);
           link.target = "_blank";
@@ -449,15 +434,12 @@
             // as clearing the pick.
             var raw = edit.value;
             if (!raw.trim()) {
-              // Clearing the edit removes the pick.
               schedulePick(d.id, cluster.index, { mode: "skip" }, edit.id);
             } else if (raw !== pick.name) {
               schedulePick(d.id, cluster.index, { mode: "edited", place: cand.name, name: raw }, edit.id);
             }
           });
           edit.addEventListener("change", function () {
-            // Blur: typing is done, so trim the box to match the
-            // stored pick, then send anything still pending.
             edit.value = edit.value.trim();
             flushScheduledPick();
           });
@@ -490,13 +472,9 @@
     custom.value = pick.mode === "custom" ? pick.name : "";
     custom.setAttribute("aria-label", "Type a custom place name");
     custom.addEventListener("input", function () {
-      // Never trim while typing — same rule as the edit field: the
-      // raw value is the pick, the server trims it when stored, and
-      // the box is trimmed on blur. Only whitespace-only counts as
-      // clearing the box.
+      // Never trim while typing — same rule as the edit field.
       var raw = custom.value;
       if (!raw.trim()) {
-        // Clearing the box removes the pick.
         schedulePick(d.id, cluster.index, { mode: "skip" }, custom.id);
       } else if (pick.mode !== "custom" || raw !== pick.name) {
         schedulePick(d.id, cluster.index, { mode: "custom", name: raw }, custom.id);
@@ -516,9 +494,6 @@
     return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
   }
 
-  // Lightbox: click a thumbnail to see the photo larger, with
-  // prev/next inside the same stop. Closes on the × button, a click
-  // outside the photo, or Esc.
   var lightboxState = null; // { photos, index }
 
   function openLightbox(photos, index) {

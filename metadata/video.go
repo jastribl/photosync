@@ -10,8 +10,6 @@ import (
 	"time"
 )
 
-// IsVideoFile reports whether name looks like a video file whose own
-// metadata ffprobe can read: iPhone .mov files, plus .mp4.
 func IsVideoFile(name string) bool {
 	ext := strings.ToLower(fileExt(name))
 	return ext == ".mov" || ext == ".mp4"
@@ -26,11 +24,11 @@ func fileExt(name string) string {
 
 // extractVideoMetadata reads a video's own creation metadata with
 // ffprobe: creation time, GPS location (ISO 6709, as iPhones write
-// it), duration, and the video codec. ffprobe ships with ffmpeg; when
-// it is absent, or the file is not a real video, this returns an
-// empty Metadata and the caller falls back to the file's modification
-// time, as before. It never logs: a folder full of videos must not
-// spam the log when ffmpeg is missing.
+// it), duration, and the video codec. When ffprobe is absent, or the
+// file is not a real video, this returns an empty Metadata and the
+// caller falls back to the file's modification time, as before. It
+// never logs: a folder full of videos must not spam the log when
+// ffmpeg is missing.
 func extractVideoMetadata(filePath string) Metadata {
 	var empty Metadata
 	if _, err := exec.LookPath("ffprobe"); err != nil {

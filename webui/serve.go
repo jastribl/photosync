@@ -19,16 +19,15 @@ import (
 // URL is the same every run and can be bookmarked (never 8080, which
 // the Photos OAuth callback uses) — prints the URL, and opens it in
 // the browser on macOS (best-effort; elsewhere it just prints the
-// URL). If the port is already in use (another copy running, most
-// likely), it says so plainly instead of silently picking another
-// one: use --port to pick a different port.
+// URL). If the port is already in use it says so plainly instead of
+// silently picking another one: use --port to pick a different port.
 func Serve(cfg suggest.Config, port int) error {
 	s, err := NewServer(cfg)
 	if err != nil {
 		return err
 	}
 	// Thumbnails live in a per-run temp dir; delete it on every exit,
-	// including an interrupted run, so nothing lingers afterwards.
+	// including an interrupted run.
 	defer s.Cleanup()
 	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
@@ -37,8 +36,6 @@ func Serve(cfg suggest.Config, port int) error {
 	url := "http://" + listener.Addr().String()
 	fmt.Printf("Suggestnames web UI running at %s\n", url)
 	if !s.hasFFmpeg {
-		// One line, once: videos still list in their clusters, but
-		// there is no poster or player without ffmpeg.
 		log.Println("ffmpeg not found: video previews are disabled; install it with: brew install ffmpeg")
 	}
 	fmt.Println("Open that page in your browser, and press Ctrl-C here when done.")

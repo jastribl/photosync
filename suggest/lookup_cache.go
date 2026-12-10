@@ -9,9 +9,6 @@ import (
 	"time"
 )
 
-// DefaultLookupCachePath is where cached Places lookups live, next to
-// the usage tally. cache/ is gitignored, so the cache is local state,
-// never committed.
 const DefaultLookupCachePath = "cache/places-lookups.json"
 
 // LookupCacheTTL is how long a cached lookup stays fresh: 5 days.
@@ -20,15 +17,11 @@ const DefaultLookupCachePath = "cache/places-lookups.json"
 // reuses the shortlist instead of paying for the same search again.
 const LookupCacheTTL = 5 * 24 * time.Hour
 
-// lookupEntry is one cached Nearby Search: the places it returned and
-// when they were fetched, so the entry can expire.
 type lookupEntry struct {
 	Places    []Place   `json:"places"`
 	FetchedAt time.Time `json:"fetchedAt"`
 }
 
-// lookupCacheFile is the on-disk shape: entries keyed by search point,
-// so the file can be read — and, in a pinch, edited — by hand.
 type lookupCacheFile struct {
 	Entries map[string]lookupEntry `json:"entries"`
 }
@@ -43,15 +36,11 @@ func lookupKey(lat, lng, radiusM float64) string {
 }
 
 // cachingClient wraps a PlacesClient and remembers SearchNearby results
-// in a file for LookupCacheTTL, keyed by the search point. A folder
-// re-run — reopening it in the web UI, or running the tool again —
-// reuses the cached shortlist instead of paying for the same search.
-// A cached entry with at least as many results as requested serves
-// the first maxResults of them: Nearby Search is ranked by distance,
-// so the first N of a longer cached list are the N a fresh search
-// would return. A shorter cached list, or an entry older than the
-// TTL, fetches fresh and replaces the entry. A missing or corrupt
-// cache file starts empty; a save failure never breaks the search.
+// in a file for LookupCacheTTL, keyed by the search point. A cached
+// entry with at least as many results as requested serves its first
+// maxResults of them: Nearby Search is ranked by distance, so the
+// first N of a longer cached list are the N a fresh search would
+// return.
 type cachingClient struct {
 	inner   PlacesClient
 	path    string
@@ -88,9 +77,7 @@ func (c *cachingClient) loadLocked() {
 
 // saveLocked writes the entries atomically (see atomicWrite) and
 // drops expired entries on the way out, so the file does not grow
-// with lookups that can never be served again. A save failure is
-// returned, but the caller ignores it: a lost save just means the
-// next run fetches again.
+// with lookups that can never be served again.
 func (c *cachingClient) saveLocked() error {
 	now := time.Now()
 	kept := make(map[string]lookupEntry, len(c.entries))

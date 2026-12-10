@@ -5,20 +5,9 @@
 //
 // It is deliberately a thin layer over the suggest package: folders are
 // listed, photos loaded and clustered, and names composed with the
-// shared suggest functions (LoadPhotos, InheritGPS, HasAnyGPS,
-// ClusterPhotos, ComposeFolderName). The server only adds HTTP, the
-// pick state, the rename, and thumbnails.
-//
-// The server binds 127.0.0.1:8765 by default (--port to change it;
-// never 8080 — the Photos OAuth callback uses that) and serves only
-// files under the root dir passed on the command line. Thumbnails are converted with
-// macOS `sips` when it exists; without it, JPEG/PNG files are served
-// directly and HEIC files get a placeholder tile, never an error.
-// Videos (.mov/.mp4) are clustered alongside photos — their own
-// creation time and GPS come from ffprobe when it is available — and
-// are made playable by remuxing to MP4 with ffmpeg, with a poster
-// frame for the grid. Without ffmpeg, videos still appear in their
-// clusters but show a placeholder tile and no player.
+// shared suggest functions. The server only adds HTTP, the pick state,
+// the rename, and thumbnails. See README.md for the user-facing
+// behavior (port, thumbnails, videos, refresh rules).
 package webui
 
 import (
@@ -55,7 +44,6 @@ var appJS []byte
 //go:embed static/style.css
 var styleCSS []byte
 
-// folderStatus is what the UI shows per folder.
 const (
 	statusPending   = "pending"   // not looked at yet
 	statusRenamed   = "renamed"   // renamed via the UI
@@ -65,7 +53,6 @@ const (
 	statusUnchanged = "unchanged" // proposed name was already the name
 )
 
-// pickMode is how a cluster got its name (or didn't).
 const (
 	pickNone   = "none"
 	pickPlace  = "place"
@@ -74,16 +61,11 @@ const (
 	pickSkip   = "skip"
 )
 
-// Server is the suggestnames web UI: one root dir of date folders, the
-// suggest config for clustering and Places lookups, and the per-folder
-// state the UI works through.
-//
 // A folder's identity is its YYYY-MM-DD date prefix, not its full
 // name and not a startup-assigned number: renames only ever change
 // the description after the date, so the same folder stays addressable
 // under the same id across renames — including renames made by hand
-// outside the browser. folders is the display order (sorted by date,
-// then name); byID maps an id to its state.
+// outside the browser.
 type Server struct {
 	cfg     suggest.Config
 	rootDir string
@@ -95,9 +77,6 @@ type Server struct {
 	thumbDir  string
 	hasSips   bool
 	hasFFmpeg bool
-	// usagePath is where the Places usage tally lives (see
-	// suggest.DefaultUsagePath). The header shows the month's calls
-	// against the 5,000-call free tier from here.
 	usagePath string
 	// convertImage turns src into a JPEG thumbnail at dst, at most
 	// sizePx on its longest side. It defaults to sips on macOS; tests
@@ -112,10 +91,6 @@ type Server struct {
 }
 
 type folderState struct {
-	// id is the folder's identity: its YYYY-MM-DD date prefix, or
-	// the date with a "~n" suffix when two folders on disk share a
-	// date (sortlocal never makes those, but a hand rename can).
-	// The id never changes when the folder is renamed.
 	id     string
 	name   string // current name on disk; changes after a rename
 	date   string
@@ -275,25 +250,15 @@ func folderID(date string, taken map[string]*folderState) string {
 
 // refreshLocked re-reads the root dir from disk and reconciles the
 // folder list with it, keeping each folder's state (picks, clusters,
-// status) attached to its id:
-//
-//   - a folder whose date prefix matches a known folder but whose full
-//     name changed was renamed on disk — the state adopts the new name
-//     (the files are the same, just moved, so loaded clusters and
-//     picks stay valid);
-//   - a brand-new date folder appears as pending;
-//   - a folder that disappeared from disk drops out of the list.
-//
-// Full re-scan each time; these are small directories, and there is
-// no filesystem watcher to maintain. It returns an error only when
-// the root dir itself cannot be read, in which case the old list is
-// kept untouched.
+// status) attached to its id. Full re-scan each time; these are small
+// directories, and there is no filesystem watcher to maintain. It
+// returns an error only when the root dir itself cannot be read, in
+// which case the old list is kept untouched.
 func (s *Server) refreshLocked() error {
 	entries, err := os.ReadDir(s.rootDir)
 	if err != nil {
 		return err
 	}
-	// Current dirs on disk, by name.
 	onDisk := map[string]bool{}
 	for _, entry := range entries {
 		if entry.IsDir() && entry.Name() != ".DS_Store" {
@@ -327,8 +292,6 @@ func (s *Server) refreshLocked() error {
 			}
 		}
 		if renamed == "" {
-			// No directory with this date at all: the folder was
-			// deleted. Drop it from the list, gracefully.
 			delete(s.byID, f.id)
 			continue
 		}
@@ -336,7 +299,6 @@ func (s *Server) refreshLocked() error {
 		f.name = renamed
 		kept = append(kept, f)
 	}
-	// New folders on disk get fresh state, in sorted order.
 	for _, entry := range entries {
 		name := entry.Name()
 		if !entry.IsDir() || claimed[name] {
@@ -411,12 +373,8 @@ func folderContentSig(dir string) (string, error) {
 	return b.String(), nil
 }
 
-// Handler returns the server's HTTP handler, for tests and for Serve.
 func (s *Server) Handler() http.Handler { return s.mux }
 
-// Cleanup deletes this run's thumbnail cache directory. Thumbnails are
-// small, but nothing should linger after the run — Serve calls this on
-// every exit, including Ctrl-C.
 func (s *Server) Cleanup() error {
 	return os.RemoveAll(s.thumbDir)
 }
@@ -456,7 +414,6 @@ func (s *Server) handleCSS(w http.ResponseWriter, r *http.Request) {
 	w.Write(styleCSS)
 }
 
-// folderSummary is the list view: one line per folder.
 type folderSummary struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -464,11 +421,6 @@ type folderSummary struct {
 	Status string `json:"status"`
 }
 
-// usageView is the Places usage tally as the page header shows it:
-// calls this month against the 5,000-call free tier, calls today, and
-// the date counting started. Warning turns on at 80% of the free tier.
-// Counted is false in --stub mode, where no real calls happen and the
-// total stays at zero.
 type usageView struct {
 	Month        int    `json:"month"`
 	Today        int    `json:"today"`
@@ -481,7 +433,9 @@ type usageView struct {
 
 // usageLocked reads the tally for the header. It always shows the
 // current month and day — a new month or day starts from a fresh key
-// in the tally, so the numbers roll over on their own.
+// in the tally, so the numbers roll over on their own. Warning turns
+// on at 80% of the free tier; Counted is false in --stub mode, where
+// no real calls happen and the total stays at zero.
 func (s *Server) usageLocked() usageView {
 	u := suggest.LoadUsage(s.usagePath)
 	now := time.Now()
@@ -497,7 +451,6 @@ func (s *Server) usageLocked() usageView {
 	}
 }
 
-// handleUsage serves the tally on its own, for the header.
 func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -519,8 +472,6 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"folders": folders, "usage": s.usageLocked()})
 }
 
-// handleRefresh is the manual version of the same re-scan, for the
-// refresh button: re-read the root dir and return the fresh list.
 func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -535,9 +486,8 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"folders": folders, "usage": s.usageLocked()})
 }
 
-// folderDetail is the full view of one folder: its clusters, the picks
-// made so far, and the name those picks compose to. Usage rides along
-// so the header stays live as searches happen during the session.
+// folderDetail is the full view of one folder. Usage rides along so
+// the header stays live as searches happen during the session.
 type folderDetail struct {
 	ID           string        `json:"id"`
 	Name         string        `json:"name"`
@@ -667,11 +617,6 @@ func (s *Server) loadFolderLocked(f *folderState) {
 	if f.status == statusEmpty || f.status == statusNoGPS {
 		f.status = statusPending
 	}
-	// A folder that already has a description starts from it:
-	// derive the starting picks from the name it has now, so
-	// re-picking a cluster replaces the segment it came from. This
-	// covers both a UI-renamed folder reopened for more edits and a
-	// folder renamed by hand on disk before it was ever opened.
 	s.derivePicksLocked(f)
 }
 
@@ -710,8 +655,6 @@ func (s *Server) derivePicksLocked(f *folderState) {
 	}
 }
 
-// folderDescription returns the text after a folder name's
-// "YYYY-MM-DD - " prefix, or "" when there is none.
 func folderDescription(name string) string {
 	date, ok := suggest.ParseFolderDate(name)
 	if !ok {
@@ -792,8 +735,6 @@ func (s *Server) detailLocked(f *folderState) folderDetail {
 	}
 }
 
-// proposedNameLocked composes the folder name from the picks so far, in
-// cluster order, via ComposeFolderName.
 func (s *Server) proposedNameLocked(f *folderState) string {
 	names := []string{}
 	for _, pick := range f.picks {
@@ -844,8 +785,6 @@ func (s *Server) handlePick(w http.ResponseWriter, r *http.Request) {
 		}
 		f.picks[req.Cluster] = pickState{Mode: pickPlace, Name: candidates[req.PlaceIndex].Name, Place: candidates[req.PlaceIndex].Name}
 	case pickEdited:
-		// An edited pick starts from a candidate and keeps its name,
-		// so the UI can keep highlighting the right row.
 		if name, err := validatePickName(req.Name); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -886,7 +825,6 @@ func validatePickName(name string) (string, error) {
 	return name, nil
 }
 
-// candidateNamed reports whether any candidate in the list has this name.
 func candidateNamed(candidates []placeView, name string) bool {
 	for _, c := range candidates {
 		if c.Name == name {
@@ -1128,9 +1066,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-// thumbSize is the thumbnail's longest side in pixels; largeSize is
-// the enlarged lightbox version. Both go through the same converter
-// and cache; the lightbox just asks for the bigger one.
 const (
 	thumbSize = 800
 	largeSize = 1600

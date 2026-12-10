@@ -9,36 +9,7 @@
 //	suggestnames [flags] <root dir>
 //
 // The root dir holds YYYY-MM-DD folders (as sortlocal produces them).
-// Folders already named "YYYY-MM-DD - <description>" are handled the
-// same way: the date prefix is the day, and the description part is
-// replaced by the new picks.
-//
-// For each folder, photos are grouped into clusters (photos near each
-// other in space and time are one stop — one restaurant, one sight),
-// and one Google Places Nearby Search is made per cluster. You pick
-// from a shortlist per cluster; the proposed name is
-// "YYYY-MM-DD - <picked names joined with ', '>".
-//
-// A proposed name is capped at 255 bytes (the macOS APFS limit for a
-// single path component): trailing places are dropped until it fits,
-// and a single over-long place is truncated at a UTF-8 rune boundary,
-// so the rename can never fail on length.
-//
-// The server listens on 127.0.0.1:8765 by default (--port to change
-// it), so the URL is the same every run and can be bookmarked.
-//
-// The Places API needs an API key in config/config.json
-// (see config/example-config.json): set "places-api-key" there. If it
-// is missing, the tool says so and exits. --stub answers with canned
-// places and no network, for offline testing.
-//
-// Every real Nearby Search is counted in cache/places-usage.json
-// (gitignored), keyed by month and day, and the page header shows the
-// month's total against the 5,000-call free tier. --seed-usage N sets
-// this month's count to N and exits — use it once to start from the
-// total read out of the Cloud Console, instead of from zero, or any
-// time the tally needs correcting (for example if the tally file was
-// deleted, or calls were made outside this tool).
+// See README.md for the flags, the Places key, and the usage tally.
 package main
 
 import (
@@ -65,7 +36,6 @@ func main() {
 	radiusM := flag.Float64("radius-m", 200, "Places search radius in meters around each cluster")
 	flag.Parse()
 
-	// Seeding needs no root dir and no API key: set the count and stop.
 	if *seedUsage != -1 {
 		usage, err := suggest.SeedUsage(suggest.DefaultUsagePath, *seedUsage, time.Now())
 		if err != nil {

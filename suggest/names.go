@@ -41,12 +41,11 @@ func ParseFolderDate(folderName string) (string, bool) {
 // ComposeFolderName builds the proposed folder name from the day's date
 // prefix and the picked place names, in cluster (chronological) order:
 // "YYYY-MM-DD - place1, place2, place3". Duplicate names are kept
-// once, at their first position: two clusters at the same restaurant
-// still name it once. A slash in a pick is replaced with " - ": a
-// slash cannot appear in a folder name at all — on macOS it is the
-// path separator, so a rename with one fails as if the name were a
-// subdirectory that does not exist. It returns "" when there are no
-// picks, which means "do not rename". The result is capped at
+// once, at their first position. A slash in a pick is replaced with
+// " - ": a slash cannot appear in a folder name at all — on macOS it
+// is the path separator, so a rename with one fails as if the name
+// were a subdirectory that does not exist. It returns "" when there
+// are no picks, which means "do not rename". The result is capped at
 // MaxFolderNameBytes: trailing places are dropped one at a time until
 // it fits, and a single place that is still too long is truncated at
 // a UTF-8 rune boundary, so the rename can never fail on length.

@@ -71,8 +71,6 @@ const DefaultMaxResults = 5
 // showing the raw error.
 var ErrQuotaExceeded = errors.New("Places API quota exceeded — the daily quota resets at midnight Pacific")
 
-// restClient talks to the Places API (New) over plain REST: one POST per
-// call, API key in a header, no SDK and no new dependencies.
 type restClient struct {
 	apiKey     string
 	httpClient *http.Client

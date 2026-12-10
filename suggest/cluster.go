@@ -18,9 +18,6 @@ type Cluster struct {
 }
 
 // ClusterPhotos groups a folder's photos into clusters, oldest first.
-// Photos are walked in time order; a new cluster starts when a photo is
-// more than timeGap after the previous photo OR more than distanceM from
-// the current cluster's centroid.
 //
 // The time split is what makes this work in practice. Pure distance
 // fails twice: on a hike, photos spread along a trail would merge into
@@ -87,8 +84,6 @@ func median(values []float64) float64 {
 	return (sorted[n/2-1] + sorted[n/2]) / 2
 }
 
-// HaversineM returns the great-circle distance between two points in
-// meters.
 func HaversineM(lat1, lng1, lat2, lng2 float64) float64 {
 	const earthRadiusM = 6371000
 	toRad := func(d float64) float64 { return d * math.Pi / 180 }

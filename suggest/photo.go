@@ -3,13 +3,6 @@
 // labelling workflow: sortlocal sorts photos into YYYY-MM-DD folders,
 // suggestnames proposes "YYYY-MM-DD - <places>" names for them, and
 // labelphotos then puts those folder names into albums as labels.
-//
-// Places data comes from the Google Places API (New) Nearby Search —
-// one call per GPS cluster, never per photo, and never with image
-// recognition. See places.go for the API shape and cluster.go for how
-// photos are grouped into clusters before any call is made. Clusters
-// are in time order (oldest first), so the picks — and the folder name
-// built from them — list the day's stops in the order they were visited.
 package suggest
 
 import (
@@ -41,8 +34,6 @@ type Photo struct {
 	Duration   time.Duration
 }
 
-// LoadPhotos reads every file in dir (top level only, .DS_Store skipped)
-// and returns one Photo per file, in filename order.
 func LoadPhotos(dir string) ([]Photo, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -119,7 +110,6 @@ func InheritGPS(photos []Photo) bool {
 	return true
 }
 
-// HasAnyGPS reports whether any photo in the list has GPS coordinates.
 func HasAnyGPS(photos []Photo) bool {
 	for _, p := range photos {
 		if p.HasGPS {
