@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Find photos missing from an album</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>Find photos missing from an album</h1>
+  <p>Pick the album, then pick the pictures to compare. The photos in your pick that are not in the album are the ones still to add.</p>
+</header>
+<main>
+  <section id="step-album" class="card">
+    <h2>1. Pick the album</h2>
+    <label>Album name (just a label for this page)
+      <input id="album-name" type="text" placeholder="e.g. Turkey + Bologna — parents" autocomplete="off">
+    </label>
+    <p class="hint">In the Picker, search for the album title — or open it under Collections — then select all its photos and tap Done. Albums are not listed directly, so search is how you get to one.</p>
+    <button id="album-start" class="primary" type="button">Pick the album</button>
+    <p id="album-status" class="status" aria-live="polite"></p>
+    <p id="album-picker" hidden><a id="album-link" href="#" target="_blank" rel="noopener">Open the Picker ↗</a> <span class="hint">The tab closes itself after you pick.</span></p>
+  </section>
+
+  <section id="step-pictures" class="card" hidden>
+    <h2>2. Pick the pictures to compare</h2>
+    <p class="hint">Select the pictures to check — a date range, a trip, or whatever you want to compare against the album. Up to 2,000 items per pick.</p>
+    <button id="pictures-start" class="primary" type="button">Pick the pictures</button>
+    <p id="pictures-status" class="status" aria-live="polite"></p>
+    <p id="pictures-picker" hidden><a id="pictures-link" href="#" target="_blank" rel="noopener">Open the Picker ↗</a> <span class="hint">The tab closes itself after you pick.</span></p>
+  </section>
+
+  <section id="results" class="card" hidden>
+    <h2>Missing from <span id="results-album"></span></h2>
+    <p id="summary" class="status"></p>
+    <div class="actions">
+      <button id="copy" type="button">Copy missing filenames</button>
+      <span id="copied" class="hint" hidden>Copied.</span>
+      <button id="reset" type="button">Start over</button>
+    </div>
+    <div id="missing"></div>
+    <details id="present-wrap">
+      <summary id="present-summary"></summary>
+      <div id="present"></div>
+    </details>
+  </section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

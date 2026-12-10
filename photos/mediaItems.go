@@ -60,6 +60,12 @@ func (m *Client) GetMediaItemsFromSession(sessionID, pageToken string) (*MediaIt
 		mediaItems = append(mediaItems, &MediaItem{
 			ID:       pickedMediaItem.ID,
 			Filename: pickedMediaItem.MediaFile.Filename,
+			// The base URL is what the diff UI shows thumbnails with,
+			// and the MIME type is what tells a video from a photo
+			// there. The other tools only need the ID, filename, and
+			// creation time, so these two fields used to be dropped.
+			BaseURL:  pickedMediaItem.MediaFile.BaseUrl,
+			MimeType: pickedMediaItem.MediaFile.MimeType,
 			MediaMetadata: MediaMetadata{
 				CreationTime: pickedMediaItem.CreateTime,
 			},
