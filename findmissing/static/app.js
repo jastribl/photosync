@@ -3,8 +3,11 @@
 // computed server-side and comes back with /api/state.
 
 let state = null;
-let pollTimer = null;
-let countdownTimer = null;
+// One poll per side: the album and the pictures can be picked at the
+// same time, so each side has its own poll and countdown timers. A
+// single shared timer would stop the first pick when the second one
+// started.
+let pollTimers = {};
 
 const $ = (id) => document.getElementById(id);
 const POLL_MS = 3000;
@@ -45,8 +48,8 @@ function setStatus(el, text, spinning = true) {
 // phase. The countdown is derived from the time until the next poll,
 // so it runs 3, 2, 1, 0 in step with the poll — a counter that each
 // poll reset only ever showed 2 and 1.
-function startPolling(pollFn, statusEl, waitingText, fetchingText) {
-  stopPolling();
+function startPolling(side, pollFn, statusEl, waitingText, fetchingText) {
+  stopPolling(side);
   let phase = 'waiting';
   let nextCheckAt = 0;
   const showStatus = () => {
@@ -62,23 +65,32 @@ function startPolling(pollFn, statusEl, waitingText, fetchingText) {
     showStatus();
     const result = await pollFn();
     if (result === true) {
-      stopPolling();
+      stopPolling(side);
+      // Re-render once the poll has stopped, so the final status
+      // text lands — render skips a side's status line while its
+      // poll is still running.
+      loadState();
     } else if (typeof result === 'string') {
-      stopPolling();
+      stopPolling(side);
       setStatus(statusEl, result, false);
     } else {
       phase = result.phase || 'waiting';
       showStatus();
     }
   };
-  countdownTimer = setInterval(showStatus, 1000);
-  pollTimer = setInterval(run, POLL_MS);
+  pollTimers[side] = {
+    poll: setInterval(run, POLL_MS),
+    countdown: setInterval(showStatus, 1000),
+  };
   run();
 }
 
-function stopPolling() {
-  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-  if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+function stopPolling(side) {
+  const t = pollTimers[side];
+  if (!t) return;
+  clearInterval(t.poll);
+  clearInterval(t.countdown);
+  delete pollTimers[side];
 }
 
 async function loadState() {
@@ -93,14 +105,16 @@ function setInputValue(el, value) {
 }
 
 function render() {
-  // Step 1 is always visible; step 2 appears once the album is picked;
-  // the results appear once the pictures are picked — there is no
-  // "show the diff" step, the diff is always there when both sides
-  // have something.
-  $('step-pictures').hidden = state.step === 'album';
+  // Both pick steps are always visible, so the album and the pictures
+  // can be picked at the same time; the results appear once both
+  // sides have something — there is no "show the diff" step, the diff
+  // is always there when both sides have something.
   $('results').hidden = state.step !== 'done';
 
-  if (state.albumDone) {
+  // The album status is only written for a non-empty pick: an empty
+  // pick gets a warning written over it by the poll, and a later
+  // re-render must not write "Album picked: 0 photos." over that.
+  if (state.albumDone && state.albumCount > 0) {
     $('album-status').textContent = `Album picked: ${state.albumCount} photo${state.albumCount === 1 ? '' : 's'}.`;
   }
   // Once an album is picked the button is for picking another one.
@@ -125,13 +139,16 @@ function render() {
   $('pictures-reselect').disabled = !!state.picturesPicker && !state.picturesPickDone;
   $('pictures-add').hidden = state.picturesCount === 0;
   $('pictures-add').disabled = !!state.picturesPicker && !state.picturesPickDone;
-  if (state.picturesPickDone && state.step === 'pictures') {
-    // A pick that came back empty: say so, so it is not silent and
-    // the start button above is the way back.
-    $('pictures-status').textContent = 'No pictures were picked — pick the pictures again.';
-  }
-  if (state.step === 'done') {
-    $('pictures-status').textContent = `Pictures picked: ${state.picturesCount} photo${state.picturesCount === 1 ? '' : 's'}.`;
+  // The pictures status line is the poll's while a pictures pick is
+  // open; otherwise it says how many pictures are picked — whenever
+  // they were picked, the album need not be done yet — or that an
+  // empty pick needs another try.
+  if (!pollTimers.pictures) {
+    if (state.picturesCount > 0) {
+      $('pictures-status').textContent = `Pictures picked: ${state.picturesCount} photo${state.picturesCount === 1 ? '' : 's'}.`;
+    } else if (state.picturesPickDone) {
+      $('pictures-status').textContent = 'No pictures were picked — pick the pictures again.';
+    }
   }
 
   if (state.step === 'done') {
@@ -469,7 +486,7 @@ async function startAlbum() {
   }
   const data = await res.json();
   navigatePickerTab(tab, data.pickerUri, $('album-link'), $('album-picker'));
-  startPolling(pollAlbum, $('album-status'), 'Picker open…', 'Your pick is ready — fetching the album photos…');
+  startPolling('album', pollAlbum, $('album-status'), 'Picker open…', 'Your pick is ready — fetching the album photos…');
 }
 
 async function pollAlbum() {
@@ -502,7 +519,7 @@ async function startPictures() {
   }
   const data = await res.json();
   navigatePickerTab(tab, data.pickerUri, $('pictures-link'), $('pictures-picker'));
-  startPolling(pollPictures, $('pictures-status'), 'Picker open…', 'Your pick is ready — fetching the pictures…');
+  startPolling('pictures', pollPictures, $('pictures-status'), 'Picker open…', 'Your pick is ready — fetching the pictures…');
 }
 
 async function pollPictures() {
@@ -510,7 +527,7 @@ async function pollPictures() {
   if (!res.ok) return 'Could not check the Picker session: ' + (await res.text()) + ' Try picking the pictures again.';
   const data = await res.json();
   if (data.done) {
-    loadState();
+    await loadState();
     return true;
   }
   return { phase: data.phase || 'waiting' };
@@ -522,7 +539,7 @@ async function pollPictures() {
 // it is keyed by filename + taken, so ticks carry over when the same
 // photos are re-picked and drop when they are not.
 async function reselectPictures() {
-  stopPolling();
+  stopPolling('pictures');
   const tab = openPickerTab();
   $('pictures-reselect').disabled = true;
   const res = await fetch('/api/pictures/reselect', { method: 'POST' });
@@ -534,7 +551,7 @@ async function reselectPictures() {
   }
   const data = await res.json();
   navigatePickerTab(tab, data.pickerUri, $('pictures-link'), $('pictures-picker'));
-  startPolling(pollPictures, $('pictures-status'), 'Picker open…', 'Your pick is ready — fetching the pictures…');
+  startPolling('pictures', pollPictures, $('pictures-status'), 'Picker open…', 'Your pick is ready — fetching the pictures…');
 }
 
 // setExcludeNote writes the note to the right of the date range: the
