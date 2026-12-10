@@ -15,6 +15,7 @@
     <h2>1. Pick the album</h2>
     <button id="album-start" class="primary" type="button">Pick the album</button>
     <p id="album-status" class="status" aria-live="polite"></p>
+    <p id="album-stale" class="hint" hidden></p>
     <p id="album-picker" hidden><a id="album-link" href="#" target="_blank" rel="noopener">Open the Picker ↗</a></p>
     <div class="save-row" id="album-save-row" hidden>
       <span>Save this album pick</span>
@@ -29,6 +30,7 @@
     <button id="pictures-reselect" type="button" hidden>Reselect the pictures</button>
     <button id="pictures-add" type="button" hidden>Add more pictures</button>
     <p id="pictures-status" class="status" aria-live="polite"></p>
+    <p id="pictures-stale" class="hint" hidden></p>
     <p id="pictures-picker" hidden><a id="pictures-link" href="#" target="_blank" rel="noopener">Open the Picker ↗</a></p>
     <div class="save-row" id="pictures-save-row" hidden>
       <span>Save these pictures</span>
@@ -40,6 +42,7 @@
   <section id="saved" class="card">
     <h2>Saved selections</h2>
     <p id="saved-empty" class="status">No saved selections yet — pick something, then save it with a name.</p>
+    <p id="saved-corrupt" class="hint error" hidden>The saved selections file could not be read — it may be corrupt. Delete cache/saved-picker-sessions.json to start fresh.</p>
     <div id="saved-list"></div>
     <span id="saved-error" class="hint error"></span>
   </section>

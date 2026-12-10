@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jastribl/photosync/photos"
 )
@@ -190,6 +192,111 @@ func TestSavedLoadFallsBackWhenSessionIsGone(t *testing.T) {
 	}
 	if len(s.album.items) != 1 || s.album.items[0].BaseURL != "https://example.com/photo-1" {
 		t.Errorf("load should fall back to the stored items, got %+v", s.album.items)
+	}
+}
+
+func TestSavedLoadSkipsExpiredSession(t *testing.T) {
+	s := testSavedServer(t)
+	s.album = pickState{sessionID: "sess-album", items: testSavedItems(1), done: true, sessionExpires: time.Now().Add(-time.Hour)}
+	if rec := postJSON(t, s, "/api/saved", `{"name":"My album","side":"album"}`); rec.Code != 200 {
+		t.Fatalf("save should be 200, got %d", rec.Code)
+	}
+	id := getState(t, s).Saved[0].ID
+
+	s.fetchSessionItems = func(sessionID string) ([]*photos.MediaItem, error) {
+		t.Error("an expired session should not be re-listed")
+		return nil, fmt.Errorf("should not be called")
+	}
+	s.album = pickState{}
+	if rec := postJSON(t, s, "/api/saved/load", fmt.Sprintf(`{"id":%q,"side":"album"}`, id)); rec.Code != 200 {
+		t.Fatalf("load should be 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if s.album.stale != "expired" {
+		t.Errorf("loading an expired session should mark the side stale=expired, got %q", s.album.stale)
+	}
+	if len(s.album.items) != 1 || s.album.items[0].BaseURL != "https://example.com/photo-1" {
+		t.Errorf("load should fall back to the stored items, got %+v", s.album.items)
+	}
+}
+
+func TestSavedLoadUnreachableSession(t *testing.T) {
+	s := testSavedServer(t)
+	s.album = pickState{sessionID: "sess-album", items: testSavedItems(1), done: true, sessionExpires: time.Now().Add(time.Hour)}
+	if rec := postJSON(t, s, "/api/saved", `{"name":"My album","side":"album"}`); rec.Code != 200 {
+		t.Fatalf("save should be 200, got %d", rec.Code)
+	}
+	id := getState(t, s).Saved[0].ID
+
+	s.fetchSessionItems = func(sessionID string) ([]*photos.MediaItem, error) {
+		return nil, fmt.Errorf("session gone")
+	}
+	s.album = pickState{}
+	if rec := postJSON(t, s, "/api/saved/load", fmt.Sprintf(`{"id":%q,"side":"album"}`, id)); rec.Code != 200 {
+		t.Fatalf("load should be 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if s.album.stale != "unreachable" {
+		t.Errorf("a failed re-list should mark the side stale=unreachable, got %q", s.album.stale)
+	}
+	if len(s.album.items) != 1 {
+		t.Errorf("load should fall back to the stored items, got %d", len(s.album.items))
+	}
+}
+
+func TestSavedMetaShowsExpired(t *testing.T) {
+	s := testSavedServer(t)
+	s.album = pickState{sessionID: "sess-old", items: testSavedItems(1), done: true, sessionExpires: time.Now().Add(-time.Hour)}
+	if rec := postJSON(t, s, "/api/saved", `{"name":"Old","side":"album"}`); rec.Code != 200 {
+		t.Fatalf("save should be 200, got %d", rec.Code)
+	}
+	s.album = pickState{sessionID: "sess-new", items: testSavedItems(1), done: true, sessionExpires: time.Now().Add(time.Hour)}
+	if rec := postJSON(t, s, "/api/saved", `{"name":"New","side":"album"}`); rec.Code != 200 {
+		t.Fatalf("save should be 200, got %d", rec.Code)
+	}
+	saved := getState(t, s).Saved
+	if len(saved) != 2 || !saved[0].SessionExpired || saved[1].SessionExpired {
+		t.Errorf("meta should flag only the expired session, got %+v", saved)
+	}
+}
+
+func TestSavedCorruptFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "saved.json")
+	if err := os.WriteFile(path, []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(nil)
+	s.savedPath = path
+
+	st := getState(t, s)
+	if !st.SavedCorrupt {
+		t.Error("state should report the corrupt file")
+	}
+	if len(st.Saved) != 0 {
+		t.Errorf("corrupt file should list no selections, got %d", len(st.Saved))
+	}
+	s.album = pickState{items: testSavedItems(1), done: true}
+	if rec := postJSON(t, s, "/api/saved", `{"name":"X","side":"album"}`); rec.Code != 500 {
+		t.Errorf("saving over a corrupt file should be 500, got %d", rec.Code)
+	}
+	if rec := postJSON(t, s, "/api/saved/delete", `{"id":"x"}`); rec.Code != 500 {
+		t.Errorf("deleting with a corrupt file should be 500, got %d", rec.Code)
+	}
+	b, _ := os.ReadFile(path)
+	if string(b) != "{not json" {
+		t.Error("a refused save should not overwrite the corrupt file")
+	}
+}
+
+func TestSavedLoadEmptySelection(t *testing.T) {
+	s := testSavedServer(t)
+	if err := writeSavedFile(s.savedPath, []savedSelection{{ID: "empty-1", Name: "Empty", SavedAt: time.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	rec := postJSON(t, s, "/api/saved/load", `{"id":"empty-1","side":"album"}`)
+	if rec.Code != 400 {
+		t.Fatalf("loading an empty selection should be 400, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "can no longer be used") {
+		t.Errorf("the error should say the selection can no longer be used, got %q", rec.Body.String())
 	}
 }
 

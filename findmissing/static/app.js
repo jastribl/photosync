@@ -159,6 +159,13 @@ function render() {
   $('pictures-save-name').placeholder = `Pictures · ${state.picturesCount} photo${state.picturesCount === 1 ? '' : 's'}`;
   renderSaved();
 
+  // A side loaded from a saved selection whose session is gone keeps
+  // working, but its thumbnails may not load — say so under the step,
+  // and say so in the saved card when the list itself could not be read.
+  setStaleNote($('album-stale'), state.albumStale);
+  setStaleNote($('pictures-stale'), state.picturesStale);
+  $('saved-corrupt').hidden = !state.savedCorrupt;
+
   if (state.step === 'done') {
     $('results-heading').textContent = 'Missing from the album';
     let summary = `${state.albumCount} in the album · ${state.picturesCount} compared`;
@@ -177,6 +184,21 @@ function render() {
     renderList($('present'), state.present, '', false);
     updateSelectionUI();
   }
+}
+
+// setStaleNote says under a step that its photos came from a saved
+// selection whose Picker session is gone: the diff and the Google
+// Photos links still work, only the thumbnails may not load.
+function setStaleNote(el, stale) {
+  if (!stale) {
+    el.hidden = true;
+    el.textContent = '';
+    return;
+  }
+  el.hidden = false;
+  el.textContent = stale === 'expired'
+    ? 'Loaded from a saved selection — the Picker session has expired, so thumbnails may not show. The diff and Google Photos links still work.'
+    : 'Loaded from a saved selection — the Picker session could not be reached, so thumbnails may not show. The diff and Google Photos links still work.';
 }
 
 // formatSavedAt renders a saved time the way the list shows it:
@@ -206,7 +228,11 @@ function renderSaved() {
     name.textContent = s.name;
     const sub = document.createElement('span');
     sub.className = 'saved-sub hint';
-    sub.textContent = `${s.count} photo${s.count === 1 ? '' : 's'} · saved ${formatSavedAt(s.savedAt)}`;
+    let subText = `${s.count} photo${s.count === 1 ? '' : 's'} · saved ${formatSavedAt(s.savedAt)}`;
+    // An expired session still loads from the stored items, so the
+    // entry stays usable — but say so before it is picked.
+    if (s.sessionExpired) subText += ' · session expired';
+    sub.textContent = subText;
     meta.append(name, sub);
     const actions = document.createElement('div');
     actions.className = 'saved-actions';

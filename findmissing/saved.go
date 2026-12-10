@@ -27,6 +27,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -41,22 +42,25 @@ const savedSelectionsFile = "cache/saved-picker-sessions.json"
 
 // savedSelection is one named pick: the items as they were picked,
 // and the Picker session they came from (for a fresh re-fetch while
-// it is still alive).
+// it is still alive), with that session's expiry so a load can tell
+// whether the session is still worth calling.
 type savedSelection struct {
-	ID        string              `json:"id"`
-	Name      string              `json:"name"`
-	SavedAt   time.Time           `json:"savedAt"`
-	SessionID string              `json:"sessionId"`
-	Items     []*photos.MediaItem `json:"items"`
+	ID             string              `json:"id"`
+	Name           string              `json:"name"`
+	SavedAt        time.Time           `json:"savedAt"`
+	SessionID      string              `json:"sessionId"`
+	SessionExpires time.Time           `json:"sessionExpires,omitempty"`
+	Items          []*photos.MediaItem `json:"items"`
 }
 
 // savedMeta is what the page lists: the name, when it was saved, and
 // how many photos are in it. The items themselves travel only on load.
 type savedMeta struct {
-	ID      string    `json:"id"`
-	Name    string    `json:"name"`
-	SavedAt time.Time `json:"savedAt"`
-	Count   int       `json:"count"`
+	ID             string    `json:"id"`
+	Name           string    `json:"name"`
+	SavedAt        time.Time `json:"savedAt"`
+	Count          int       `json:"count"`
+	SessionExpired bool      `json:"sessionExpired,omitempty"`
 }
 
 type savedFile struct {
@@ -83,7 +87,25 @@ func writeSavedFile(path string, selections []savedSelection) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, b, 0o644)
+	// Write to a temp file in the same directory and rename it over
+	// the real one, so a crash mid-write cannot leave a half-written
+	// list behind — with one file holding everything, a torn write
+	// would lose every saved selection at once.
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".saved-*.json")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	return os.Rename(tmpName, path)
 }
 
 func newSavedID() string {
@@ -109,15 +131,24 @@ func defaultSavedName(side string, count int) string {
 }
 
 // ensureSavedLocked loads the saved list from disk the first time it
-// is needed. A missing or unreadable file just means no saved
-// selections yet — the list starts empty and the next save writes it.
+// is needed. A missing file just means no saved selections yet. A file
+// that exists but cannot be read is different: the list starts empty,
+// but the corruption is remembered, so a later save does not silently
+// overwrite a possibly recoverable file — saves and deletes refuse
+// until it is fixed or removed.
 func (s *Server) ensureSavedLocked() {
 	if s.savedLoaded {
 		return
 	}
 	s.savedLoaded = true
-	if selections, err := readSavedFile(s.savedPath); err == nil {
+	selections, err := readSavedFile(s.savedPath)
+	if err == nil {
 		s.saved = selections
+		return
+	}
+	if !os.IsNotExist(err) {
+		s.savedCorrupt = true
+		log.Printf("saved Picker selections file %s is unreadable (%v); refusing to overwrite it", s.savedPath, err)
 	}
 }
 
@@ -125,10 +156,11 @@ func (s *Server) savedMetasLocked() []savedMeta {
 	metas := make([]savedMeta, 0, len(s.saved))
 	for _, sel := range s.saved {
 		metas = append(metas, savedMeta{
-			ID:      sel.ID,
-			Name:    sel.Name,
-			SavedAt: sel.SavedAt,
-			Count:   len(sel.Items),
+			ID:             sel.ID,
+			Name:           sel.Name,
+			SavedAt:        sel.SavedAt,
+			Count:          len(sel.Items),
+			SessionExpired: !sel.SessionExpires.IsZero() && time.Now().After(sel.SessionExpires),
 		})
 	}
 	return metas
@@ -154,12 +186,17 @@ func (s *Server) handleSavedSave(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensureSavedLocked()
+	if s.savedCorrupt {
+		http.Error(w, "the saved selections file is unreadable — remove or fix "+s.savedPath+" to save again", http.StatusInternalServerError)
+		return
+	}
 	var items []*photos.MediaItem
 	var sessionID string
+	var sessionExpires time.Time
 	if req.Side == "album" {
-		items, sessionID = s.album.items, s.album.sessionID
+		items, sessionID, sessionExpires = s.album.items, s.album.sessionID, s.album.sessionExpires
 	} else {
-		items, sessionID = s.pictures.items, s.pictures.sessionID
+		items, sessionID, sessionExpires = s.pictures.items, s.pictures.sessionID, s.pictures.sessionExpires
 	}
 	if len(items) == 0 {
 		http.Error(w, "nothing picked to save yet", http.StatusBadRequest)
@@ -170,11 +207,12 @@ func (s *Server) handleSavedSave(w http.ResponseWriter, r *http.Request) {
 		name = defaultSavedName(req.Side, len(items))
 	}
 	sel := savedSelection{
-		ID:        newSavedID(),
-		Name:      name,
-		SavedAt:   time.Now(),
-		SessionID: sessionID,
-		Items:     items,
+		ID:             newSavedID(),
+		Name:           name,
+		SavedAt:        time.Now(),
+		SessionID:      sessionID,
+		SessionExpires: sessionExpires,
+		Items:          items,
 	}
 	next := append(append([]savedSelection{}, s.saved...), sel)
 	if err := writeSavedFile(s.savedPath, next); err != nil {
@@ -192,11 +230,14 @@ type loadSelectionRequest struct {
 
 // handleSavedLoad loads a saved selection into a side. It tries the
 // stored Picker session first, so the items come back with fresh base
-// URLs while the session is still alive; if the session is gone (or
-// the re-fetch comes back empty) it falls back to the stored items,
-// which still diff and link correctly. Loading as the album swaps only
-// the album; loading as the pictures replaces the pictures and clears
-// the date exclusion, the way reselecting them does.
+// URLs while the session is still alive; if the session has expired
+// (by its stored expiry, so no call is wasted on it) or the re-list
+// fails, it falls back to the stored items, which still diff and link
+// correctly — the side is marked stale, so the page can say the
+// thumbnails may not load. A selection with no usable items at all
+// cannot be loaded: the user has to pick the photos again. Loading as
+// the album swaps only the album; loading as the pictures replaces the
+// pictures and clears the date exclusion, the way reselecting them does.
 func (s *Server) handleSavedLoad(w http.ResponseWriter, r *http.Request) {
 	var req loadSelectionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -222,11 +263,16 @@ func (s *Server) handleSavedLoad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sessionID := sel.SessionID
+	sessionExpires := sel.SessionExpires
 	stored := sel.Items
 	s.mu.Unlock()
 
 	items := stored
-	if sessionID != "" && s.fetchSessionItems != nil {
+	stale := ""
+	if !sessionExpires.IsZero() && time.Now().After(sessionExpires) {
+		// The session has expired: no point calling it.
+		stale = "expired"
+	} else if sessionID != "" && s.fetchSessionItems != nil {
 		if fresh, err := s.fetchSessionItems(sessionID); err == nil && len(fresh) > 0 {
 			items = fresh
 			// Keep the stored copy fresh too, so the next load
@@ -242,19 +288,24 @@ func (s *Server) handleSavedLoad(w http.ResponseWriter, r *http.Request) {
 			}
 			_ = writeSavedFile(s.savedPath, s.saved)
 			s.mu.Unlock()
+		} else {
+			// The session looked alive but could not be re-listed
+			// (revoked, network, or already gone): the stored
+			// items still work.
+			stale = "unreachable"
 		}
 	}
 	if len(items) == 0 {
-		http.Error(w, "the saved selection is empty", http.StatusBadRequest)
+		http.Error(w, "This saved selection can no longer be used — pick the photos again.", http.StatusBadRequest)
 		return
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if req.Side == "album" {
-		s.album = pickState{sessionID: sessionID, items: items, done: true}
+		s.album = pickState{sessionID: sessionID, items: items, done: true, sessionExpires: sessionExpires, stale: stale}
 	} else {
-		s.pictures = pickState{sessionID: sessionID, items: items, done: true, appendMode: true}
+		s.pictures = pickState{sessionID: sessionID, items: items, done: true, appendMode: true, sessionExpires: sessionExpires, stale: stale}
 		s.excludeFrom, s.excludeTo = "", ""
 	}
 	for _, item := range items {
@@ -280,6 +331,10 @@ func (s *Server) handleSavedDelete(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensureSavedLocked()
+	if s.savedCorrupt {
+		http.Error(w, "the saved selections file is unreadable — remove or fix "+s.savedPath+" to delete again", http.StatusInternalServerError)
+		return
+	}
 	next := s.saved[:0]
 	found := false
 	for _, sel := range s.saved {

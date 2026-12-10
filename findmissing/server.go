@@ -88,6 +88,17 @@ type pickState struct {
 	// (the album side, which is one pick).
 	appendMode bool
 	items      []*photos.MediaItem
+	// sessionExpires is when the Picker session that produced these
+	// items expires (zero when unknown). A saved selection keeps it,
+	// so loading can tell whether the session is still worth
+	// re-listing without calling it.
+	sessionExpires time.Time
+	// stale says why these items came from the saved copy instead of
+	// a live session: "" (fresh), "expired" (the session had
+	// expired), "unreachable" (the session looked alive but the
+	// re-list failed). Stale items still diff and link correctly;
+	// only their thumbnails may not load.
+	stale string
 }
 
 // mediaRef is what the media proxy needs for one picked item: the
@@ -117,10 +128,13 @@ type Server struct {
 	media       map[string]mediaRef
 	// saved is the named Picker selections (see saved.go), loaded
 	// from disk on first use. savedPath is the cache file; tests
-	// point it at a temp file.
-	saved       []savedSelection
-	savedLoaded bool
-	savedPath   string
+	// point it at a temp file. savedCorrupt means the file exists
+	// but could not be read — the list is empty and saves refuse to
+	// overwrite it, so a possibly recoverable file is not destroyed.
+	saved        []savedSelection
+	savedLoaded  bool
+	savedCorrupt bool
+	savedPath    string
 	// fetchSessionItems re-lists a Picker session's items. It is a
 	// field so tests can stub it; in production it is the client's
 	// authenticated call.
@@ -209,6 +223,9 @@ type stateJSON struct {
 	ExcludeFrom      string      `json:"excludeFrom"`
 	ExcludeTo        string      `json:"excludeTo"`
 	Saved            []savedMeta `json:"saved,omitempty"`
+	SavedCorrupt     bool        `json:"savedCorrupt,omitempty"`
+	AlbumStale       string      `json:"albumStale,omitempty"`
+	PicturesStale    string      `json:"picturesStale,omitempty"`
 	Missing          []itemJSON  `json:"missing,omitempty"`
 	Present          []itemJSON  `json:"present,omitempty"`
 }
@@ -281,6 +298,9 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		ExcludeFrom:      s.excludeFrom,
 		ExcludeTo:        s.excludeTo,
 		Saved:            s.savedMetasLocked(),
+		SavedCorrupt:     s.savedCorrupt,
+		AlbumStale:       s.album.stale,
+		PicturesStale:    s.pictures.stale,
 	}
 	st.ExcludedCount = len(s.pictures.items) - len(s.comparedPictures())
 	st.Step = "album"
@@ -457,7 +477,7 @@ func (s *Server) handleAlbumStart(w http.ResponseWriter, r *http.Request) {
 	// re-runs on the same pictures once the new album is picked, so
 	// swapping albums never forces a re-pick of the pictures. The
 	// pictures only change when they are re-picked on purpose.
-	s.album = pickState{sessionID: session.ID, pickerURI: session.PickerURI + "/autoclose"}
+	s.album = pickState{sessionID: session.ID, pickerURI: session.PickerURI + "/autoclose", sessionExpires: session.ExpireTime}
 	s.mu.Unlock()
 	writeJSON(w, map[string]string{"pickerUri": session.PickerURI + "/autoclose"})
 }
@@ -474,6 +494,7 @@ func (s *Server) handlePicturesStart(w http.ResponseWriter, r *http.Request) {
 	// per-session cap is built: pick, pick again, and the sets merge.
 	s.pictures.sessionID = session.ID
 	s.pictures.pickerURI = session.PickerURI + "/autoclose"
+	s.pictures.sessionExpires = session.ExpireTime
 	s.pictures.fetching = false
 	s.pictures.done = false
 	s.pictures.appendMode = true
@@ -495,7 +516,7 @@ func (s *Server) handlePicturesReselect(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.mu.Lock()
-	s.pictures = pickState{sessionID: session.ID, pickerURI: session.PickerURI + "/autoclose", appendMode: true}
+	s.pictures = pickState{sessionID: session.ID, pickerURI: session.PickerURI + "/autoclose", appendMode: true, sessionExpires: session.ExpireTime}
 	s.excludeFrom, s.excludeTo = "", ""
 	s.mu.Unlock()
 	writeJSON(w, map[string]string{"pickerUri": session.PickerURI + "/autoclose"})
