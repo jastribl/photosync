@@ -716,6 +716,30 @@ func TestZeroResultClusterDoesNotNullTheFolder(t *testing.T) {
 	}
 }
 
+func TestPickCustomTrimsTrailingSpace(t *testing.T) {
+	root, places := fixtureRoot(t)
+	s := newTestServer(t, root, places)
+	// The page sends the raw value while typing (a trailing space is
+	// part of the name being typed); the server trims it when the
+	// pick is stored, so the proposed name never carries it.
+	status, body := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"custom","name":"My Cafe "}`)
+	if status != http.StatusOK {
+		t.Fatalf("pick status = %d: %v", status, body)
+	}
+	if got := body["proposedName"]; got != "2026-11-27 - My Cafe" {
+		t.Errorf("proposedName = %q, want the trailing space trimmed at submit", got)
+	}
+	picks := body["picks"].([]any)
+	if picks[0].(map[string]any)["name"] != "My Cafe" {
+		t.Errorf("pick = %v, want the stored name trimmed", picks[0])
+	}
+	// A whitespace-only name still counts as clearing the pick.
+	status, body = postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"custom","name":"   "}`)
+	if status != http.StatusBadRequest {
+		t.Errorf("whitespace-only custom: status = %d, want 400: %v", status, body)
+	}
+}
+
 func folderNamesFromState(t *testing.T, s *Server) map[string]map[string]any {
 	t.Helper()
 	_, body := getJSON(t, s, "/api/state")

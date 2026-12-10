@@ -210,6 +210,10 @@
     input.style.fontSize = "15px";
     input.style.margin = "6px 0";
     input.addEventListener("input", function () { nameEdited = true; });
+    // Blur trims the name, like the pick boxes: never while typing.
+    // (The server also trims on submit, so clicking Confirm with the
+    // field still focused is covered too.)
+    input.addEventListener("change", function () { input.value = input.value.trim(); });
     box.appendChild(input);
     box.appendChild(el("p", "hint", "Edit the name if you like — fix a typo, add a place the search missed, drop one you don't want. It must still start with " + d.date + ", and names over 255 bytes are shortened."));
     var actions = el("div", "folder-actions");
@@ -297,15 +301,26 @@
           edit.value = pick.name;
           edit.setAttribute("aria-label", "Edit the picked name");
           edit.addEventListener("input", function () {
-            var value = edit.value.trim();
-            if (!value) {
+            // Never trim while typing: a trailing space is part of
+            // the name being typed, and trimming here eats it
+            // mid-word. The raw value is the pick — the server
+            // trims it when it is stored, and the box itself is
+            // trimmed on blur. Only a whitespace-only value counts
+            // as clearing the pick.
+            var raw = edit.value;
+            if (!raw.trim()) {
               // Clearing the edit removes the pick.
               schedulePick(d.id, cluster.index, { mode: "skip" }, edit.id);
-            } else if (value !== pick.name) {
-              schedulePick(d.id, cluster.index, { mode: "edited", place: cand.name, name: value }, edit.id);
+            } else if (raw !== pick.name) {
+              schedulePick(d.id, cluster.index, { mode: "edited", place: cand.name, name: raw }, edit.id);
             }
           });
-          edit.addEventListener("change", function () { flushScheduledPick(); });
+          edit.addEventListener("change", function () {
+            // Blur: typing is done, so trim the box to match the
+            // stored pick, then send anything still pending.
+            edit.value = edit.value.trim();
+            flushScheduledPick();
+          });
           li.appendChild(edit);
           li.appendChild(el("span", "hint", "Edit the name — it saves as you type; clearing it removes the pick."));
         }
@@ -335,15 +350,22 @@
     custom.value = pick.mode === "custom" ? pick.name : "";
     custom.setAttribute("aria-label", "Type a custom place name");
     custom.addEventListener("input", function () {
-      var value = custom.value.trim();
-      if (!value) {
+      // Never trim while typing — same rule as the edit field: the
+      // raw value is the pick, the server trims it when stored, and
+      // the box is trimmed on blur. Only whitespace-only counts as
+      // clearing the box.
+      var raw = custom.value;
+      if (!raw.trim()) {
         // Clearing the box removes the pick.
         schedulePick(d.id, cluster.index, { mode: "skip" }, custom.id);
-      } else if (pick.mode !== "custom" || value !== pick.name) {
-        schedulePick(d.id, cluster.index, { mode: "custom", name: value }, custom.id);
+      } else if (pick.mode !== "custom" || raw !== pick.name) {
+        schedulePick(d.id, cluster.index, { mode: "custom", name: raw }, custom.id);
       }
     });
-    custom.addEventListener("change", function () { flushScheduledPick(); });
+    custom.addEventListener("change", function () {
+      custom.value = custom.value.trim();
+      flushScheduledPick();
+    });
     actions.appendChild(custom);
     actions.appendChild(el("span", "hint", "Click a place to select it — click again to undo. Or just type a name: typing sets the pick, clearing it removes it."));
     div.appendChild(actions);
@@ -487,15 +509,31 @@
       body: JSON.stringify(body)
     }).then(function (detail) {
       if (seq !== pickSeq) return; // superseded by a newer pick
+      // The re-render rebuilds every input from the server's stored
+      // (trimmed) values. If the user is still typing in a text
+      // field, keep their text as-is — otherwise a trailing space
+      // they just typed is eaten mid-word when the round-trip comes
+      // back. Trimming happens on blur, not mid-typing.
+      var active = document.activeElement;
+      var activeId = null;
+      var activeValue = null;
+      if (active && active.tagName === "INPUT" && active.type === "text") {
+        activeId = active.id;
+        activeValue = active.value;
+      }
       currentDetail = detail;
       renderDetail(detail);
-      if (focusId) {
-        var t = document.getElementById(focusId);
-        if (t) {
-          t.focus();
-          if (t.setSelectionRange) {
-            try { t.setSelectionRange(t.value.length, t.value.length); } catch (e) {}
-          }
+      var t = null;
+      if (activeId) {
+        t = document.getElementById(activeId);
+        if (t) t.value = activeValue;
+      } else if (focusId) {
+        t = document.getElementById(focusId);
+      }
+      if (t) {
+        t.focus();
+        if (t.setSelectionRange) {
+          try { t.setSelectionRange(t.value.length, t.value.length); } catch (e) {}
         }
       }
     }).catch(function (err) {
