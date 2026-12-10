@@ -1,0 +1,304 @@
+// Saved Picker selections: a picked set (the album, or the pictures to
+// compare) can be saved under a name and loaded again later, so a batch
+// that gets compared against several albums does not have to be
+// re-picked in the Picker UI every time.
+//
+// What is stored is the picked items themselves, plus the Picker
+// session they came from. The session ID alone is not enough: a Picker
+// session expires (its expireTime is on the session; reports put it at
+// roughly a day to a week), and its base URLs die after about an hour.
+// The stored items keep working after the session is gone — the diff
+// only needs filename + creation time, and the Google Photos link only
+// needs the item ID — while loading tries the stored session first, so
+// as long as it is still alive the items come back with fresh base
+// URLs and the thumbnails keep working. If the session is gone, the
+// load falls back to the stored items and the thumbnails just drop,
+// the way stale ones already do.
+//
+// The list lives in cache/saved-picker-sessions.json, the same cache
+// dir the other tools use for local state. It is deliberately a plain
+// list of named item sets, not tied to this page, so later pages can
+// share it.
+
+package findmissing
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/jastribl/photosync/photos"
+)
+
+// savedSelectionsFile is where the named selections live. It is a
+// cache file, not a document — gitignored with the rest of cache/.
+const savedSelectionsFile = "cache/saved-picker-sessions.json"
+
+// savedSelection is one named pick: the items as they were picked,
+// and the Picker session they came from (for a fresh re-fetch while
+// it is still alive).
+type savedSelection struct {
+	ID        string              `json:"id"`
+	Name      string              `json:"name"`
+	SavedAt   time.Time           `json:"savedAt"`
+	SessionID string              `json:"sessionId"`
+	Items     []*photos.MediaItem `json:"items"`
+}
+
+// savedMeta is what the page lists: the name, when it was saved, and
+// how many photos are in it. The items themselves travel only on load.
+type savedMeta struct {
+	ID      string    `json:"id"`
+	Name    string    `json:"name"`
+	SavedAt time.Time `json:"savedAt"`
+	Count   int       `json:"count"`
+}
+
+type savedFile struct {
+	Selections []savedSelection `json:"selections"`
+}
+
+func readSavedFile(path string) ([]savedSelection, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var f savedFile
+	if err := json.Unmarshal(b, &f); err != nil {
+		return nil, err
+	}
+	return f.Selections, nil
+}
+
+func writeSavedFile(path string, selections []savedSelection) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(savedFile{Selections: selections}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0o644)
+}
+
+func newSavedID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("saved-%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b[:])
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
+func defaultSavedName(side string, count int) string {
+	if side == "album" {
+		return fmt.Sprintf("Album · %d photo%s", count, plural(count))
+	}
+	return fmt.Sprintf("Pictures · %d photo%s", count, plural(count))
+}
+
+// ensureSavedLocked loads the saved list from disk the first time it
+// is needed. A missing or unreadable file just means no saved
+// selections yet — the list starts empty and the next save writes it.
+func (s *Server) ensureSavedLocked() {
+	if s.savedLoaded {
+		return
+	}
+	s.savedLoaded = true
+	if selections, err := readSavedFile(s.savedPath); err == nil {
+		s.saved = selections
+	}
+}
+
+func (s *Server) savedMetasLocked() []savedMeta {
+	metas := make([]savedMeta, 0, len(s.saved))
+	for _, sel := range s.saved {
+		metas = append(metas, savedMeta{
+			ID:      sel.ID,
+			Name:    sel.Name,
+			SavedAt: sel.SavedAt,
+			Count:   len(sel.Items),
+		})
+	}
+	return metas
+}
+
+type saveSelectionRequest struct {
+	Name string `json:"name"`
+	Side string `json:"side"`
+}
+
+// handleSavedSave saves the side's current pick under a name. A blank
+// name gets a default built from the side and the count.
+func (s *Server) handleSavedSave(w http.ResponseWriter, r *http.Request) {
+	var req saveSelectionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "could not read the save request", http.StatusBadRequest)
+		return
+	}
+	if req.Side != "album" && req.Side != "pictures" {
+		http.Error(w, "side must be album or pictures", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureSavedLocked()
+	var items []*photos.MediaItem
+	var sessionID string
+	if req.Side == "album" {
+		items, sessionID = s.album.items, s.album.sessionID
+	} else {
+		items, sessionID = s.pictures.items, s.pictures.sessionID
+	}
+	if len(items) == 0 {
+		http.Error(w, "nothing picked to save yet", http.StatusBadRequest)
+		return
+	}
+	name := req.Name
+	if name == "" {
+		name = defaultSavedName(req.Side, len(items))
+	}
+	sel := savedSelection{
+		ID:        newSavedID(),
+		Name:      name,
+		SavedAt:   time.Now(),
+		SessionID: sessionID,
+		Items:     items,
+	}
+	next := append(append([]savedSelection{}, s.saved...), sel)
+	if err := writeSavedFile(s.savedPath, next); err != nil {
+		http.Error(w, fmt.Sprintf("could not save the selection: %v", err), http.StatusInternalServerError)
+		return
+	}
+	s.saved = next
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+type loadSelectionRequest struct {
+	ID   string `json:"id"`
+	Side string `json:"side"`
+}
+
+// handleSavedLoad loads a saved selection into a side. It tries the
+// stored Picker session first, so the items come back with fresh base
+// URLs while the session is still alive; if the session is gone (or
+// the re-fetch comes back empty) it falls back to the stored items,
+// which still diff and link correctly. Loading as the album swaps only
+// the album; loading as the pictures replaces the pictures and clears
+// the date exclusion, the way reselecting them does.
+func (s *Server) handleSavedLoad(w http.ResponseWriter, r *http.Request) {
+	var req loadSelectionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "could not read the load request", http.StatusBadRequest)
+		return
+	}
+	if req.Side != "album" && req.Side != "pictures" {
+		http.Error(w, "side must be album or pictures", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	s.ensureSavedLocked()
+	var sel *savedSelection
+	for i := range s.saved {
+		if s.saved[i].ID == req.ID {
+			sel = &s.saved[i]
+			break
+		}
+	}
+	if sel == nil {
+		s.mu.Unlock()
+		http.Error(w, "no saved selection with that id", http.StatusNotFound)
+		return
+	}
+	sessionID := sel.SessionID
+	stored := sel.Items
+	s.mu.Unlock()
+
+	items := stored
+	if sessionID != "" && s.fetchSessionItems != nil {
+		if fresh, err := s.fetchSessionItems(sessionID); err == nil && len(fresh) > 0 {
+			items = fresh
+			// Keep the stored copy fresh too, so the next load
+			// starts from the new base URLs. If the write fails
+			// the load still goes ahead — the in-memory items
+			// are what this load uses.
+			s.mu.Lock()
+			for i := range s.saved {
+				if s.saved[i].ID == req.ID {
+					s.saved[i].Items = fresh
+					break
+				}
+			}
+			_ = writeSavedFile(s.savedPath, s.saved)
+			s.mu.Unlock()
+		}
+	}
+	if len(items) == 0 {
+		http.Error(w, "the saved selection is empty", http.StatusBadRequest)
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if req.Side == "album" {
+		s.album = pickState{sessionID: sessionID, items: items, done: true}
+	} else {
+		s.pictures = pickState{sessionID: sessionID, items: items, done: true, appendMode: true}
+		s.excludeFrom, s.excludeTo = "", ""
+	}
+	for _, item := range items {
+		if item.BaseURL != "" {
+			s.media[item.ID] = mediaRef{baseURL: item.BaseURL, sessionID: sessionID}
+		}
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+type deleteSelectionRequest struct {
+	ID string `json:"id"`
+}
+
+// handleSavedDelete removes a saved selection from the list, so old
+// ones can be cleaned up.
+func (s *Server) handleSavedDelete(w http.ResponseWriter, r *http.Request) {
+	var req deleteSelectionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "could not read the delete request", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureSavedLocked()
+	next := s.saved[:0]
+	found := false
+	for _, sel := range s.saved {
+		if sel.ID == req.ID {
+			found = true
+			continue
+		}
+		next = append(next, sel)
+	}
+	if !found {
+		http.Error(w, "no saved selection with that id", http.StatusNotFound)
+		return
+	}
+	// Copy before writing: next shares the backing array with s.saved.
+	kept := append([]savedSelection{}, next...)
+	if err := writeSavedFile(s.savedPath, kept); err != nil {
+		http.Error(w, fmt.Sprintf("could not delete the selection: %v", err), http.StatusInternalServerError)
+		return
+	}
+	s.saved = kept
+	writeJSON(w, map[string]bool{"ok": true})
+}

@@ -1,0 +1,224 @@
+package findmissing
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/jastribl/photosync/photos"
+)
+
+func testSavedServer(t *testing.T) *Server {
+	t.Helper()
+	s := NewServer(nil)
+	s.savedPath = filepath.Join(t.TempDir(), "saved.json")
+	return s
+}
+
+func testSavedItems(n int) []*photos.MediaItem {
+	items := make([]*photos.MediaItem, 0, n)
+	for i := 0; i < n; i++ {
+		items = append(items, &photos.MediaItem{
+			ID:       fmt.Sprintf("picker-%d", i+1),
+			Filename: fmt.Sprintf("IMG_200%d.HEIC", i+1),
+			BaseURL:  fmt.Sprintf("https://example.com/photo-%d", i+1),
+			MimeType: "image/jpeg",
+			MediaMetadata: photos.MediaMetadata{
+				CreationTime: "2026-11-27T10:00:00Z",
+			},
+		})
+	}
+	return items
+}
+
+func postJSON(t *testing.T, s *Server, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("POST", path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	return rec
+}
+
+func getState(t *testing.T, s *Server) stateJSON {
+	t.Helper()
+	req := httptest.NewRequest("GET", "/api/state", nil)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("state should be 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var st stateJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatalf("could not decode state: %v", err)
+	}
+	return st
+}
+
+func TestSavedSaveAndList(t *testing.T) {
+	s := testSavedServer(t)
+	s.album = pickState{sessionID: "sess-album", items: testSavedItems(2), done: true}
+
+	rec := postJSON(t, s, "/api/saved", `{"name":"My album","side":"album"}`)
+	if rec.Code != 200 {
+		t.Fatalf("save should be 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	st := getState(t, s)
+	if len(st.Saved) != 1 {
+		t.Fatalf("expected 1 saved selection, got %d", len(st.Saved))
+	}
+	if st.Saved[0].Name != "My album" || st.Saved[0].Count != 2 {
+		t.Errorf("saved meta should be My album with 2 photos, got %+v", st.Saved[0])
+	}
+	onDisk, err := readSavedFile(s.savedPath)
+	if err != nil {
+		t.Fatalf("saved file should exist: %v", err)
+	}
+	if len(onDisk) != 1 || onDisk[0].SessionID != "sess-album" || len(onDisk[0].Items) != 2 {
+		t.Errorf("saved file should hold the session and items, got %+v", onDisk)
+	}
+}
+
+func TestSavedSaveBlankNameGetsDefault(t *testing.T) {
+	s := testSavedServer(t)
+	s.pictures = pickState{sessionID: "sess-pics", items: testSavedItems(3), done: true}
+
+	rec := postJSON(t, s, "/api/saved", `{"name":"","side":"pictures"}`)
+	if rec.Code != 200 {
+		t.Fatalf("save should be 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := getState(t, s).Saved[0].Name; got != "Pictures · 3 photos" {
+		t.Errorf("blank name should default to Pictures · 3 photos, got %q", got)
+	}
+}
+
+func TestSavedSaveEmptyIsRejected(t *testing.T) {
+	s := testSavedServer(t)
+	rec := postJSON(t, s, "/api/saved", `{"name":"Empty","side":"album"}`)
+	if rec.Code != 400 {
+		t.Errorf("saving with nothing picked should be 400, got %d", rec.Code)
+	}
+}
+
+func TestSavedLoadAsAlbumPreservesPictures(t *testing.T) {
+	s := testSavedServer(t)
+	s.album = pickState{sessionID: "sess-album", items: testSavedItems(2), done: true}
+	s.pictures = pickState{items: testSavedItems(1), done: true}
+	if rec := postJSON(t, s, "/api/saved", `{"name":"My album","side":"album"}`); rec.Code != 200 {
+		t.Fatalf("save should be 200, got %d", rec.Code)
+	}
+	id := getState(t, s).Saved[0].ID
+
+	s.album = pickState{}
+	if rec := postJSON(t, s, "/api/saved/load", fmt.Sprintf(`{"id":%q,"side":"album"}`, id)); rec.Code != 200 {
+		t.Fatalf("load should be 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(s.album.items) != 2 || !s.album.done {
+		t.Errorf("album should be loaded with 2 items and done, got %+v", s.album)
+	}
+	if len(s.pictures.items) != 1 {
+		t.Errorf("loading as album should leave the pictures alone, got %d items", len(s.pictures.items))
+	}
+}
+
+func TestSavedLoadAsPicturesClearsExclusion(t *testing.T) {
+	s := testSavedServer(t)
+	s.pictures = pickState{sessionID: "sess-pics", items: testSavedItems(2), done: true}
+	s.excludeFrom, s.excludeTo = "2026-11-27", "2026-11-28"
+	if rec := postJSON(t, s, "/api/saved", `{"name":"My pics","side":"pictures"}`); rec.Code != 200 {
+		t.Fatalf("save should be 200, got %d", rec.Code)
+	}
+	id := getState(t, s).Saved[0].ID
+
+	s.pictures = pickState{}
+	if rec := postJSON(t, s, "/api/saved/load", fmt.Sprintf(`{"id":%q,"side":"pictures"}`, id)); rec.Code != 200 {
+		t.Fatalf("load should be 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(s.pictures.items) != 2 || !s.pictures.done {
+		t.Errorf("pictures should be loaded with 2 items and done, got %+v", s.pictures)
+	}
+	if s.excludeFrom != "" || s.excludeTo != "" {
+		t.Errorf("loading pictures should clear the exclusion, got %q to %q", s.excludeFrom, s.excludeTo)
+	}
+}
+
+func TestSavedLoadRefreshesFromLiveSession(t *testing.T) {
+	s := testSavedServer(t)
+	s.album = pickState{sessionID: "sess-album", items: testSavedItems(1), done: true}
+	if rec := postJSON(t, s, "/api/saved", `{"name":"My album","side":"album"}`); rec.Code != 200 {
+		t.Fatalf("save should be 200, got %d", rec.Code)
+	}
+	id := getState(t, s).Saved[0].ID
+
+	fresh := testSavedItems(1)
+	fresh[0].BaseURL = "https://example.com/photo-1-fresh"
+	s.fetchSessionItems = func(sessionID string) ([]*photos.MediaItem, error) {
+		if sessionID != "sess-album" {
+			t.Errorf("refresh should use the stored session id, got %q", sessionID)
+		}
+		return fresh, nil
+	}
+	s.album = pickState{}
+	if rec := postJSON(t, s, "/api/saved/load", fmt.Sprintf(`{"id":%q,"side":"album"}`, id)); rec.Code != 200 {
+		t.Fatalf("load should be 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if s.album.items[0].BaseURL != "https://example.com/photo-1-fresh" {
+		t.Errorf("load should use the fresh items from the live session, got %q", s.album.items[0].BaseURL)
+	}
+	onDisk, _ := readSavedFile(s.savedPath)
+	if onDisk[0].Items[0].BaseURL != "https://example.com/photo-1-fresh" {
+		t.Errorf("stored copy should be refreshed too, got %q", onDisk[0].Items[0].BaseURL)
+	}
+}
+
+func TestSavedLoadFallsBackWhenSessionIsGone(t *testing.T) {
+	s := testSavedServer(t)
+	s.album = pickState{sessionID: "sess-album", items: testSavedItems(1), done: true}
+	if rec := postJSON(t, s, "/api/saved", `{"name":"My album","side":"album"}`); rec.Code != 200 {
+		t.Fatalf("save should be 200, got %d", rec.Code)
+	}
+	id := getState(t, s).Saved[0].ID
+
+	// No Photos client (NewServer(nil)) and no stub: the refresh
+	// errors, so the load falls back to the stored items.
+	s.album = pickState{}
+	if rec := postJSON(t, s, "/api/saved/load", fmt.Sprintf(`{"id":%q,"side":"album"}`, id)); rec.Code != 200 {
+		t.Fatalf("load should be 200 even with the session gone, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(s.album.items) != 1 || s.album.items[0].BaseURL != "https://example.com/photo-1" {
+		t.Errorf("load should fall back to the stored items, got %+v", s.album.items)
+	}
+}
+
+func TestSavedDelete(t *testing.T) {
+	s := testSavedServer(t)
+	s.album = pickState{sessionID: "sess-album", items: testSavedItems(1), done: true}
+	if rec := postJSON(t, s, "/api/saved", `{"name":"My album","side":"album"}`); rec.Code != 200 {
+		t.Fatalf("save should be 200, got %d", rec.Code)
+	}
+	id := getState(t, s).Saved[0].ID
+
+	if rec := postJSON(t, s, "/api/saved/delete", fmt.Sprintf(`{"id":%q}`, id)); rec.Code != 200 {
+		t.Fatalf("delete should be 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := getState(t, s).Saved; len(got) != 0 {
+		t.Errorf("list should be empty after delete, got %d", len(got))
+	}
+	onDisk, _ := readSavedFile(s.savedPath)
+	if len(onDisk) != 0 {
+		t.Errorf("file should be empty after delete, got %d", len(onDisk))
+	}
+	if rec := postJSON(t, s, "/api/saved/delete", fmt.Sprintf(`{"id":%q}`, id)); rec.Code != 404 {
+		t.Errorf("deleting twice should be 404, got %d", rec.Code)
+	}
+}
+
+func TestSavedLoadUnknownIs404(t *testing.T) {
+	s := testSavedServer(t)
+	if rec := postJSON(t, s, "/api/saved/load", `{"id":"nope","side":"album"}`); rec.Code != 404 {
+		t.Errorf("loading an unknown id should be 404, got %d", rec.Code)
+	}
+}

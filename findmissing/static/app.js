@@ -151,6 +151,14 @@ function render() {
     }
   }
 
+  // Save rows are there whenever there is something to save, with a
+  // suggested name as the placeholder — a blank name saves under it.
+  $('album-save-row').hidden = !state.albumDone;
+  $('album-save-name').placeholder = `Album · ${state.albumCount} photo${state.albumCount === 1 ? '' : 's'}`;
+  $('pictures-save-row').hidden = state.picturesCount === 0;
+  $('pictures-save-name').placeholder = `Pictures · ${state.picturesCount} photo${state.picturesCount === 1 ? '' : 's'}`;
+  renderSaved();
+
   if (state.step === 'done') {
     $('results-heading').textContent = 'Missing from the album';
     let summary = `${state.albumCount} in the album · ${state.picturesCount} compared`;
@@ -168,6 +176,50 @@ function render() {
     $('present-summary').textContent = `Already in the album (${state.present.length})`;
     renderList($('present'), state.present, '', false);
     updateSelectionUI();
+  }
+}
+
+// formatSavedAt renders a saved time the way the list shows it:
+// "Dec 10, 6:30 PM".
+function formatSavedAt(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+// renderSaved rebuilds the saved-selections list: name, size and when
+// it was saved, with Load as album, Load as pictures and Remove for
+// each. Names are user-typed, so they go in as text, never HTML.
+function renderSaved() {
+  const saved = state.saved || [];
+  $('saved-empty').hidden = saved.length > 0;
+  $('saved-error').textContent = '';
+  const list = $('saved-list');
+  list.textContent = '';
+  for (const s of saved) {
+    const row = document.createElement('div');
+    row.className = 'saved-row';
+    const meta = document.createElement('div');
+    meta.className = 'saved-meta';
+    const name = document.createElement('span');
+    name.className = 'saved-name';
+    name.textContent = s.name;
+    const sub = document.createElement('span');
+    sub.className = 'saved-sub hint';
+    sub.textContent = `${s.count} photo${s.count === 1 ? '' : 's'} · saved ${formatSavedAt(s.savedAt)}`;
+    meta.append(name, sub);
+    const actions = document.createElement('div');
+    actions.className = 'saved-actions';
+    for (const [action, label] of [['load-album', 'Load as album'], ['load-pictures', 'Load as pictures'], ['remove', 'Remove']]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.action = action;
+      btn.dataset.id = s.id;
+      btn.textContent = label;
+      actions.appendChild(btn);
+    }
+    row.append(meta, actions);
+    list.appendChild(row);
   }
 }
 
@@ -554,6 +606,54 @@ async function reselectPictures() {
   startPolling('pictures', pollPictures, $('pictures-status'), 'Picker open…', 'Your pick is ready — fetching the pictures…');
 }
 
+// saveSelection saves the side's current pick under the typed name
+// (or the suggested one when the field is blank). The name field is
+// cleared on success so the next save starts fresh.
+async function saveSelection(side) {
+  const input = side === 'album' ? $('album-save-name') : $('pictures-save-name');
+  const statusEl = side === 'album' ? $('album-status') : $('pictures-status');
+  const res = await fetch('/api/saved', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: input.value.trim(), side }),
+  });
+  if (!res.ok) {
+    setStatus(statusEl, 'Could not save: ' + (await res.text()), false);
+    return;
+  }
+  input.value = '';
+  loadState();
+}
+
+// loadSaved loads a saved selection into a side: as the album, or as
+// the pictures to compare.
+async function loadSaved(id, side) {
+  const res = await fetch('/api/saved/load', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id, side }),
+  });
+  if (!res.ok) {
+    $('saved-error').textContent = 'Could not load: ' + (await res.text());
+    return;
+  }
+  loadState();
+}
+
+// deleteSaved removes a saved selection from the list.
+async function deleteSaved(id) {
+  const res = await fetch('/api/saved/delete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id }),
+  });
+  if (!res.ok) {
+    $('saved-error').textContent = 'Could not remove: ' + (await res.text());
+    return;
+  }
+  loadState();
+}
+
 // setExcludeNote writes the note to the right of the date range: the
 // excluded count, or an error. The error is transient — the next
 // render (after an apply or a clear) replaces it with the count.
@@ -669,6 +769,20 @@ $('album-start').addEventListener('click', startAlbum);
 $('pictures-start').addEventListener('click', startPictures);
 $('pictures-reselect').addEventListener('click', reselectPictures);
 $('pictures-add').addEventListener('click', startPictures);
+$('album-save').addEventListener('click', () => saveSelection('album'));
+$('pictures-save').addEventListener('click', () => saveSelection('pictures'));
+for (const [input, side] of [[$('album-save-name'), 'album'], [$('pictures-save-name'), 'pictures']]) {
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveSelection(side); });
+}
+// The saved list is rebuilt on every render, so its buttons are
+// handled by delegation on the list itself.
+$('saved-list').addEventListener('click', (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  if (btn.dataset.action === 'load-album') loadSaved(btn.dataset.id, 'album');
+  else if (btn.dataset.action === 'load-pictures') loadSaved(btn.dataset.id, 'pictures');
+  else if (btn.dataset.action === 'remove') deleteSaved(btn.dataset.id);
+});
 $('exclude-from').addEventListener('change', onExcludeChange);
 $('exclude-to').addEventListener('change', onExcludeChange);
 $('exclude-clear').addEventListener('click', clearExclude);

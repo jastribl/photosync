@@ -16,6 +16,11 @@
     <button id="album-start" class="primary" type="button">Pick the album</button>
     <p id="album-status" class="status" aria-live="polite"></p>
     <p id="album-picker" hidden><a id="album-link" href="#" target="_blank" rel="noopener">Open the Picker ↗</a></p>
+    <div class="save-row" id="album-save-row" hidden>
+      <span>Save this album pick</span>
+      <input id="album-save-name" type="text" autocomplete="off" placeholder="Album · N photos">
+      <button id="album-save" type="button">Save</button>
+    </div>
   </section>
 
   <section id="step-pictures" class="card">
@@ -25,6 +30,18 @@
     <button id="pictures-add" type="button" hidden>Add more pictures</button>
     <p id="pictures-status" class="status" aria-live="polite"></p>
     <p id="pictures-picker" hidden><a id="pictures-link" href="#" target="_blank" rel="noopener">Open the Picker ↗</a></p>
+    <div class="save-row" id="pictures-save-row" hidden>
+      <span>Save these pictures</span>
+      <input id="pictures-save-name" type="text" autocomplete="off" placeholder="Pictures · N photos">
+      <button id="pictures-save" type="button">Save</button>
+    </div>
+  </section>
+
+  <section id="saved" class="card">
+    <h2>Saved selections</h2>
+    <p id="saved-empty" class="status">No saved selections yet — pick something, then save it with a name.</p>
+    <div id="saved-list"></div>
+    <span id="saved-error" class="hint error"></span>
   </section>
 
   <section id="results" class="card" hidden>

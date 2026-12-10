@@ -155,6 +155,35 @@ button.primary:hover:not(:disabled) { background: var(--accent-hover); }
   border-radius: 8px;
 }
 
+/* Save rows under each pick step, and the saved-selections list. */
+.save-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.save-row input { flex: 1; min-width: 160px; }
+
+.saved-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.saved-row:first-child { border-top: none; }
+
+.saved-meta { display: flex; flex-direction: column; gap: 2px; }
+
+.saved-name { font-weight: 600; }
+
+.saved-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
 /* Lightbox: dark overlay, photo centred, arrows on the sides. */
 .lightbox {
   position: fixed;

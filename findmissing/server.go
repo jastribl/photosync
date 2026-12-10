@@ -115,14 +115,30 @@ type Server struct {
 	excludeFrom string
 	excludeTo   string
 	media       map[string]mediaRef
+	// saved is the named Picker selections (see saved.go), loaded
+	// from disk on first use. savedPath is the cache file; tests
+	// point it at a temp file.
+	saved       []savedSelection
+	savedLoaded bool
+	savedPath   string
+	// fetchSessionItems re-lists a Picker session's items. It is a
+	// field so tests can stub it; in production it is the client's
+	// authenticated call.
+	fetchSessionItems func(sessionID string) ([]*photos.MediaItem, error)
 }
 
 // NewServer builds the web UI around an already-authenticated Photos
 // client.
 func NewServer(client *photos.Client) *Server {
-	s := &Server{client: client, mux: http.NewServeMux(), media: map[string]mediaRef{}}
+	s := &Server{client: client, mux: http.NewServeMux(), media: map[string]mediaRef{}, savedPath: savedSelectionsFile}
 	s.fetchMedia = func(req *http.Request) (*http.Response, error) {
 		return client.DoWithAuth(req)
+	}
+	s.fetchSessionItems = func(sessionID string) ([]*photos.MediaItem, error) {
+		if s.client == nil {
+			return nil, fmt.Errorf("no Photos client")
+		}
+		return s.client.GetAllMediaItemsForSessionID(sessionID)
 	}
 	s.routes()
 	return s
@@ -145,6 +161,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/pictures/reselect", s.handlePicturesReselect)
 	s.mux.HandleFunc("POST /api/pictures/exclude", s.handlePicturesExclude)
 	s.mux.HandleFunc("POST /api/pictures/exclude-clear", s.handlePicturesExcludeClear)
+	s.mux.HandleFunc("POST /api/saved", s.handleSavedSave)
+	s.mux.HandleFunc("POST /api/saved/load", s.handleSavedLoad)
+	s.mux.HandleFunc("POST /api/saved/delete", s.handleSavedDelete)
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -179,18 +198,19 @@ type stateJSON struct {
 	// Step is album (pick the album), pictures (pick the pictures to
 	// compare), or done (both picked, diff shown). It is derived from
 	// what has been picked, not stored, so it cannot go stale.
-	Step             string     `json:"step"`
-	AlbumPicker      string     `json:"albumPicker"`
-	AlbumDone        bool       `json:"albumDone"`
-	AlbumCount       int        `json:"albumCount"`
-	PicturesPicker   string     `json:"picturesPicker"`
-	PicturesPickDone bool       `json:"picturesPickDone"`
-	PicturesCount    int        `json:"picturesCount"`
-	ExcludedCount    int        `json:"excludedCount"`
-	ExcludeFrom      string     `json:"excludeFrom"`
-	ExcludeTo        string     `json:"excludeTo"`
-	Missing          []itemJSON `json:"missing,omitempty"`
-	Present          []itemJSON `json:"present,omitempty"`
+	Step             string      `json:"step"`
+	AlbumPicker      string      `json:"albumPicker"`
+	AlbumDone        bool        `json:"albumDone"`
+	AlbumCount       int         `json:"albumCount"`
+	PicturesPicker   string      `json:"picturesPicker"`
+	PicturesPickDone bool        `json:"picturesPickDone"`
+	PicturesCount    int         `json:"picturesCount"`
+	ExcludedCount    int         `json:"excludedCount"`
+	ExcludeFrom      string      `json:"excludeFrom"`
+	ExcludeTo        string      `json:"excludeTo"`
+	Saved            []savedMeta `json:"saved,omitempty"`
+	Missing          []itemJSON  `json:"missing,omitempty"`
+	Present          []itemJSON  `json:"present,omitempty"`
 }
 
 // thumbURL is the thumbnail URL for a picked item: the same-origin
@@ -250,6 +270,7 @@ func (s *Server) comparedPictures() []*photos.MediaItem {
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.ensureSavedLocked()
 	st := stateJSON{
 		AlbumPicker:      s.album.pickerURI,
 		AlbumDone:        s.album.done,
@@ -259,6 +280,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		PicturesCount:    len(s.pictures.items),
 		ExcludeFrom:      s.excludeFrom,
 		ExcludeTo:        s.excludeTo,
+		Saved:            s.savedMetasLocked(),
 	}
 	st.ExcludedCount = len(s.pictures.items) - len(s.comparedPictures())
 	st.Step = "album"
