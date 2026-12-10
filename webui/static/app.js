@@ -5,6 +5,14 @@
 
   var currentId = null;
   var currentDetail = null;
+  // lastDetailId tracks which folder the detail pane currently shows,
+  // so renderDetail knows a first render (fresh open) from a
+  // re-render after a pick. nameEdited tracks whether the user typed
+  // in the name box since the folder opened — their text is kept
+  // across re-renders instead of being overwritten by the next
+  // proposed name.
+  var lastDetailId = null;
+  var nameEdited = false;
 
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -45,7 +53,39 @@
       } else {
         doneBox.hidden = true;
       }
+      // The list re-scans the disk on every read, so the folder
+      // currently open may have been renamed by hand or deleted
+      // since it was opened: follow a rename in the detail pane,
+      // clear it if the folder is gone.
+      if (currentId !== null) {
+        var open = folders.find(function (f) { return f.id === currentId; });
+        if (!open) {
+          currentId = null;
+          currentDetail = null;
+          lastDetailId = null;
+          var gone = document.getElementById("detail");
+          gone.innerHTML = "";
+          gone.appendChild(el("p", "hint", "That folder is gone from disk — pick another one on the left."));
+        } else if (currentDetail && open.name !== currentDetail.name) {
+          currentDetail.name = open.name;
+          var h2 = document.querySelector("#detail h2");
+          if (h2) h2.textContent = open.name;
+        }
+      }
       return state;
+    });
+  }
+
+  // Refresh re-reads the folders from disk and re-renders the list:
+  // folders renamed by hand show up under their new names, new
+  // folders appear, deleted ones drop out. (The list also re-scans
+  // automatically on every loadState, so this is just the manual
+  // trigger.)
+  function refreshFolders() {
+    return api("/api/refresh", { method: "POST" }).then(function () {
+      return loadState();
+    }).catch(function (err) {
+      showError(err.message);
     });
   }
 
@@ -75,6 +115,8 @@
 
   function openFolder(id) {
     currentId = id;
+    nameEdited = false;
+    lastDetailId = null;
     return api("/api/folders/" + id).then(function (detail) {
       currentDetail = detail;
       renderDetail(detail);
@@ -105,6 +147,12 @@
 
   function renderDetail(d) {
     var detail = document.getElementById("detail");
+    // Capture the user's in-progress name edit before rebuilding:
+    // a re-render after a pick must not wipe text they typed.
+    var prevInput = document.getElementById("proposed-name");
+    var keptName = nameEdited && prevInput ? prevInput.value : null;
+    var fresh = lastDetailId !== d.id;
+    lastDetailId = d.id;
     detail.innerHTML = "";
     detail.appendChild(el("h2", null, d.name));
     if (d.loadErr) {
@@ -119,9 +167,15 @@
       detail.appendChild(el("p", null, "This folder has no photos. Skipped."));
       return;
     }
-    if (d.status !== "pending") {
-      detail.appendChild(el("p", null, "This folder is " + statusLabel(d.status) + "."));
+    if (d.status === "skipped") {
+      detail.appendChild(el("p", null, "This folder is skipped."));
       return;
+    }
+    // Renamed folders stay editable: opening one reloads its stops
+    // and derives the starting picks from the name it has now, so
+    // editing continues from where it left off.
+    if (d.status === "renamed" || d.status === "unchanged") {
+      detail.appendChild(el("p", "hint", "Already renamed — change the picks or the name below to edit it again."));
     }
     d.clusters = d.clusters || [];
     d.clusters.forEach(function (cluster) {
@@ -133,17 +187,37 @@
     var input = el("input");
     input.type = "text";
     input.id = "proposed-name";
-    input.value = d.proposedName || d.date + " - ";
+    if (keptName !== null) {
+      input.value = keptName;
+    } else if (fresh && (d.status === "renamed" || d.status === "unchanged")) {
+      // A reopened folder starts from the name on disk: the derived
+      // picks may not reproduce it exactly (extra segments, freeform
+      // edits), so the current name is authoritative until a pick
+      // changes it.
+      input.value = d.name;
+    } else if (d.proposedName) {
+      input.value = d.proposedName;
+    } else if (d.status === "renamed" || d.status === "unchanged") {
+      // All picks cleared on a renamed folder: fall back to the name
+      // it already has, so confirming keeps it instead of erroring.
+      input.value = d.name;
+    } else {
+      input.value = d.date + " - ";
+    }
     input.style.width = "100%";
     input.style.boxSizing = "border-box";
     input.style.padding = "7px 8px";
     input.style.fontSize = "15px";
     input.style.margin = "6px 0";
+    input.addEventListener("input", function () { nameEdited = true; });
     box.appendChild(input);
     box.appendChild(el("p", "hint", "Edit the name if you like — fix a typo, add a place the search missed, drop one you don't want. It must still start with " + d.date + ", and names over 255 bytes are shortened."));
     var actions = el("div", "folder-actions");
     var confirm = el("button", "primary", "Confirm rename");
-    confirm.disabled = !d.proposedName;
+    // A fresh folder needs at least one pick before it can be
+    // renamed; a reopened one already has a name, so confirming
+    // keeps (or edits) it.
+    confirm.disabled = d.status === "pending" && !d.proposedName;
     confirm.addEventListener("click", function () {
       confirmRename(d.id, input.value);
     });
@@ -473,6 +547,10 @@
       showError(err.message);
     });
   }
+
+  document.getElementById("refresh").addEventListener("click", function () {
+    refreshFolders();
+  });
 
   loadState().catch(function (err) {
     document.getElementById("detail").innerHTML = "";

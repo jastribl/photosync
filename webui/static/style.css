@@ -38,6 +38,7 @@ header {
 }
 header h1 { font-size: 19px; margin: 0 0 2px; letter-spacing: -0.01em; }
 header p { margin: 0; color: var(--muted); font-size: 13px; }
+header #refresh { margin-top: 8px; padding: 5px 11px; font-size: 13px; }
 
 #layout { display: flex; align-items: flex-start; max-width: 1240px; margin: 0 auto; }
 
