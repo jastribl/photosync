@@ -298,11 +298,12 @@
         var li = document.createElement("li");
         var isPicked = (pick.mode === "place" && pick.name === cand.name) ||
           (pick.mode === "edited" && pick.place === cand.name);
+        var row = el("div", "candidate-row");
         var b = el("button", isPicked ? "picked" : "");
         b.textContent = cand.name;
         var meta = el("span", "meta");
         meta.appendChild(el("span", "type-badge", cand.type));
-        meta.appendChild(document.createTextNode(cand.distanceM + " m · " + cand.address));
+        meta.appendChild(document.createTextNode(cand.distanceM + " m"));
         b.appendChild(meta);
         b.addEventListener("click", function () {
           cancelScheduledPick();
@@ -313,7 +314,24 @@
             postPick(d.id, cluster.index, { mode: "place", placeIndex: i });
           }
         });
-        li.appendChild(b);
+        row.appendChild(b);
+        if (cand.id) {
+          // The address is hidden to keep the list clean; the Maps
+          // link is how a place is checked instead. It is built
+          // from the place ID the search already returned, so it
+          // costs no extra API call. It sits beside the button,
+          // not inside it, so clicking it never picks the place.
+          var link = document.createElement("a");
+          link.href = "https://www.google.com/maps/search/?api=1&query_place_id=" + encodeURIComponent(cand.id);
+          link.target = "_blank";
+          link.rel = "noopener";
+          link.className = "maps-link";
+          link.textContent = "Maps ↗";
+          link.title = "Open this place in Google Maps";
+          link.addEventListener("click", function (e) { e.stopPropagation(); });
+          row.appendChild(link);
+        }
+        li.appendChild(row);
         if (isPicked) {
           // Edit in place: the field starts with the candidate's
           // name, so trimming "Dumpling Kitchen - Millbrae" down to

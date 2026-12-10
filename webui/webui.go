@@ -156,6 +156,11 @@ type photoView struct {
 }
 
 type placeView struct {
+	// ID is the Places place ID. The page builds the Google Maps
+	// link from it (maps/search/?api=1&query_place_id=...), so
+	// opening a place's listing costs no extra API call — the ID
+	// already comes back in the Nearby Search response.
+	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Type      string `json:"type"`
 	DistanceM int    `json:"distanceM"`
@@ -663,6 +668,7 @@ func (s *Server) searchClusterLocked(view *clusterView, count int) {
 			kind = place.Types[0]
 		}
 		view.Candidates = append(view.Candidates, placeView{
+			ID:        place.ID,
 			Name:      place.Name,
 			Type:      kind,
 			DistanceM: int(haversineM(view.centerLat, view.centerLong, place.Lat, place.Long) + 0.5),

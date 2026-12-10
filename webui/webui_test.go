@@ -176,6 +176,35 @@ func TestNamedFoldersStartRenamed(t *testing.T) {
 	}
 }
 
+func TestCandidatesCarryPlaceID(t *testing.T) {
+	root, places := fixtureRoot(t)
+	s := newTestServer(t, root, places)
+	status, body := getJSON(t, s, "/api/folders/2026-11-27")
+	if status != http.StatusOK {
+		t.Fatalf("folder status = %d: %v", status, body)
+	}
+	clusters, ok := body["clusters"].([]any)
+	if !ok || len(clusters) == 0 {
+		t.Fatalf("clusters = %v, want at least 1", body["clusters"])
+	}
+	first := clusters[0].(map[string]any)
+	candidates, ok := first["candidates"].([]any)
+	if !ok || len(candidates) == 0 {
+		t.Fatalf("candidates = %v, want at least 1", first["candidates"])
+	}
+	// The page builds each candidate's Google Maps link from this ID,
+	// so every candidate must carry one.
+	for _, c := range candidates {
+		m := c.(map[string]any)
+		if id, ok := m["id"].(string); !ok || id == "" {
+			t.Errorf("candidate %v has no place ID, want a non-empty id", m["name"])
+		}
+	}
+	if id := candidates[0].(map[string]any)["id"]; id != "stub-1" {
+		t.Errorf("first candidate id = %v, want stub-1", id)
+	}
+}
+
 func TestFolderLoadIsLazyAndOnce(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)

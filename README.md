@@ -121,8 +121,11 @@ It starts a local server on 127.0.0.1:8765 by default (--port to
 change it; never 8080 — the Photos OAuth callback uses that), prints
 the URL, and opens it in the browser on macOS. The page lists the folders with progress;
 per folder it shows each cluster's photos as thumbnails next to the
-candidate shortlist (name, type, distance, address — the type is shown
-so a cafe, a restaurant, and a trailhead are easy to tell apart).
+candidate shortlist (name, type, distance — the type is shown
+so a cafe, a restaurant, and a trailhead are easy to tell apart;
+the address is hidden, and a Maps link beside each candidate opens
+its Google listing in a new tab, built from the place ID the search
+already returned, so it costs no extra call).
 Click a thumbnail to see it larger in a lightbox (prev/next inside the
 same stop, Esc or a click outside closes it). Picking is simple: click
 a candidate to select it, click it again to undo; or just type a name
