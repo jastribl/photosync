@@ -164,12 +164,25 @@ function itemKey(item) {
   return `${item.filename}|${item.taken}`;
 }
 
+// photosURL is the direct link to a picked photo's Google Photos
+// page: the Picker ID is the Library media item ID, and the /lr/
+// form opens it (the bare /photo/<id> form shows "Photo not found"
+// for these IDs).
+function photosURL(item) {
+  return `https://photos.google.com/lr/photo/${encodeURIComponent(item.id)}`;
+}
+
 function updateSelectionUI() {
-  const btn = $('copy-selected');
-  btn.disabled = selected.size === 0;
-  btn.textContent = selected.size === 0
+  const copyBtn = $('copy-selected');
+  copyBtn.disabled = selected.size === 0;
+  copyBtn.textContent = selected.size === 0
     ? 'Copy selected filenames'
     : `Copy selected filenames (${selected.size})`;
+  const openBtn = $('open-selected');
+  openBtn.disabled = selected.size === 0;
+  openBtn.textContent = selected.size === 0
+    ? 'Open selected in new tabs'
+    : `Open selected in new tabs (${selected.size})`;
 }
 
 function renderList(el, items, emptyText, selectable) {
@@ -227,7 +240,7 @@ function renderList(el, items, emptyText, selectable) {
     // stays two lines.
     const photosLink = document.createElement('a');
     photosLink.className = 'photos-link';
-    photosLink.href = `https://photos.google.com/lr/photo/${encodeURIComponent(item.id)}`;
+    photosLink.href = photosURL(item);
     photosLink.target = '_blank';
     photosLink.rel = 'noopener';
     photosLink.textContent = 'Google Photos';
@@ -236,14 +249,8 @@ function renderList(el, items, emptyText, selectable) {
     const taken = document.createElement('div');
     taken.className = 'taken';
     taken.textContent = item.taken ? item.taken.slice(0, 10) : '';
-    // Debug: the Picker ID — it is what the direct Google Photos
-    // link above is built from. Plain text, so it can be selected.
-    const idLine = document.createElement('div');
-    idLine.className = 'item-id';
-    idLine.textContent = item.id || '';
     meta.appendChild(top);
     meta.appendChild(taken);
-    meta.appendChild(idLine);
     row.appendChild(thumb);
     row.appendChild(meta);
     el.appendChild(row);
@@ -277,9 +284,6 @@ function openLightbox(items, index) {
   const caption = document.createElement('p');
   caption.className = 'lightbox-caption';
   caption.id = 'lightbox-caption';
-  const idLine = document.createElement('p');
-  idLine.className = 'lightbox-item-id';
-  idLine.id = 'lightbox-item-id';
   const photosLink = document.createElement('a');
   photosLink.className = 'lightbox-photos-link';
   photosLink.id = 'lightbox-photos-link';
@@ -301,7 +305,6 @@ function openLightbox(items, index) {
   content.appendChild(media);
   content.appendChild(next);
   content.appendChild(caption);
-  content.appendChild(idLine);
   content.appendChild(photosLink);
   overlay.appendChild(content);
   document.body.appendChild(overlay);
@@ -350,8 +353,7 @@ function showLightboxItem() {
   }
   $('lightbox-caption').textContent =
     `${item.filename} · ${item.taken ? item.taken.slice(0, 10) : ''} (${lightboxState.index + 1} of ${lightboxState.items.length})`;
-  $('lightbox-item-id').textContent = item.id || '';
-  $('lightbox-photos-link').href = `https://photos.google.com/lr/photo/${encodeURIComponent(item.id)}`;
+  $('lightbox-photos-link').href = photosURL(item);
 }
 
 function stepLightbox(delta) {
@@ -534,6 +536,29 @@ async function copySelected() {
   setTimeout(() => { $('copied').hidden = true; }, 3000);
 }
 
+// openSelected opens every ticked photo's Google Photos page in its
+// own new tab, in list order — so each can be added to the album
+// from there. The opens happen synchronously inside this click, so
+// Chrome treats them as user-initiated (the same as opening a whole
+// bookmark folder); an open that returns null was blocked by the
+// pop-up blocker, and the hint says to allow pop-ups for this page.
+// More than 20 at once asks first — that many heavy Photos tabs at
+// once is usually a mistake. The last tab opened ends up in front.
+function openSelected() {
+  if (!state || selected.size === 0) return;
+  const items = mainList().filter((m) => selected.has(itemKey(m)));
+  if (items.length > 20 && !window.confirm(`Open ${items.length} photos in new tabs?`)) return;
+  let blocked = 0;
+  for (const item of items) {
+    if (!window.open(photosURL(item), '_blank', 'noopener')) blocked++;
+  }
+  const hint = $('tabs-blocked');
+  hint.hidden = blocked === 0;
+  if (blocked > 0) {
+    hint.textContent = `${blocked} tab${blocked === 1 ? ' was' : 's were'} blocked — allow pop-ups for this page and try again.`;
+  }
+}
+
 function selectAll() {
   if (!state) return;
   for (const m of mainList()) selected.add(itemKey(m));
@@ -561,6 +586,7 @@ $('exclude-apply').addEventListener('click', applyExclude);
 $('exclude-clear').addEventListener('click', clearExclude);
 $('copy').addEventListener('click', copyMissing);
 $('copy-selected').addEventListener('click', copySelected);
+$('open-selected').addEventListener('click', openSelected);
 $('select-all').addEventListener('click', selectAll);
 $('select-none').addEventListener('click', selectNone);
 $('reset').addEventListener('click', reset);

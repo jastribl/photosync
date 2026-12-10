@@ -239,9 +239,8 @@ func videoURL(item *photos.MediaItem) string {
 func toItemJSON(item *photos.MediaItem) itemJSON {
 	return itemJSON{
 		// The Picker ID is the Library media item ID, and it builds
-		// the direct Google Photos link
-		// (photos.google.com/lr/photo/<id>) the row shows. It is
-		// also shown in the UI as plain text, so it can be selected.
+		// the direct Google Photos link (photos.google.com/lr/photo/<id>)
+		// the row shows. It is not displayed in the UI anymore.
 		ID:       item.ID,
 		Filename: item.Filename,
 		Taken:    item.MediaMetadata.CreationTime,
