@@ -22,22 +22,19 @@ func diffKey(item *photos.MediaItem) string {
 	return key
 }
 
-// Diff splits the two sides into the photos in both (present), the
-// selected photos missing from the album (missing), and the album
-// photos the selection does not have (albumOnly). It is a multiset
+// Diff splits the two sides into the photos in both (present) and the
+// selected photos missing from the album (missing). It is a multiset
 // diff: if the album holds one copy of a key and the selection holds
-// two, one is present and one is missing; if the album holds two and
-// the selection one, one is present and one is album-only. Items
-// indistinguishable by the key are interchangeable, so which copy
-// lands where does not matter.
-func Diff(album, selected []*photos.MediaItem) (missing, present, albumOnly []*photos.MediaItem) {
+// two, one is present and one is missing. Items indistinguishable by
+// the key are interchangeable, so which copy lands where does not
+// matter. There is no album-only set: the album pick returns only
+// photos already in the picker's library, so an "in the album, not
+// picked" list could never show the other contributor's photos —
+// the reverse direction was removed on Dec 10, 2026.
+func Diff(album, selected []*photos.MediaItem) (missing, present []*photos.MediaItem) {
 	albumCounts := map[string]int{}
 	for _, item := range album {
 		albumCounts[diffKey(item)]++
-	}
-	selectedCounts := map[string]int{}
-	for _, item := range selected {
-		selectedCounts[diffKey(item)]++
 	}
 	for _, item := range selected {
 		key := diffKey(item)
@@ -48,15 +45,7 @@ func Diff(album, selected []*photos.MediaItem) (missing, present, albumOnly []*p
 			missing = append(missing, item)
 		}
 	}
-	for _, item := range album {
-		key := diffKey(item)
-		if selectedCounts[key] > 0 {
-			selectedCounts[key]--
-		} else {
-			albumOnly = append(albumOnly, item)
-		}
-	}
-	return missing, present, albumOnly
+	return missing, present
 }
 
 // MergeItems appends new items to existing, skipping any whose diff

@@ -201,7 +201,6 @@ type stateJSON struct {
 	ExcludeTo          string     `json:"excludeTo"`
 	Missing            []itemJSON `json:"missing,omitempty"`
 	Present            []itemJSON `json:"present,omitempty"`
-	AlbumOnly          []itemJSON `json:"albumOnly,omitempty"`
 }
 
 // thumbURL is the thumbnail URL for a picked item: the same-origin
@@ -239,9 +238,10 @@ func videoURL(item *photos.MediaItem) string {
 
 func toItemJSON(item *photos.MediaItem) itemJSON {
 	return itemJSON{
-		// The Picker ID is shown in the UI for debugging: it is the
-		// only field that might build a direct Google Photos link,
-		// so Justin can compare it against a photo's page URL.
+		// The Picker ID is the Library media item ID, and it builds
+		// the direct Google Photos link
+		// (photos.google.com/lr/photo/<id>) the row shows. It is
+		// also shown in the UI as plain text, so it can be selected.
 		ID:       item.ID,
 		Filename: item.Filename,
 		Taken:    item.MediaMetadata.CreationTime,
@@ -282,15 +282,12 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.album.done && s.picturesFinished {
 		st.Step = "done"
-		missing, present, albumOnly := Diff(s.album.items, s.comparedPictures())
+		missing, present := Diff(s.album.items, s.comparedPictures())
 		for _, item := range missing {
 			st.Missing = append(st.Missing, toItemJSON(item))
 		}
 		for _, item := range present {
 			st.Present = append(st.Present, toItemJSON(item))
-		}
-		for _, item := range albumOnly {
-			st.AlbumOnly = append(st.AlbumOnly, toItemJSON(item))
 		}
 	}
 	writeJSON(w, st)

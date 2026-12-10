@@ -123,12 +123,10 @@ function render() {
 
   if (state.step === 'done') {
     const albumName = state.albumName || 'the album';
-    $('results-heading').textContent = diffMode === 'albumOnly'
-      ? `In ${albumName}, not in your pictures`
-      : `Missing from ${albumName}`;
+    $('results-heading').textContent = `Missing from ${albumName}`;
     let summary = `${state.albumCount} in the album · ${state.picturesCount} compared`;
     if (state.excludedCount > 0) summary += ` (${state.excludedCount} excluded)`;
-    summary += ` · ${state.present.length} already in it · ${state.missing.length} missing · ${(state.albumOnly || []).length} in the album, not picked.`;
+    summary += ` · ${state.present.length} already in it · ${state.missing.length} missing.`;
     $('summary').textContent = summary;
     if (!state.albumRefreshing) {
       $('refresh-status').textContent = `Album: ${state.albumCount} photo${state.albumCount === 1 ? '' : 's'}.`;
@@ -140,15 +138,9 @@ function render() {
     $('excluded-note').textContent = state.excludedCount > 0
       ? `${state.excludedCount} picture${state.excludedCount === 1 ? '' : 's'} excluded from the comparison.`
       : '';
-    $('mode-missing').textContent = `Missing from album (${state.missing.length})`;
-    $('mode-missing').classList.toggle('active', diffMode === 'missing');
-    $('mode-album-only').textContent = `In the album, not picked (${(state.albumOnly || []).length})`;
-    $('mode-album-only').classList.toggle('active', diffMode === 'albumOnly');
-    $('copy').textContent = diffMode === 'albumOnly' ? 'Copy album-only filenames' : 'Copy missing filenames';
+    $('copy').textContent = 'Copy missing filenames';
     const mainItems = mainList();
-    const emptyText = diffMode === 'albumOnly'
-      ? 'Nothing here — every photo in the album is among the pictures you picked.'
-      : 'Nothing is missing — everything you picked is already in the album.';
+    const emptyText = 'Nothing is missing — everything you picked is already in the album.';
     renderList($('diff-list'), mainItems, emptyText, true);
     $('present-summary').textContent = `Already in the album (${state.present.length})`;
     renderList($('present'), state.present, '', false);
@@ -156,25 +148,10 @@ function render() {
   }
 }
 
-// diffMode is which difference the main list shows: the pictures
-// missing from the album (the default — the ones to add to it), or
-// the album photos the pick does not have (the ones to go save).
-// Switching modes clears the ticked set — it belongs to the other
-// list — and re-renders.
-let diffMode = 'missing';
-
-function setDiffMode(mode) {
-  if (mode === diffMode) return;
-  diffMode = mode;
-  selected.clear();
-  render();
-}
-
-// mainList is the list the toggle is currently showing. The copy and
-// select buttons act on it, not always on the missing list.
+// mainList is the missing list. The copy and select buttons act on it.
 function mainList() {
   if (!state) return [];
-  return diffMode === 'albumOnly' ? (state.albumOnly || []) : state.missing;
+  return state.missing;
 }
 
 // selected holds the diff keys (filename + taken) of the missing
@@ -242,14 +219,15 @@ function renderList(el, items, emptyText, selectable) {
     const name = document.createElement('div');
     name.className = 'filename';
     name.textContent = item.filename;
-    // A Picker ID is not a Google Photos item ID, so there is no
-    // direct link to the photo's page — this is a Photos search for
-    // the filename, which lands on the photo (usually the only
-    // result) and from there it can be added to an album. It sits on
-    // the filename's line, right-aligned, so the row stays two lines.
+    // Direct link to the photo's page: the Picker ID is the Library
+    // media item ID, and photos.google.com/lr/photo/<id> opens the
+    // photo (Google redirects it to the canonical page URL — verified
+    // Dec 10, 2026). From there the photo can be added to the album.
+    // It sits on the filename's line, right-aligned, so the row
+    // stays two lines.
     const photosLink = document.createElement('a');
     photosLink.className = 'photos-link';
-    photosLink.href = `https://photos.google.com/search/${encodeURIComponent(item.filename)}`;
+    photosLink.href = `https://photos.google.com/lr/photo/${encodeURIComponent(item.id)}`;
     photosLink.target = '_blank';
     photosLink.rel = 'noopener';
     photosLink.textContent = 'Google Photos';
@@ -258,9 +236,8 @@ function renderList(el, items, emptyText, selectable) {
     const taken = document.createElement('div');
     taken.className = 'taken';
     taken.textContent = item.taken ? item.taken.slice(0, 10) : '';
-    // Debug: the Picker ID, so it can be compared against a photo's
-    // Google Photos page URL — it is the only field that might
-    // build a direct link. Plain text, so it can be selected.
+    // Debug: the Picker ID — it is what the direct Google Photos
+    // link above is built from. Plain text, so it can be selected.
     const idLine = document.createElement('div');
     idLine.className = 'item-id';
     idLine.textContent = item.id || '';
@@ -374,7 +351,7 @@ function showLightboxItem() {
   $('lightbox-caption').textContent =
     `${item.filename} · ${item.taken ? item.taken.slice(0, 10) : ''} (${lightboxState.index + 1} of ${lightboxState.items.length})`;
   $('lightbox-item-id').textContent = item.id || '';
-  $('lightbox-photos-link').href = `https://photos.google.com/search/${encodeURIComponent(item.filename)}`;
+  $('lightbox-photos-link').href = `https://photos.google.com/lr/photo/${encodeURIComponent(item.id)}`;
 }
 
 function stepLightbox(delta) {
@@ -586,8 +563,6 @@ $('copy').addEventListener('click', copyMissing);
 $('copy-selected').addEventListener('click', copySelected);
 $('select-all').addEventListener('click', selectAll);
 $('select-none').addEventListener('click', selectNone);
-$('mode-missing').addEventListener('click', () => setDiffMode('missing'));
-$('mode-album-only').addEventListener('click', () => setDiffMode('albumOnly'));
 $('reset').addEventListener('click', reset);
 
 // The calendar buttons open the date picker's own calendar — typing

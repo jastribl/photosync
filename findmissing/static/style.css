@@ -345,28 +345,6 @@ button.primary:hover:not(:disabled) { background: var(--accent-hover); }
 .lightbox-photos-link:hover { text-decoration: underline; }
 
 /* The diff-direction toggle: two buttons, the active one filled. */
-.diff-toggle {
-  display: flex;
-  margin: 12px 0;
-  width: fit-content;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
-}
-.toggle-btn {
-  border: none;
-  border-radius: 0;
-  padding: 8px 14px;
-  background: transparent;
-  color: var(--text);
-  cursor: pointer;
-  font-size: 14px;
-}
-.toggle-btn.active {
-  background: var(--accent);
-  color: #fff;
-}
-.toggle-btn + .toggle-btn { border-left: 1px solid var(--border); }
 
 details { margin-top: 16px; }
 details summary { cursor: pointer; font-weight: 600; }
