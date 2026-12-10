@@ -128,6 +128,54 @@ func TestStateListsDateFoldersOnly(t *testing.T) {
 	}
 }
 
+func TestNamedFoldersStartRenamed(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"2026-11-27", "2026-11-28 - Dumpling Kitchen", "2026-11-29 - "} {
+		if err := os.Mkdir(filepath.Join(root, name), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := newTestServer(t, root, suggest.NewStubClient())
+	status, body := getJSON(t, s, "/api/state")
+	if status != http.StatusOK {
+		t.Fatalf("state status = %d", status)
+	}
+	folders, ok := body["folders"].([]any)
+	if !ok || len(folders) != 3 {
+		t.Fatalf("folders = %v, want 3", body["folders"])
+	}
+	got := map[string]string{}
+	for _, f := range folders {
+		m := f.(map[string]any)
+		got[m["name"].(string)] = m["status"].(string)
+	}
+	want := map[string]string{
+		"2026-11-27":                    "pending",
+		"2026-11-28 - Dumpling Kitchen": "renamed",
+		"2026-11-29 - ":                 "pending", // dash with no description is still bare
+	}
+	for name, wantStatus := range want {
+		if got[name] != wantStatus {
+			t.Errorf("folder %q status = %q, want %q", name, got[name], wantStatus)
+		}
+	}
+	// A named folder added later by refresh starts renamed too.
+	if err := os.Mkdir(filepath.Join(root, "2026-11-30 - Sourdough Bakery"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	status, body = postJSON(t, s, "/api/refresh", "")
+	if status != http.StatusOK {
+		t.Fatalf("refresh status = %d", status)
+	}
+	folders = body["folders"].([]any)
+	for _, f := range folders {
+		m := f.(map[string]any)
+		if m["name"] == "2026-11-30 - Sourdough Bakery" && m["status"] != "renamed" {
+			t.Errorf("refreshed folder status = %q, want renamed", m["status"])
+		}
+	}
+}
+
 func TestFolderLoadIsLazyAndOnce(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)

@@ -131,7 +131,7 @@
       case "no-gps": return "no GPS in photos";
       case "empty": return "no photos";
       case "unchanged": return "name already right";
-      default: return "to do";
+      default: return "todo";
     }
   }
 

@@ -219,13 +219,24 @@ func NewServer(cfg suggest.Config) (*Server, error) {
 			id:     folderID(date, s.byID),
 			name:   entry.Name(),
 			date:   date,
-			status: statusPending,
+			status: initialStatus(entry.Name()),
 		}
 		s.folders = append(s.folders, f)
 		s.byID[f.id] = f
 	}
 	s.routes()
 	return s, nil
+}
+
+// initialStatus is the status a folder starts with: a folder that
+// already has a description ("YYYY-MM-DD - <places>") starts as
+// renamed — it already has a name, and opening it re-derives its
+// picks from that name — while only a bare date starts pending.
+func initialStatus(name string) string {
+	if folderDescription(name) != "" {
+		return statusRenamed
+	}
+	return statusPending
 }
 
 // folderID picks an id for a folder with this date: the date itself
@@ -321,7 +332,7 @@ func (s *Server) refreshLocked() error {
 			id:     folderID(date, s.byID),
 			name:   name,
 			date:   date,
-			status: statusPending,
+			status: initialStatus(name),
 		}
 		kept = append(kept, f)
 		s.byID[f.id] = f
