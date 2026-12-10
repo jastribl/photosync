@@ -518,12 +518,12 @@ func (s *Server) loadFolderLocked(f *folderState) {
 		s.searchClusterLocked(&view, suggest.DefaultMaxResults)
 		f.clusters = append(f.clusters, view)
 	}
-	// A renamed folder reopened for more edits starts from the name
-	// it has now: derive the starting picks from its description, so
-	// re-picking a cluster replaces the segment it came from.
-	if f.status == statusRenamed || f.status == statusUnchanged {
-		s.derivePicksLocked(f)
-	}
+	// A folder that already has a description starts from it:
+	// derive the starting picks from the name it has now, so
+	// re-picking a cluster replaces the segment it came from. This
+	// covers both a UI-renamed folder reopened for more edits and a
+	// folder renamed by hand on disk before it was ever opened.
+	s.derivePicksLocked(f)
 }
 
 // derivePicksLocked sets f.picks from the folder's current
@@ -818,11 +818,13 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 	proposed := s.proposedNameLocked(f)
 	edited := strings.TrimSpace(req.Name)
 	if edited != "" {
-		if edited == f.name {
+		if edited == f.name && folderDescription(edited) != "" {
 			// Confirming the exact name it already has is a no-op,
 			// not a rename: the name is already right. (Without
 			// this, re-capping the name could silently change it —
-			// ComposeFolderName drops duplicate segments.)
+			// ComposeFolderName drops duplicate segments.) A bare
+			// date with no description is not a no-op — it is
+			// still rejected below as needing at least one place.
 			f.status = statusUnchanged
 			writeJSON(w, http.StatusOK, map[string]any{"renamed": false, "oldName": f.name, "newName": f.name, "truncated": false, "detail": s.detailLocked(f)})
 			return

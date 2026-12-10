@@ -134,7 +134,7 @@ func TestFolderLoadIsLazyAndOnce(t *testing.T) {
 	if places.calls != 0 {
 		t.Fatalf("calls = %d before any folder opened, want 0", places.calls)
 	}
-	status, body := getJSON(t, s, "/api/folders/0")
+	status, body := getJSON(t, s, "/api/folders/2026-11-27")
 	if status != http.StatusOK {
 		t.Fatalf("folder status = %d: %v", status, body)
 	}
@@ -162,7 +162,7 @@ func TestFolderLoadIsLazyAndOnce(t *testing.T) {
 		t.Fatalf("photos in first cluster = %v, want 2", first["photos"])
 	}
 	// Reopening must not call Places again.
-	if _, _ = getJSON(t, s, "/api/folders/0"); places.calls != 2 {
+	if _, _ = getJSON(t, s, "/api/folders/2026-11-27"); places.calls != 2 {
 		t.Errorf("calls = %d after reopen, want still 2", places.calls)
 	}
 }
@@ -171,18 +171,18 @@ func TestPickPlaceAndConfirmRenames(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
 
-	status, _ := postJSON(t, s, "/api/folders/0/pick", `{"cluster":0,"mode":"place","placeIndex":0}`)
+	status, _ := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"place","placeIndex":0}`)
 	if status != http.StatusOK {
 		t.Fatalf("pick status = %d", status)
 	}
-	status, body := postJSON(t, s, "/api/folders/0/pick", `{"cluster":1,"mode":"place","placeIndex":1}`)
+	status, body := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":1,"mode":"place","placeIndex":1}`)
 	if status != http.StatusOK {
 		t.Fatalf("pick status = %d", status)
 	}
 	if got := body["proposedName"]; got != "2026-11-27 - Stub Restaurant, Stub Cafe" {
 		t.Fatalf("proposedName = %q, want the two picks in cluster order", got)
 	}
-	status, body = postJSON(t, s, "/api/folders/0/confirm", `{}`)
+	status, body = postJSON(t, s, "/api/folders/2026-11-27/confirm", `{}`)
 	if status != http.StatusOK {
 		t.Fatalf("confirm status = %d: %v", status, body)
 	}
@@ -206,12 +206,12 @@ func TestPickCustomRejectsBareYesNo(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
 	for _, bad := range []string{"y", "yes", "n", "no", "Y"} {
-		status, body := postJSON(t, s, "/api/folders/0/pick", fmt.Sprintf(`{"cluster":0,"mode":"custom","name":%q}`, bad))
+		status, body := postJSON(t, s, "/api/folders/2026-11-27/pick", fmt.Sprintf(`{"cluster":0,"mode":"custom","name":%q}`, bad))
 		if status != http.StatusBadRequest {
 			t.Errorf("custom name %q: status = %d, want 400: %v", bad, status, body)
 		}
 	}
-	status, body := postJSON(t, s, "/api/folders/0/pick", `{"cluster":0,"mode":"custom","name":"My Cafe"}`)
+	status, body := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"custom","name":"My Cafe"}`)
 	if status != http.StatusOK {
 		t.Fatalf("custom pick status = %d: %v", status, body)
 	}
@@ -223,18 +223,18 @@ func TestPickCustomRejectsBareYesNo(t *testing.T) {
 func TestPickSkipAndSkipFolder(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
-	status, body := postJSON(t, s, "/api/folders/0/pick", `{"cluster":0,"mode":"skip"}`)
+	status, body := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"skip"}`)
 	if status != http.StatusOK {
 		t.Fatalf("skip pick status = %d", status)
 	}
 	if got := body["proposedName"]; got != "" {
 		t.Errorf("proposedName = %q after skipping the only picked cluster, want empty", got)
 	}
-	status, body = postJSON(t, s, "/api/folders/0/confirm", `{}`)
+	status, body = postJSON(t, s, "/api/folders/2026-11-27/confirm", `{}`)
 	if status != http.StatusBadRequest {
 		t.Errorf("confirm with no picks: status = %d, want 400", status)
 	}
-	status, _ = postJSON(t, s, "/api/folders/0/skip", `{}`)
+	status, _ = postJSON(t, s, "/api/folders/2026-11-27/skip", `{}`)
 	if status != http.StatusOK {
 		t.Fatalf("skip folder status = %d", status)
 	}
@@ -248,10 +248,10 @@ func TestConfirmEditedName(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
 	// Pick something first; the edited name below replaces it.
-	if status, _ := postJSON(t, s, "/api/folders/0/pick", `{"cluster":0,"mode":"place","placeIndex":0}`); status != http.StatusOK {
+	if status, _ := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"place","placeIndex":0}`); status != http.StatusOK {
 		t.Fatalf("pick status = %d", status)
 	}
-	status, body := postJSON(t, s, "/api/folders/0/confirm", `{"name":"2026-11-27 - My Edited Place"}`)
+	status, body := postJSON(t, s, "/api/folders/2026-11-27/confirm", `{"name":"2026-11-27 - My Edited Place"}`)
 	if status != http.StatusOK {
 		t.Fatalf("confirm status = %d: %v", status, body)
 	}
@@ -266,22 +266,22 @@ func TestConfirmEditedName(t *testing.T) {
 func TestConfirmEditedNameValidatesDateAndCaps(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
-	if status, _ := postJSON(t, s, "/api/folders/0/pick", `{"cluster":0,"mode":"place","placeIndex":0}`); status != http.StatusOK {
+	if status, _ := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"place","placeIndex":0}`); status != http.StatusOK {
 		t.Fatalf("pick status = %d", status)
 	}
 	// Wrong date prefix.
-	status, _ := postJSON(t, s, "/api/folders/0/confirm", `{"name":"2026-12-25 - Christmas"}`)
+	status, _ := postJSON(t, s, "/api/folders/2026-11-27/confirm", `{"name":"2026-12-25 - Christmas"}`)
 	if status != http.StatusBadRequest {
 		t.Errorf("wrong-date edit: status = %d, want 400", status)
 	}
 	// No description at all.
-	status, _ = postJSON(t, s, "/api/folders/0/confirm", `{"name":"2026-11-27"}`)
+	status, _ = postJSON(t, s, "/api/folders/2026-11-27/confirm", `{"name":"2026-11-27"}`)
 	if status != http.StatusBadRequest {
 		t.Errorf("date-only edit: status = %d, want 400", status)
 	}
 	// Over-long edit: capped at 255 bytes, flagged as truncated.
 	long := "2026-11-27 - " + strings.Repeat("a", 300)
-	status, body := postJSON(t, s, "/api/folders/0/confirm", fmt.Sprintf(`{"name":%q}`, long))
+	status, body := postJSON(t, s, "/api/folders/2026-11-27/confirm", fmt.Sprintf(`{"name":%q}`, long))
 	if status != http.StatusOK {
 		t.Fatalf("long edit: status = %d: %v", status, body)
 	}
@@ -300,7 +300,7 @@ func TestConfirmEditedNameValidatesDateAndCaps(t *testing.T) {
 func TestNoGPSFolder(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
-	status, body := getJSON(t, s, "/api/folders/2")
+	status, body := getJSON(t, s, "/api/folders/2026-11-29")
 	if status != http.StatusOK {
 		t.Fatalf("folder status = %d", status)
 	}
@@ -321,7 +321,7 @@ func TestThumbServesJPEGAndPlaceholderForHEIC(t *testing.T) {
 	}
 	s := newTestServer(t, root, places)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/thumb/0/a.jpg", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/thumb/2026-11-27/a.jpg", nil)
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
 	resp := rec.Result()
@@ -333,7 +333,7 @@ func TestThumbServesJPEGAndPlaceholderForHEIC(t *testing.T) {
 		t.Errorf("jpeg thumb content-type = %q, want image/jpeg", ct)
 	}
 
-	req = httptest.NewRequest(http.MethodGet, "/api/thumb/0/fake.heic", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/thumb/2026-11-27/fake.heic", nil)
 	rec = httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
 	resp = rec.Result()
@@ -353,10 +353,10 @@ func TestThumbRejectsTraversal(t *testing.T) {
 	// file: the mux cleans the path, so this lands on a 404/redirect,
 	// never a 200 with content.
 	for _, path := range []string{
-		"/api/thumb/0/..%2F..%2Fconfig.json",
-		"/api/thumb/0/%2E%2E%2Fsecret.txt",
-		"/api/thumb/0/nonexistent.jpg",
-		"/api/thumb/99/a.jpg",
+		"/api/thumb/2026-11-27/..%2F..%2Fconfig.json",
+		"/api/thumb/2026-11-27/%2E%2E%2Fsecret.txt",
+		"/api/thumb/2026-11-27/nonexistent.jpg",
+		"/api/thumb/2026-12-31/a.jpg",
 	} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
@@ -382,7 +382,7 @@ func TestThumbConversionUsesCache(t *testing.T) {
 	}
 	s.hasSips = true
 	for i := 0; i < 2; i++ {
-		req := httptest.NewRequest(http.MethodGet, "/api/thumb/0/a.jpg", nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/thumb/2026-11-27/a.jpg", nil)
 		rec := httptest.NewRecorder()
 		s.Handler().ServeHTTP(rec, req)
 		resp := rec.Result()
@@ -396,7 +396,7 @@ func TestThumbConversionUsesCache(t *testing.T) {
 	}
 	// The lightbox asks for the larger size: a separate cache entry,
 	// converted once at the larger size.
-	req := httptest.NewRequest(http.MethodGet, "/api/thumb/0/a.jpg?size=large", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/thumb/2026-11-27/a.jpg?size=large", nil)
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
 	resp := rec.Result()
@@ -472,7 +472,7 @@ func TestVideoInClusterPlays(t *testing.T) {
 		t.Fatal("expected ffmpeg on this machine")
 	}
 
-	status, body := getJSON(t, s, "/api/folders/0")
+	status, body := getJSON(t, s, "/api/folders/2026-11-27")
 	if status != http.StatusOK {
 		t.Fatalf("folder status = %d: %v", status, body)
 	}
@@ -511,7 +511,7 @@ func TestVideoInClusterPlays(t *testing.T) {
 		t.Errorf("video content-type = %q, want video/mp4", ct)
 	}
 	// The poster frame serves as a JPEG.
-	status, ct, _ = getRaw(t, s, "/api/thumb/0/clip.mov")
+	status, ct, _ = getRaw(t, s, "/api/thumb/2026-11-27/clip.mov")
 	if status != http.StatusOK {
 		t.Fatalf("poster status = %d", status)
 	}
@@ -532,7 +532,7 @@ func TestVideoWithoutFFmpegDegrades(t *testing.T) {
 	s := newTestServer(t, root, &countingClient{inner: suggest.NewStubClient()})
 	s.hasFFmpeg = false
 
-	status, body := getJSON(t, s, "/api/folders/0")
+	status, body := getJSON(t, s, "/api/folders/2026-11-27")
 	if status != http.StatusOK {
 		t.Fatalf("folder status = %d: %v", status, body)
 	}
@@ -559,14 +559,14 @@ func TestVideoWithoutFFmpegDegrades(t *testing.T) {
 		t.Errorf("video URL = %v, want empty without ffmpeg", clip["video"])
 	}
 	// The thumb degrades to a placeholder tile, not an error.
-	status, ct, _ := getRaw(t, s, "/api/thumb/0/clip.mov")
+	status, ct, _ := getRaw(t, s, "/api/thumb/2026-11-27/clip.mov")
 	if status != http.StatusOK {
 		t.Fatalf("thumb status = %d, want 200 with a placeholder", status)
 	}
 	if !strings.Contains(ct, "svg") {
 		t.Errorf("thumb content-type = %q, want an SVG placeholder", ct)
 	}
-	status, _, _ = getRaw(t, s, "/api/video/0/clip.mov")
+	status, _, _ = getRaw(t, s, "/api/video/2026-11-27/clip.mov")
 	if status == http.StatusOK {
 		t.Errorf("video status = %d, want it rejected without ffmpeg", status)
 	}
@@ -593,12 +593,12 @@ func (c *emptyMiddleClient) SearchNearby(ctx context.Context, lat, lng, radiusM 
 func TestPickEditedKeepsCandidateAndTrimsName(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
-	status, _ := postJSON(t, s, "/api/folders/0/pick", `{"cluster":0,"mode":"place","placeIndex":0}`)
+	status, _ := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"place","placeIndex":0}`)
 	if status != http.StatusOK {
 		t.Fatalf("pick status = %d", status)
 	}
 	// Edit the picked candidate in place: "Stub Restaurant" -> "Stub".
-	status, body := postJSON(t, s, "/api/folders/0/pick", `{"cluster":0,"mode":"edited","place":"Stub Restaurant","name":"Stub"}`)
+	status, body := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"edited","place":"Stub Restaurant","name":"Stub"}`)
 	if status != http.StatusOK {
 		t.Fatalf("edited pick status = %d: %v", status, body)
 	}
@@ -611,7 +611,7 @@ func TestPickEditedKeepsCandidateAndTrimsName(t *testing.T) {
 		t.Errorf("pick = %v, want mode edited, name Stub, place Stub Restaurant", pick)
 	}
 	// The edited name lands in the actual rename.
-	status, body = postJSON(t, s, "/api/folders/0/confirm", `{}`)
+	status, body = postJSON(t, s, "/api/folders/2026-11-27/confirm", `{}`)
 	if status != http.StatusOK || body["newName"] != "2026-11-27 - Stub" {
 		t.Fatalf("confirm = %d %v, want rename to the edited name", status, body)
 	}
@@ -620,7 +620,7 @@ func TestPickEditedKeepsCandidateAndTrimsName(t *testing.T) {
 func TestPickEditedRejectsBadInput(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
-	if status, _ := postJSON(t, s, "/api/folders/0/pick", `{"cluster":0,"mode":"place","placeIndex":0}`); status != http.StatusOK {
+	if status, _ := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"place","placeIndex":0}`); status != http.StatusOK {
 		t.Fatalf("pick status = %d", status)
 	}
 	for _, bad := range []string{
@@ -628,7 +628,7 @@ func TestPickEditedRejectsBadInput(t *testing.T) {
 		`{"cluster":0,"mode":"edited","place":"Stub Restaurant","name":""}`,
 		`{"cluster":0,"mode":"edited","place":"Stub Restaurant","name":"y"}`,
 	} {
-		if status, body := postJSON(t, s, "/api/folders/0/pick", bad); status != http.StatusBadRequest {
+		if status, body := postJSON(t, s, "/api/folders/2026-11-27/pick", bad); status != http.StatusBadRequest {
 			t.Errorf("edited pick %s: status = %d, want 400: %v", bad, status, body)
 		}
 	}
@@ -637,7 +637,7 @@ func TestPickEditedRejectsBadInput(t *testing.T) {
 func TestResearchWithMoreResults(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
-	status, body := getJSON(t, s, "/api/folders/0")
+	status, body := getJSON(t, s, "/api/folders/2026-11-27")
 	if status != http.StatusOK {
 		t.Fatalf("folder status = %d", status)
 	}
@@ -649,7 +649,7 @@ func TestResearchWithMoreResults(t *testing.T) {
 		t.Fatalf("calls = %d after open, want 2", places.calls)
 	}
 	// Re-search the first cluster with 10: more candidates come back.
-	status, body = postJSON(t, s, "/api/folders/0/research", `{"cluster":0,"count":10}`)
+	status, body = postJSON(t, s, "/api/folders/2026-11-27/research", `{"cluster":0,"count":10}`)
 	if status != http.StatusOK {
 		t.Fatalf("research status = %d: %v", status, body)
 	}
@@ -670,7 +670,7 @@ func TestResearchWithMoreResults(t *testing.T) {
 	}
 	// Invalid counts are rejected.
 	for _, bad := range []string{`{"cluster":0,"count":0}`, `{"cluster":0,"count":25}`, `{"cluster":9,"count":10}`} {
-		if status, _ := postJSON(t, s, "/api/folders/0/research", bad); status != http.StatusBadRequest {
+		if status, _ := postJSON(t, s, "/api/folders/2026-11-27/research", bad); status != http.StatusBadRequest {
 			t.Errorf("research %s: status = %d, want 400", bad, status)
 		}
 	}
@@ -689,7 +689,7 @@ func TestZeroResultClusterDoesNotNullTheFolder(t *testing.T) {
 	testutil.WritePhoto(t, d, "c.jpg", 41.0082, 28.9784, day.Add(14*time.Hour))
 	s := newTestServer(t, root, &emptyMiddleClient{emptyCall: 2})
 
-	status, body := getJSON(t, s, "/api/folders/0")
+	status, body := getJSON(t, s, "/api/folders/2026-12-01")
 	if status != http.StatusOK {
 		t.Fatalf("folder status = %d: %v", status, body)
 	}
@@ -713,5 +713,251 @@ func TestZeroResultClusterDoesNotNullTheFolder(t *testing.T) {
 	middle := clusters[1].(map[string]any)
 	if cands, ok := middle["candidates"].([]any); !ok || len(cands) != 0 {
 		t.Errorf("middle cluster candidates = %v, want an empty array", middle["candidates"])
+	}
+}
+
+func folderNamesFromState(t *testing.T, s *Server) map[string]map[string]any {
+	t.Helper()
+	_, body := getJSON(t, s, "/api/state")
+	folders := body["folders"].([]any)
+	out := map[string]map[string]any{}
+	for _, f := range folders {
+		m := f.(map[string]any)
+		out[m["id"].(string)] = m
+	}
+	return out
+}
+
+func TestRefreshShowsExternalRename(t *testing.T) {
+	root, places := fixtureRoot(t)
+	s := newTestServer(t, root, places)
+	// Rename folder 0 by hand on disk, outside the browser.
+	if err := os.Rename(filepath.Join(root, "2026-11-27"), filepath.Join(root, "2026-11-27 - Hand Renamed")); err != nil {
+		t.Fatal(err)
+	}
+	status, body := postJSON(t, s, "/api/refresh", `{}`)
+	if status != http.StatusOK {
+		t.Fatalf("refresh status = %d: %v", status, body)
+	}
+	folders := folderNamesFromState(t, s)
+	f, ok := folders["2026-11-27"]
+	if !ok {
+		t.Fatalf("folders = %v, want the 2026-11-27 id still present", folders)
+	}
+	if f["name"] != "2026-11-27 - Hand Renamed" {
+		t.Errorf("name = %v, want the new name under the same date id", f["name"])
+	}
+	if f["status"] != "pending" {
+		t.Errorf("status = %v, want pending — a hand rename does not finish the folder", f["status"])
+	}
+	// Thumbnails still resolve: the URL is keyed by date, and the
+	// server follows the rename to the new path.
+	status, ct, _ := getRaw(t, s, "/api/thumb/2026-11-27/a.jpg")
+	if status != http.StatusOK {
+		t.Fatalf("thumb after external rename: status = %d", status)
+	}
+	if ct != "image/jpeg" {
+		t.Errorf("thumb content-type = %q, want image/jpeg", ct)
+	}
+}
+
+func TestStateAutoRefreshesWithoutExplicitRefresh(t *testing.T) {
+	root, places := fixtureRoot(t)
+	s := newTestServer(t, root, places)
+	if err := os.Rename(filepath.Join(root, "2026-11-27"), filepath.Join(root, "2026-11-27 - Hand Renamed")); err != nil {
+		t.Fatal(err)
+	}
+	// No POST /api/refresh: reading the list re-scans on its own.
+	folders := folderNamesFromState(t, s)
+	if folders["2026-11-27"]["name"] != "2026-11-27 - Hand Renamed" {
+		t.Errorf("folders = %v, want the hand rename visible from a plain state read", folders)
+	}
+}
+
+func TestRefreshDropsDeletedAndAddsNewFolder(t *testing.T) {
+	root, places := fixtureRoot(t)
+	s := newTestServer(t, root, places)
+	if err := os.RemoveAll(filepath.Join(root, "2026-11-28")); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := postJSON(t, s, "/api/refresh", `{}`); status != http.StatusOK {
+		t.Fatalf("refresh status = %d", status)
+	}
+	folders := folderNamesFromState(t, s)
+	if _, ok := folders["2026-11-28"]; ok {
+		t.Errorf("folders = %v, want the deleted folder dropped", folders)
+	}
+	if len(folders) != 2 {
+		t.Errorf("folders = %d, want 2 after the delete", len(folders))
+	}
+	// A brand-new date folder appears after refresh.
+	day := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	d := filepath.Join(root, "2026-11-30")
+	if err := os.Mkdir(d, 0755); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WritePhoto(t, d, "a.jpg", 41.0082, 28.9784, day.Add(12*time.Hour))
+	if status, _ := postJSON(t, s, "/api/refresh", `{}`); status != http.StatusOK {
+		t.Fatalf("refresh status = %d", status)
+	}
+	folders = folderNamesFromState(t, s)
+	if f, ok := folders["2026-11-30"]; !ok {
+		t.Errorf("folders = %v, want the new folder listed", folders)
+	} else if f["status"] != "pending" {
+		t.Errorf("new folder status = %v, want pending", f["status"])
+	}
+}
+
+func TestReopenRenamedFolder(t *testing.T) {
+	root, places := fixtureRoot(t)
+	s := newTestServer(t, root, places)
+	if status, _ := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"place","placeIndex":0}`); status != http.StatusOK {
+		t.Fatalf("pick status = %d", status)
+	}
+	if status, _ := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":1,"mode":"place","placeIndex":1}`); status != http.StatusOK {
+		t.Fatalf("pick status = %d", status)
+	}
+	if status, body := postJSON(t, s, "/api/folders/2026-11-27/confirm", `{}`); status != http.StatusOK || body["newName"] != "2026-11-27 - Stub Restaurant, Stub Cafe" {
+		t.Fatalf("confirm = %d %v", status, body)
+	}
+	callsAfterFirstRename := places.calls
+
+	// Reopening reloads the clusters fresh and derives the starting
+	// picks from the name it has now.
+	status, body := getJSON(t, s, "/api/folders/2026-11-27")
+	if status != http.StatusOK {
+		t.Fatalf("reopen status = %d: %v", status, body)
+	}
+	if body["status"] != "renamed" {
+		t.Errorf("status = %v, want renamed", body["status"])
+	}
+	if body["name"] != "2026-11-27 - Stub Restaurant, Stub Cafe" {
+		t.Errorf("name = %v, want the current name", body["name"])
+	}
+	if got := body["proposedName"]; got != "2026-11-27 - Stub Restaurant, Stub Cafe" {
+		t.Errorf("proposedName = %q, want the derived picks to reproduce the current name", got)
+	}
+	picks := body["picks"].([]any)
+	if len(picks) != 2 {
+		t.Fatalf("picks = %v, want 2", picks)
+	}
+	want := []map[string]string{
+		{"mode": "place", "name": "Stub Restaurant"},
+		{"mode": "place", "name": "Stub Cafe"},
+	}
+	for i, w := range want {
+		p := picks[i].(map[string]any)
+		if p["mode"] != w["mode"] || p["name"] != w["name"] {
+			t.Errorf("pick %d = %v, want %v", i, p, w)
+		}
+	}
+	if places.calls != callsAfterFirstRename+2 {
+		t.Errorf("calls = %d, want %d — reopening re-searches Places fresh", places.calls, callsAfterFirstRename+2)
+	}
+
+	// Rename it again from the reopened view: it renames on disk
+	// from the current name and stays reopenable afterwards.
+	status, body = postJSON(t, s, "/api/folders/2026-11-27/confirm", `{"name":"2026-11-27 - Stub Restaurant, Stub"}`)
+	if status != http.StatusOK || body["renamed"] != true || body["newName"] != "2026-11-27 - Stub Restaurant, Stub" {
+		t.Fatalf("second confirm = %d %v", status, body)
+	}
+	if _, err := os.Stat(filepath.Join(root, "2026-11-27 - Stub Restaurant, Stub")); err != nil {
+		t.Errorf("twice-renamed folder missing on disk: %v", err)
+	}
+	status, body = getJSON(t, s, "/api/folders/2026-11-27")
+	if status != http.StatusOK || body["status"] != "renamed" || body["name"] != "2026-11-27 - Stub Restaurant, Stub" {
+		t.Fatalf("reopen after second rename = %d %v", status, body)
+	}
+}
+
+func TestReopenDerivesPicksFromFreeformName(t *testing.T) {
+	root, places := fixtureRoot(t)
+	s := newTestServer(t, root, places)
+	// A hand rename to something freeform: the description maps to
+	// the first cluster as a custom pick, and the full name is kept.
+	if err := os.Rename(filepath.Join(root, "2026-11-27"), filepath.Join(root, "2026-11-27 - Trip to Istanbul")); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := postJSON(t, s, "/api/refresh", `{}`); status != http.StatusOK {
+		t.Fatalf("refresh status = %d", status)
+	}
+	status, body := getJSON(t, s, "/api/folders/2026-11-27")
+	if status != http.StatusOK {
+		t.Fatalf("folder status = %d: %v", status, body)
+	}
+	if body["name"] != "2026-11-27 - Trip to Istanbul" {
+		t.Errorf("name = %v, want the hand-edited name", body["name"])
+	}
+	picks := body["picks"].([]any)
+	if len(picks) != 2 {
+		t.Fatalf("picks = %v, want 2", picks)
+	}
+	p := picks[0].(map[string]any)
+	if p["mode"] != "custom" || p["name"] != "Trip to Istanbul" {
+		t.Errorf("pick 0 = %v, want a custom pick of the freeform name", p)
+	}
+	if picks[1].(map[string]any)["mode"] != "none" {
+		t.Errorf("pick 1 = %v, want none — there is only one segment", picks[1])
+	}
+	if got := body["proposedName"]; got != "2026-11-27 - Trip to Istanbul" {
+		t.Errorf("proposedName = %q, want the current name reproduced", got)
+	}
+}
+
+func TestReopenKeepsExtraSegmentsInName(t *testing.T) {
+	root, places := fixtureRoot(t)
+	s := newTestServer(t, root, places)
+	// More description segments than clusters: the extra ones have
+	// no cluster to attach to, so they stay out of the picks — but
+	// the full name must survive, never be truncated to the picks.
+	if err := os.Rename(filepath.Join(root, "2026-11-27"), filepath.Join(root, "2026-11-27 - Alpha, Beta, Gamma, Delta")); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := postJSON(t, s, "/api/refresh", `{}`); status != http.StatusOK {
+		t.Fatalf("refresh status = %d", status)
+	}
+	status, body := getJSON(t, s, "/api/folders/2026-11-27")
+	if status != http.StatusOK {
+		t.Fatalf("folder status = %d: %v", status, body)
+	}
+	if body["name"] != "2026-11-27 - Alpha, Beta, Gamma, Delta" {
+		t.Errorf("name = %v, want the full name preserved", body["name"])
+	}
+	picks := body["picks"].([]any)
+	if picks[0].(map[string]any)["name"] != "Alpha" || picks[1].(map[string]any)["name"] != "Beta" {
+		t.Errorf("picks = %v, want the first two segments mapped positionally", picks)
+	}
+	// Confirming the exact current name is a no-op, not a rename
+	// that would silently drop Gamma and Delta.
+	status, body = postJSON(t, s, "/api/folders/2026-11-27/confirm", `{"name":"2026-11-27 - Alpha, Beta, Gamma, Delta"}`)
+	if status != http.StatusOK || body["renamed"] != false {
+		t.Fatalf("confirm current name = %d %v, want a no-op", status, body)
+	}
+	if _, err := os.Stat(filepath.Join(root, "2026-11-27 - Alpha, Beta, Gamma, Delta")); err != nil {
+		t.Errorf("folder missing after no-op confirm: %v", err)
+	}
+}
+
+func TestConfirmAfterExternalRename(t *testing.T) {
+	root, places := fixtureRoot(t)
+	s := newTestServer(t, root, places)
+	if status, _ := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"place","placeIndex":0}`); status != http.StatusOK {
+		t.Fatalf("pick status = %d", status)
+	}
+	if status, body := postJSON(t, s, "/api/folders/2026-11-27/confirm", `{}`); status != http.StatusOK || body["newName"] != "2026-11-27 - Stub Restaurant" {
+		t.Fatalf("confirm = %d %v", status, body)
+	}
+	// Rename it by hand again, then confirm a new name from the UI:
+	// the rename must start from the name it has now, not the stale
+	// one the page opened with.
+	if err := os.Rename(filepath.Join(root, "2026-11-27 - Stub Restaurant"), filepath.Join(root, "2026-11-27 - Hand Edited")); err != nil {
+		t.Fatal(err)
+	}
+	status, body := postJSON(t, s, "/api/folders/2026-11-27/confirm", `{"name":"2026-11-27 - Final Name"}`)
+	if status != http.StatusOK || body["renamed"] != true || body["newName"] != "2026-11-27 - Final Name" {
+		t.Fatalf("confirm after external rename = %d %v", status, body)
+	}
+	if _, err := os.Stat(filepath.Join(root, "2026-11-27 - Final Name")); err != nil {
+		t.Errorf("final folder missing on disk: %v", err)
 	}
 }
