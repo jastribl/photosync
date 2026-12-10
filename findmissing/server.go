@@ -109,14 +109,13 @@ type Server struct {
 	// authenticated request.
 	fetchMedia func(req *http.Request) (*http.Response, error)
 
-	mu               sync.Mutex
-	albumName        string
-	album            pickState
-	pictures         pickState
-	picturesFinished bool
-	excludeFrom      string
-	excludeTo        string
-	media            map[string]mediaRef
+	mu          sync.Mutex
+	albumName   string
+	album       pickState
+	pictures    pickState
+	excludeFrom string
+	excludeTo   string
+	media       map[string]mediaRef
 }
 
 // NewServer builds the web UI around an already-authenticated Photos
@@ -145,7 +144,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/pictures/start", s.handlePicturesStart)
 	s.mux.HandleFunc("GET /api/pictures/status", s.handlePicturesStatus)
 	s.mux.HandleFunc("POST /api/pictures/reselect", s.handlePicturesReselect)
-	s.mux.HandleFunc("POST /api/pictures/finish", s.handlePicturesFinish)
 	s.mux.HandleFunc("POST /api/pictures/exclude", s.handlePicturesExclude)
 	s.mux.HandleFunc("POST /api/pictures/exclude-clear", s.handlePicturesExcludeClear)
 }
@@ -189,7 +187,6 @@ type stateJSON struct {
 	AlbumCount       int        `json:"albumCount"`
 	PicturesPicker   string     `json:"picturesPicker"`
 	PicturesPickDone bool       `json:"picturesPickDone"`
-	PicturesDone     bool       `json:"picturesDone"`
 	PicturesCount    int        `json:"picturesCount"`
 	ExcludedCount    int        `json:"excludedCount"`
 	ExcludeFrom      string     `json:"excludeFrom"`
@@ -262,7 +259,6 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		AlbumCount:       len(s.album.items),
 		PicturesPicker:   s.pictures.pickerURI,
 		PicturesPickDone: s.pictures.done,
-		PicturesDone:     s.picturesFinished,
 		PicturesCount:    len(s.pictures.items),
 		ExcludeFrom:      s.excludeFrom,
 		ExcludeTo:        s.excludeTo,
@@ -272,7 +268,10 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	if s.album.done {
 		st.Step = "pictures"
 	}
-	if s.album.done && s.picturesFinished {
+	// The diff shows as soon as there are pictures to compare — there
+	// is no "show the diff" step anymore. Adding more pictures just
+	// grows the set and the diff updates.
+	if s.album.done && len(s.pictures.items) > 0 {
 		st.Step = "done"
 		missing, present := Diff(s.album.items, s.comparedPictures())
 		for _, item := range missing {
@@ -478,10 +477,11 @@ func (s *Server) handlePicturesStart(w http.ResponseWriter, r *http.Request) {
 
 // handlePicturesReselect drops the picked pictures and starts a fresh
 // pictures pick: the album stays, the date exclusion is cleared (it
-// belonged to the old pictures), and the step goes back to pictures
-// until the new pick is finished. The in-flight fetch guard in
-// pollStep drops a fetch for the old session, so a reselect mid-poll
-// is safe.
+// belonged to the old pictures), and the diff is hidden until the new
+// pick lands — the step goes back to pictures because the pictures
+// are empty, and it goes to done again as soon as the new pick has
+// items. The in-flight fetch guard in pollStep drops a fetch for the
+// old session, so a reselect mid-poll is safe.
 func (s *Server) handlePicturesReselect(w http.ResponseWriter, r *http.Request) {
 	session, err := s.client.NewPickerSession()
 	if err != nil {
@@ -490,17 +490,9 @@ func (s *Server) handlePicturesReselect(w http.ResponseWriter, r *http.Request) 
 	}
 	s.mu.Lock()
 	s.pictures = pickState{sessionID: session.ID, pickerURI: session.PickerURI + "/autoclose", appendMode: true}
-	s.picturesFinished = false
 	s.excludeFrom, s.excludeTo = "", ""
 	s.mu.Unlock()
 	writeJSON(w, map[string]string{"pickerUri": session.PickerURI + "/autoclose"})
-}
-
-func (s *Server) handlePicturesFinish(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	s.picturesFinished = true
-	s.mu.Unlock()
-	writeJSON(w, map[string]bool{"ok": true})
 }
 
 // excludeRequest is the body of the pictures exclude call: a date

@@ -94,7 +94,9 @@ function setInputValue(el, value) {
 
 function render() {
   // Step 1 is always visible; step 2 appears once the album is picked;
-  // the results appear once the pictures are finished.
+  // the results appear once the pictures are picked — there is no
+  // "show the diff" step, the diff is always there when both sides
+  // have something.
   $('step-pictures').hidden = state.step === 'album';
   $('results').hidden = state.step !== 'done';
 
@@ -106,21 +108,26 @@ function render() {
   if (state.albumDone) setInputValue($('album-name'), state.albumName || '');
 
   // The pictures step has three states: nothing picked yet (start
-  // button), a pick in progress (polling owns the status line), and a
-  // pick finished (add more, or show the diff).
-  $('pictures-start').hidden = state.picturesPickDone || state.picturesCount > 0;
+  // button), a pick in progress (polling owns the status line), and
+  // pictures picked (add more or reselect, beside each other, while
+  // the diff below updates as pictures are added). The start button
+  // is hidden only while pictures exist, so it comes back if a pick
+  // came back empty.
+  $('pictures-start').hidden = state.picturesCount > 0;
   $('pictures-start').disabled = !!state.picturesPicker && !state.picturesPickDone;
   $('pictures-picker').hidden = !state.picturesPicker || state.picturesPickDone;
   if (state.picturesPicker) $('pictures-link').href = state.picturesPicker;
-  $('pictures-more').hidden = !state.picturesPickDone || state.step === 'done';
-  // Reselect is how the pictures get swapped without starting over:
-  // it is there whenever pictures exist, and disabled while a pick
-  // is open.
+  // Add more and Reselect are how the pictures change without
+  // starting over: they are there whenever pictures exist, and
+  // disabled while a pick is open.
   $('pictures-reselect').hidden = state.picturesCount === 0;
   $('pictures-reselect').disabled = !!state.picturesPicker && !state.picturesPickDone;
+  $('pictures-add').hidden = state.picturesCount === 0;
+  $('pictures-add').disabled = !!state.picturesPicker && !state.picturesPickDone;
   if (state.picturesPickDone && state.step === 'pictures') {
-    $('pictures-status').textContent =
-      `${state.picturesCount} photo${state.picturesCount === 1 ? '' : 's'} picked so far — add more, or show the diff.`;
+    // A pick that came back empty: say so, so it is not silent and
+    // the start button above is the way back.
+    $('pictures-status').textContent = 'No pictures were picked — pick the pictures again.';
   }
   if (state.step === 'done') {
     $('pictures-status').textContent = `Pictures picked: ${state.picturesCount} photo${state.picturesCount === 1 ? '' : 's'}.`;
@@ -245,7 +252,7 @@ function renderList(el, items, emptyText, selectable) {
     // media item ID, and photos.google.com/lr/photo/<id> opens the
     // photo (Google redirects it to the canonical page URL — verified
     // Dec 10, 2026). From there the photo can be added to the album.
-    // It sits on the filename's line, right-aligned, so the row
+    // It sits on the filename's line, next to the name, so the row
     // stays two lines.
     const photosLink = document.createElement('a');
     photosLink.className = 'photos-link';
@@ -463,7 +470,6 @@ async function startPictures() {
   }
   const data = await res.json();
   navigatePickerTab(tab, data.pickerUri, $('pictures-link'), $('pictures-picker'));
-  $('pictures-more').hidden = true;
   startPolling(pollPictures, $('pictures-status'), 'Picker open…', 'Your pick is ready — fetching the pictures…');
 }
 
@@ -496,13 +502,7 @@ async function reselectPictures() {
   }
   const data = await res.json();
   navigatePickerTab(tab, data.pickerUri, $('pictures-link'), $('pictures-picker'));
-  $('pictures-more').hidden = true;
   startPolling(pollPictures, $('pictures-status'), 'Picker open…', 'Your pick is ready — fetching the pictures…');
-}
-
-async function finishPictures() {
-  await fetch('/api/pictures/finish', { method: 'POST' });
-  loadState();
 }
 
 async function applyExclude() {
@@ -582,7 +582,6 @@ $('album-start').addEventListener('click', startAlbum);
 $('pictures-start').addEventListener('click', startPictures);
 $('pictures-reselect').addEventListener('click', reselectPictures);
 $('pictures-add').addEventListener('click', startPictures);
-$('pictures-finish').addEventListener('click', finishPictures);
 $('exclude-apply').addEventListener('click', applyExclude);
 $('exclude-clear').addEventListener('click', clearExclude);
 $('copy').addEventListener('click', copyMissing);
