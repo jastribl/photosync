@@ -133,6 +133,20 @@ Confirming a rename moves to the next folder, scrolled back to the
 top. Places is only called for folders you actually open, one call per
 cluster, and `--dry-run` / `--yes` do not apply with `--web`.
 
+A folder's identity is its `YYYY-MM-DD` date prefix, not its full
+name: renames only ever change the description after the date. The
+page re-scans the folders from disk whenever the list loads (and
+there is a ↻ Refresh button for a manual re-scan), so a folder
+renamed by hand outside the browser shows up under its new name, new
+folders appear, and deleted ones drop out. A renamed folder stays in
+the list and stays clickable: opening it reloads its stops fresh and
+derives the starting picks from the name it has now (the description
+split on `", "`, mapped to the stops in order), so you can keep
+editing it — and confirming renames it again from the name it has
+now. Text fields never trim while you type: a trailing space stays
+until the field loses focus, when it is trimmed, and the server
+trims the stored name on submit.
+
 Thumbnails: Chrome cannot display HEIC, so on macOS the server
 converts HEICs (and large JPEGs) to 800 px JPEG thumbnails with the
 built-in `sips` tool, cached in a per-run temp dir keyed by source
