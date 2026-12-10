@@ -309,12 +309,28 @@ button.primary:hover:not(:disabled) { background: var(--accent-hover); }
 .filename { font-weight: 600; overflow-wrap: anywhere; }
 .taken { color: var(--muted); font-size: 13px; }
 
+.item-id {
+  font-size: 11px;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+
 .photos-link {
   flex: 0 0 auto;
   font-size: 13px;
   color: var(--accent);
   text-decoration: none;
   white-space: nowrap;
+}
+
+.lightbox-item-id {
+  font-size: 12px;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+  text-align: center;
+  margin: 4px 0 0;
 }
 .photos-link:hover { text-decoration: underline; }
 

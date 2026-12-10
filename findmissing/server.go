@@ -172,6 +172,7 @@ func (s *Server) handleCSS(w http.ResponseWriter, r *http.Request) {
 // the list thumbnail, Full the wider lightbox image, Video the
 // playable video — only the ones that apply to the item are set.
 type itemJSON struct {
+	ID       string `json:"id"`
 	Filename string `json:"filename"`
 	Taken    string `json:"taken"`
 	Thumb    string `json:"thumb"`
@@ -238,6 +239,10 @@ func videoURL(item *photos.MediaItem) string {
 
 func toItemJSON(item *photos.MediaItem) itemJSON {
 	return itemJSON{
+		// The Picker ID is shown in the UI for debugging: it is the
+		// only field that might build a direct Google Photos link,
+		// so Justin can compare it against a photo's page URL.
+		ID:       item.ID,
 		Filename: item.Filename,
 		Taken:    item.MediaMetadata.CreationTime,
 		Thumb:    thumbURL(item),

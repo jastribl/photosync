@@ -258,8 +258,15 @@ function renderList(el, items, emptyText, selectable) {
     const taken = document.createElement('div');
     taken.className = 'taken';
     taken.textContent = item.taken ? item.taken.slice(0, 10) : '';
+    // Debug: the Picker ID, so it can be compared against a photo's
+    // Google Photos page URL — it is the only field that might
+    // build a direct link. Plain text, so it can be selected.
+    const idLine = document.createElement('div');
+    idLine.className = 'item-id';
+    idLine.textContent = item.id || '';
     meta.appendChild(top);
     meta.appendChild(taken);
+    meta.appendChild(idLine);
     row.appendChild(thumb);
     row.appendChild(meta);
     el.appendChild(row);
@@ -293,6 +300,9 @@ function openLightbox(items, index) {
   const caption = document.createElement('p');
   caption.className = 'lightbox-caption';
   caption.id = 'lightbox-caption';
+  const idLine = document.createElement('p');
+  idLine.className = 'lightbox-item-id';
+  idLine.id = 'lightbox-item-id';
   const photosLink = document.createElement('a');
   photosLink.className = 'lightbox-photos-link';
   photosLink.id = 'lightbox-photos-link';
@@ -314,6 +324,7 @@ function openLightbox(items, index) {
   content.appendChild(media);
   content.appendChild(next);
   content.appendChild(caption);
+  content.appendChild(idLine);
   content.appendChild(photosLink);
   overlay.appendChild(content);
   document.body.appendChild(overlay);
@@ -362,6 +373,7 @@ function showLightboxItem() {
   }
   $('lightbox-caption').textContent =
     `${item.filename} · ${item.taken ? item.taken.slice(0, 10) : ''} (${lightboxState.index + 1} of ${lightboxState.items.length})`;
+  $('lightbox-item-id').textContent = item.id || '';
   $('lightbox-photos-link').href = `https://photos.google.com/search/${encodeURIComponent(item.filename)}`;
 }
 
