@@ -29,8 +29,8 @@ type Place struct {
 // PlacesClient is the one call suggestnames needs: the places near a
 // point. The interface keeps the real API and the offline stub
 // interchangeable, and lets tests drive the flow without a network.
-// maxResults caps how many candidates come back; the CLI always uses
-// DefaultMaxResults, while the web UI lets the user re-search a
+// maxResults caps how many candidates come back; the first search
+// uses DefaultMaxResults, while the web UI lets the user re-search a
 // cluster with more when the place is not in the first few.
 type PlacesClient interface {
 	SearchNearby(ctx context.Context, lat, lng, radiusM float64, maxResults int) ([]Place, error)

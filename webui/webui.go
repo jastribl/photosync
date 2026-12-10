@@ -191,7 +191,7 @@ type pickState struct {
 
 // NewServer builds the web UI for the folders under cfg.RootDir. Only
 // directories whose name starts with a YYYY-MM-DD date are listed;
-// anything else is ignored, as in the CLI.
+// anything else is ignored.
 func NewServer(cfg suggest.Config) (*Server, error) {
 	rootDir, err := filepath.Abs(cfg.RootDir)
 	if err != nil {
@@ -793,7 +793,7 @@ func (s *Server) detailLocked(f *folderState) folderDetail {
 }
 
 // proposedNameLocked composes the folder name from the picks so far, in
-// cluster order, with the same rules as the CLI.
+// cluster order, via ComposeFolderName.
 func (s *Server) proposedNameLocked(f *folderState) string {
 	names := []string{}
 	for _, pick := range f.picks {
@@ -873,8 +873,7 @@ func (s *Server) handlePick(w http.ResponseWriter, r *http.Request) {
 
 // validatePickName trims a typed name and rejects the ones that are
 // never a place name. A bare y/n here is almost certainly meant for
-// the rename confirmation, not a place name — never accept it as one,
-// same rule as the CLI.
+// the rename confirmation, not a place name — never accept it as one.
 func validatePickName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {

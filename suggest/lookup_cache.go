@@ -44,7 +44,7 @@ func lookupKey(lat, lng, radiusM float64) string {
 
 // cachingClient wraps a PlacesClient and remembers SearchNearby results
 // in a file for LookupCacheTTL, keyed by the search point. A folder
-// re-run — reopening it in the web UI, or running the CLI again —
+// re-run — reopening it in the web UI, or running the tool again —
 // reuses the cached shortlist instead of paying for the same search.
 // A cached entry with at least as many results as requested serves
 // the first maxResults of them: Nearby Search is ranked by distance,

@@ -118,7 +118,8 @@ the address is hidden, and a Maps link beside each candidate opens
 its Google listing in a new tab, built from the place ID the search
 already returned, so it costs no extra call). Each stop's heading
 has a Map link too, opening Google Maps at the stop's center — the
-average of its photos' GPS points — in a new tab, so the spot
+median centroid of its photos' GPS points, the same point the Places
+search ran from — in a new tab, so the spot
 itself can be checked by hand.
 Click a thumbnail to see it larger in a lightbox (prev/next inside the
 same stop, Esc or a click outside closes it). Picking is simple: click
