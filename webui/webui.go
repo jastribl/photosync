@@ -34,6 +34,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -74,11 +75,19 @@ const (
 // Server is the suggestnames web UI: one root dir of date folders, the
 // suggest config for clustering and Places lookups, and the per-folder
 // state the UI works through.
+//
+// A folder's identity is its YYYY-MM-DD date prefix, not its full
+// name and not a startup-assigned number: renames only ever change
+// the description after the date, so the same folder stays addressable
+// under the same id across renames — including renames made by hand
+// outside the browser. folders is the display order (sorted by date,
+// then name); byID maps an id to its state.
 type Server struct {
 	cfg     suggest.Config
 	rootDir string
 	mu      sync.Mutex
 	folders []*folderState
+	byID    map[string]*folderState
 	mux     *http.ServeMux
 
 	thumbDir  string
@@ -97,7 +106,11 @@ type Server struct {
 }
 
 type folderState struct {
-	id     int
+	// id is the folder's identity: its YYYY-MM-DD date prefix, or
+	// the date with a "~n" suffix when two folders on disk share a
+	// date (sortlocal never makes those, but a hand rename can).
+	// The id never changes when the folder is renamed.
+	id     string
 	name   string // current name on disk; changes after a rename
 	date   string
 	status string
@@ -169,6 +182,7 @@ func NewServer(cfg suggest.Config) (*Server, error) {
 		cfg:     cfg,
 		rootDir: rootDir,
 		mux:     http.NewServeMux(),
+		byID:    map[string]*folderState{},
 	}
 	s.convertImage = convertWithSips
 	if _, err := exec.LookPath("sips"); err == nil {
@@ -192,15 +206,125 @@ func NewServer(cfg suggest.Config) (*Server, error) {
 		if !ok {
 			continue
 		}
-		s.folders = append(s.folders, &folderState{
-			id:     len(s.folders),
+		f := &folderState{
+			id:     folderID(date, s.byID),
 			name:   entry.Name(),
 			date:   date,
 			status: statusPending,
-		})
+		}
+		s.folders = append(s.folders, f)
+		s.byID[f.id] = f
 	}
 	s.routes()
 	return s, nil
+}
+
+// folderID picks an id for a folder with this date: the date itself
+// when it is free, otherwise the date with a "~n" suffix. Two folders
+// sharing a date only happens by hand (sortlocal makes one folder per
+// date), but the second one still needs a stable, distinct id.
+func folderID(date string, taken map[string]*folderState) string {
+	if _, ok := taken[date]; !ok {
+		return date
+	}
+	for n := 2; ; n++ {
+		id := fmt.Sprintf("%s~%d", date, n)
+		if _, ok := taken[id]; !ok {
+			return id
+		}
+	}
+}
+
+// refreshLocked re-reads the root dir from disk and reconciles the
+// folder list with it, keeping each folder's state (picks, clusters,
+// status) attached to its id:
+//
+//   - a folder whose date prefix matches a known folder but whose full
+//     name changed was renamed on disk — the state adopts the new name
+//     (the files are the same, just moved, so loaded clusters and
+//     picks stay valid);
+//   - a brand-new date folder appears as pending;
+//   - a folder that disappeared from disk drops out of the list.
+//
+// Full re-scan each time; these are small directories, and there is
+// no filesystem watcher to maintain. It returns an error only when
+// the root dir itself cannot be read, in which case the old list is
+// kept untouched.
+func (s *Server) refreshLocked() error {
+	entries, err := os.ReadDir(s.rootDir)
+	if err != nil {
+		return err
+	}
+	// Current dirs on disk, by name.
+	onDisk := map[string]bool{}
+	for _, entry := range entries {
+		if entry.IsDir() && entry.Name() != ".DS_Store" {
+			onDisk[entry.Name()] = true
+		}
+	}
+	// Names already claimed by a folder state, so a rename lookup
+	// never steals another folder's directory.
+	claimed := map[string]bool{}
+	for _, f := range s.folders {
+		claimed[f.name] = true
+	}
+	kept := []*folderState{}
+	for _, f := range s.folders {
+		if onDisk[f.name] {
+			kept = append(kept, f)
+			continue
+		}
+		// The folder's name is gone: look for a directory with the
+		// same date prefix that no other folder claims — that is
+		// this folder under its new name.
+		renamed := ""
+		for _, entry := range entries {
+			name := entry.Name()
+			if !entry.IsDir() || claimed[name] {
+				continue
+			}
+			if date, ok := suggest.ParseFolderDate(name); ok && date == f.date {
+				renamed = name
+				break
+			}
+		}
+		if renamed == "" {
+			// No directory with this date at all: the folder was
+			// deleted. Drop it from the list, gracefully.
+			delete(s.byID, f.id)
+			continue
+		}
+		claimed[renamed] = true
+		f.name = renamed
+		kept = append(kept, f)
+	}
+	// New folders on disk get fresh state, in sorted order.
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || claimed[name] {
+			continue
+		}
+		date, ok := suggest.ParseFolderDate(name)
+		if !ok {
+			continue
+		}
+		f := &folderState{
+			id:     folderID(date, s.byID),
+			name:   name,
+			date:   date,
+			status: statusPending,
+		}
+		kept = append(kept, f)
+		s.byID[f.id] = f
+	}
+	sort.Slice(kept, func(i, j int) bool {
+		if kept[i].date != kept[j].date {
+			return kept[i].date < kept[j].date
+		}
+		return kept[i].name < kept[j].name
+	})
+	s.folders = kept
+	return nil
 }
 
 // Handler returns the server's HTTP handler, for tests and for Serve.
@@ -218,6 +342,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /app.js", s.handleJS)
 	s.mux.HandleFunc("GET /style.css", s.handleCSS)
 	s.mux.HandleFunc("GET /api/state", s.handleState)
+	s.mux.HandleFunc("POST /api/refresh", s.handleRefresh)
 	s.mux.HandleFunc("GET /api/folders/{id}", s.handleFolder)
 	s.mux.HandleFunc("POST /api/folders/{id}/pick", s.handlePick)
 	s.mux.HandleFunc("POST /api/folders/{id}/research", s.handleResearch)
@@ -248,7 +373,7 @@ func (s *Server) handleCSS(w http.ResponseWriter, r *http.Request) {
 
 // folderSummary is the list view: one line per folder.
 type folderSummary struct {
-	ID     int    `json:"id"`
+	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Date   string `json:"date"`
 	Status string `json:"status"`
@@ -257,6 +382,27 @@ type folderSummary struct {
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// The list re-scans the root dir on every read, so a folder
+	// renamed by hand on disk shows up under its new name as soon as
+	// the page comes back to the list — no restart, no manual
+	// refresh needed. A failed re-scan keeps the old list.
+	_ = s.refreshLocked()
+	folders := make([]folderSummary, 0, len(s.folders))
+	for _, f := range s.folders {
+		folders = append(folders, folderSummary{ID: f.id, Name: f.name, Date: f.date, Status: f.status})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"folders": folders})
+}
+
+// handleRefresh is the manual version of the same re-scan, for the
+// refresh button: re-read the root dir and return the fresh list.
+func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.refreshLocked(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read the photo folders: " + err.Error()})
+		return
+	}
 	folders := make([]folderSummary, 0, len(s.folders))
 	for _, f := range s.folders {
 		folders = append(folders, folderSummary{ID: f.id, Name: f.name, Date: f.date, Status: f.status})
@@ -267,7 +413,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 // folderDetail is the full view of one folder: its clusters, the picks
 // made so far, and the name those picks compose to.
 type folderDetail struct {
-	ID           int           `json:"id"`
+	ID           string        `json:"id"`
 	Name         string        `json:"name"`
 	Date         string        `json:"date"`
 	Status       string        `json:"status"`
@@ -277,22 +423,41 @@ type folderDetail struct {
 	ProposedName string        `json:"proposedName"`
 }
 
+// editable reports whether a folder can still be worked on: pending
+// folders, and renamed ones reopened for more edits. Skipped, no-GPS,
+// and empty folders are finished states.
+func (f *folderState) editable() bool {
+	return f.status == statusPending || f.status == statusRenamed || f.status == statusUnchanged
+}
+
 func (s *Server) handleFolder(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.folderFromRequest(w, r)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, ok := s.folderFromRequestLocked(w, r)
 	if !ok {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if f.status == statusRenamed || f.status == statusUnchanged {
+		// Reopening a folder that was already renamed starts over:
+		// reload its photos and re-search Places fresh, then derive
+		// the starting picks from the name it has now, so edits
+		// continue from where they left off. The folder stays
+		// reopenable after every rename.
+		f.loaded = false
+		f.clusters = nil
+		f.picks = nil
+		f.loadErr = ""
+	}
 	s.loadFolderLocked(f)
 	writeJSON(w, http.StatusOK, s.detailLocked(f))
 }
 
 // loadFolderLocked fills in a folder's clusters and candidates on first
 // open. Places is only called for folders the user actually opens, and
-// only once per folder — reopening reuses the loaded result.
+// only once per folder while it is pending — reopening a renamed folder
+// resets loaded first, so it re-searches fresh (see handleFolder).
 func (s *Server) loadFolderLocked(f *folderState) {
-	if f.loaded || f.status != statusPending {
+	if f.loaded {
 		return
 	}
 	f.loaded = true
@@ -336,7 +501,7 @@ func (s *Server) loadFolderLocked(f *folderState) {
 			pv := photoView{
 				Name:  p.Name,
 				Taken: p.Taken,
-				Thumb: fmt.Sprintf("/api/thumb/%d/%s", f.id, url.PathEscape(p.Name)),
+				Thumb: fmt.Sprintf("/api/thumb/%s/%s", f.id, url.PathEscape(p.Name)),
 			}
 			if p.IsVideo {
 				pv.IsVideo = true
@@ -345,7 +510,7 @@ func (s *Server) loadFolderLocked(f *folderState) {
 				// version can be produced; otherwise the grid shows
 				// the poster (or placeholder) with no player.
 				if s.playableCodec(p.VideoCodec) {
-					pv.Video = fmt.Sprintf("/api/video/%d/%s", f.id, url.PathEscape(p.Name))
+					pv.Video = fmt.Sprintf("/api/video/%s/%s", f.id, url.PathEscape(p.Name))
 				}
 			}
 			view.Photos = append(view.Photos, pv)
@@ -353,6 +518,59 @@ func (s *Server) loadFolderLocked(f *folderState) {
 		s.searchClusterLocked(&view, suggest.DefaultMaxResults)
 		f.clusters = append(f.clusters, view)
 	}
+	// A renamed folder reopened for more edits starts from the name
+	// it has now: derive the starting picks from its description, so
+	// re-picking a cluster replaces the segment it came from.
+	if f.status == statusRenamed || f.status == statusUnchanged {
+		s.derivePicksLocked(f)
+	}
+}
+
+// derivePicksLocked sets f.picks from the folder's current
+// description, positionally. The description was composed by joining
+// the picks in cluster order with ", ", so splitting it back on ", "
+// maps segment i to cluster i. A segment that matches one of its
+// cluster's candidates becomes a place pick; anything else becomes a
+// custom pick, so a freeform hand-edited name still maps to something
+// sensible. Segments past the last cluster have no cluster to attach
+// to and are left out of the picks — the full name still shows in the
+// editable name box, so nothing is lost. A folder with no description
+// leaves every cluster unpicked.
+func (s *Server) derivePicksLocked(f *folderState) {
+	f.picks = make([]pickState, len(f.clusters))
+	for i := range f.picks {
+		f.picks[i] = pickState{Mode: pickNone}
+	}
+	desc := folderDescription(f.name)
+	if desc == "" {
+		return
+	}
+	for i, seg := range strings.Split(desc, ", ") {
+		if i >= len(f.clusters) {
+			break
+		}
+		seg = strings.TrimSpace(seg)
+		if seg == "" {
+			continue
+		}
+		if candidateNamed(f.clusters[i].Candidates, seg) {
+			f.picks[i] = pickState{Mode: pickPlace, Name: seg, Place: seg}
+		} else {
+			f.picks[i] = pickState{Mode: pickCustom, Name: seg}
+		}
+	}
+}
+
+// folderDescription returns the text after a folder name's
+// "YYYY-MM-DD - " prefix, or "" when there is none.
+func folderDescription(name string) string {
+	date, ok := suggest.ParseFolderDate(name)
+	if !ok {
+		return ""
+	}
+	rest := strings.TrimSpace(strings.TrimPrefix(name, date))
+	rest = strings.TrimPrefix(rest, "-")
+	return strings.TrimSpace(rest)
 }
 
 // searchClusterLocked runs one Nearby Search for a cluster and fills
@@ -439,7 +657,9 @@ type pickRequest struct {
 }
 
 func (s *Server) handlePick(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.folderFromRequest(w, r)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, ok := s.folderFromRequestLocked(w, r)
 	if !ok {
 		return
 	}
@@ -448,9 +668,7 @@ func (s *Server) handlePick(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request: " + err.Error()})
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if f.status != statusPending {
+	if !f.editable() {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "folder is already " + f.status})
 		return
 	}
@@ -531,7 +749,9 @@ type researchRequest struct {
 // first few candidates. It is an explicit user action, so it may call
 // Places again even though folder loading is otherwise once-only.
 func (s *Server) handleResearch(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.folderFromRequest(w, r)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, ok := s.folderFromRequestLocked(w, r)
 	if !ok {
 		return
 	}
@@ -540,9 +760,7 @@ func (s *Server) handleResearch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request: " + err.Error()})
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if f.status != statusPending {
+	if !f.editable() {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "folder is already " + f.status})
 		return
 	}
@@ -567,7 +785,9 @@ type confirmRequest struct {
 }
 
 func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.folderFromRequest(w, r)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, ok := s.folderFromRequestLocked(w, r)
 	if !ok {
 		return
 	}
@@ -578,16 +798,35 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if f.status != statusPending {
+	if !f.editable() {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "folder is already " + f.status})
+		return
+	}
+	// Re-read the root dir first: the folder may have been renamed on
+	// disk since it was opened, and the rename must start from the
+	// name it has now, not the stale one. If it vanished entirely,
+	// there is nothing to rename.
+	if err := s.refreshLocked(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read the photo folders: " + err.Error()})
+		return
+	}
+	if _, ok := s.byID[f.id]; !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "folder no longer exists"})
 		return
 	}
 	s.loadFolderLocked(f)
 	proposed := s.proposedNameLocked(f)
 	edited := strings.TrimSpace(req.Name)
 	if edited != "" {
+		if edited == f.name {
+			// Confirming the exact name it already has is a no-op,
+			// not a rename: the name is already right. (Without
+			// this, re-capping the name could silently change it —
+			// ComposeFolderName drops duplicate segments.)
+			f.status = statusUnchanged
+			writeJSON(w, http.StatusOK, map[string]any{"renamed": false, "oldName": f.name, "newName": f.name, "truncated": false, "detail": s.detailLocked(f)})
+			return
+		}
 		capped, err := capEditedName(f.date, edited)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -652,13 +891,13 @@ func capEditedName(date, edited string) (string, error) {
 }
 
 func (s *Server) handleSkip(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.folderFromRequest(w, r)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, ok := s.folderFromRequestLocked(w, r)
 	if !ok {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if f.status != statusPending {
+	if !f.editable() {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "folder is already " + f.status})
 		return
 	}
@@ -666,15 +905,57 @@ func (s *Server) handleSkip(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.detailLocked(f))
 }
 
-// folderFromRequest parses the {id} path value and returns the folder,
-// writing an error response when it does not exist.
-func (s *Server) folderFromRequest(w http.ResponseWriter, r *http.Request) (*folderState, bool) {
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil || id < 0 || id >= len(s.folders) {
+// folderFromRequestLocked parses the {id} path value and returns the
+// folder, writing an error response when it does not exist. Call with
+// s.mu held. The id is the folder's date prefix (or date+"~n" for a
+// duplicate date), never its full name, so a rename does not
+// invalidate it.
+func (s *Server) folderFromRequestLocked(w http.ResponseWriter, r *http.Request) (*folderState, bool) {
+	f, ok := s.byID[r.PathValue("id")]
+	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such folder"})
 		return nil, false
 	}
-	return s.folders[id], true
+	return f, true
+}
+
+// resolveFolderPathLocked returns the current on-disk path of f's
+// folder, following a rename made outside the browser: if the
+// recorded name no longer exists, it looks for a directory with the
+// same date prefix that no other folder claims and adopts it. The
+// recorded name is updated when the folder moved, so the next lookup
+// is direct again. Call with s.mu held.
+func (s *Server) resolveFolderPathLocked(f *folderState) string {
+	path := filepath.Join(s.rootDir, f.name)
+	if _, err := os.Stat(path); err == nil {
+		return path
+	}
+	entries, err := os.ReadDir(s.rootDir)
+	if err != nil {
+		return path
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || name == f.name {
+			continue
+		}
+		if date, ok := suggest.ParseFolderDate(name); !ok || date != f.date {
+			continue
+		}
+		claimed := false
+		for _, other := range s.folders {
+			if other != f && other.name == name {
+				claimed = true
+				break
+			}
+		}
+		if claimed {
+			continue
+		}
+		f.name = name
+		return filepath.Join(s.rootDir, f.name)
+	}
+	return path
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -720,19 +1001,24 @@ func (s *Server) playableCodec(codec string) bool {
 // list (by id) and the filename must be a plain name with no path
 // separators, so a request cannot escape the root.
 func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.folderFromRequest(w, r)
+	s.mu.Lock()
+	f, ok := s.folderFromRequestLocked(w, r)
 	if !ok {
+		s.mu.Unlock()
 		return
 	}
 	name := r.PathValue("file")
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
+		s.mu.Unlock()
 		http.Error(w, "invalid file name", http.StatusBadRequest)
 		return
 	}
-	s.mu.Lock()
-	folderName := f.name
+	// Follow a rename made outside the browser: the folder may live
+	// under a new name by now, and the thumb URL (keyed by date)
+	// stays valid across it.
+	folderPath := s.resolveFolderPathLocked(f)
 	s.mu.Unlock()
-	path := filepath.Join(s.rootDir, folderName, name)
+	path := filepath.Join(folderPath, name)
 	if !strings.HasPrefix(path, s.rootDir+string(filepath.Separator)) {
 		http.Error(w, "file is outside the photo folders", http.StatusForbidden)
 		return
@@ -839,19 +1125,21 @@ func convertPosterWithFFmpeg(src, dst string) error {
 // remuxed with a stream copy (fast, no re-encode) into a cached MP4.
 // Only files under the root dir are ever served, as with thumbs.
 func (s *Server) handleVideo(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.folderFromRequest(w, r)
+	s.mu.Lock()
+	f, ok := s.folderFromRequestLocked(w, r)
 	if !ok {
+		s.mu.Unlock()
 		return
 	}
 	name := r.PathValue("file")
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
+		s.mu.Unlock()
 		http.Error(w, "invalid file name", http.StatusBadRequest)
 		return
 	}
-	s.mu.Lock()
-	folderName := f.name
+	folderPath := s.resolveFolderPathLocked(f)
 	s.mu.Unlock()
-	path := filepath.Join(s.rootDir, folderName, name)
+	path := filepath.Join(folderPath, name)
 	if !strings.HasPrefix(path, s.rootDir+string(filepath.Separator)) {
 		http.Error(w, "file is outside the photo folders", http.StatusForbidden)
 		return
