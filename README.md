@@ -86,10 +86,18 @@ renaming. `--yes` picks the nearest candidate per cluster and renames
 without prompting.
 
 Cost: a 2-month batch is roughly 30 days × ~5 clusters ≈ 150 calls,
-about 3% of the 5,000/month free Pro tier — effectively $0. There is
-deliberately no usage counter in the tool (Nov 2026 decision): the free
-tier itself is the guardrail, and with no billing attached to the key's
-project, calls past the cap fail rather than charge. Live-tested Nov
+about 3% of the 5,000/month free Pro tier — effectively $0. Every real
+Nearby Search is counted in `cache/places-usage.json` (gitignored),
+keyed by month and day: the web page header shows the month's total
+against the 5,000-call tier (with a warning past 80%), plus calls
+today and a "counting since" note, and the CLI prints the month-to-date
+total when it finishes. `--stub` never counts. To start from the real
+total instead of zero, run once: `suggestnames --seed-usage N` with N
+from the Cloud Console (154 for December 2026); seeding overwrites the
+month, never adds, and a new month starts a fresh key while older
+months stay stored. The console daily quota is the hard stop — there
+is no local cap — and a quota failure reads as "daily quota reached,
+resets at midnight Pacific" instead of the raw error. Live-tested Nov
 2026 against the real API without billing enabled (Istanbul and SF
 coordinates returned real restaurants). The Places client forces
 HTTP/1.1 — Go's HTTP/2 hangs on this dev machine's egress proxy.
@@ -131,7 +139,10 @@ name must keep the folder's date prefix, and the 255-byte cap is
 re-applied (an over-long edit is shortened, and the page says so).
 Confirming a rename moves to the next folder, scrolled back to the
 top. Places is only called for folders you actually open, one call per
-cluster, and `--dry-run` / `--yes` do not apply with `--web`.
+cluster, and `--dry-run` / `--yes` do not apply with `--web`. The
+header shows Places API usage for the month against the 5,000-call
+free tier, with today's count and a "counting since" note, updating
+live as stops are searched and re-searched.
 
 A folder's identity is its `YYYY-MM-DD` date prefix, not its full
 name: renames only ever change the description after the date. The
