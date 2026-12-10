@@ -112,7 +112,6 @@ type Server struct {
 	mu               sync.Mutex
 	albumName        string
 	album            pickState
-	albumRefresh     pickState
 	pictures         pickState
 	picturesFinished bool
 	excludeFrom      string
@@ -143,8 +142,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/video", s.handleVideo)
 	s.mux.HandleFunc("POST /api/album/start", s.handleAlbumStart)
 	s.mux.HandleFunc("GET /api/album/status", s.handleAlbumStatus)
-	s.mux.HandleFunc("POST /api/album/refresh", s.handleAlbumRefresh)
-	s.mux.HandleFunc("GET /api/album/refresh-status", s.handleAlbumRefreshStatus)
 	s.mux.HandleFunc("POST /api/pictures/start", s.handlePicturesStart)
 	s.mux.HandleFunc("GET /api/pictures/status", s.handlePicturesStatus)
 	s.mux.HandleFunc("POST /api/pictures/reselect", s.handlePicturesReselect)
@@ -185,22 +182,20 @@ type stateJSON struct {
 	// Step is album (pick the album), pictures (pick the pictures to
 	// compare), or done (both picked, diff shown). It is derived from
 	// what has been picked, not stored, so it cannot go stale.
-	Step               string     `json:"step"`
-	AlbumName          string     `json:"albumName"`
-	AlbumPicker        string     `json:"albumPicker"`
-	AlbumDone          bool       `json:"albumDone"`
-	AlbumCount         int        `json:"albumCount"`
-	AlbumRefreshing    bool       `json:"albumRefreshing"`
-	AlbumRefreshPicker string     `json:"albumRefreshPicker"`
-	PicturesPicker     string     `json:"picturesPicker"`
-	PicturesPickDone   bool       `json:"picturesPickDone"`
-	PicturesDone       bool       `json:"picturesDone"`
-	PicturesCount      int        `json:"picturesCount"`
-	ExcludedCount      int        `json:"excludedCount"`
-	ExcludeFrom        string     `json:"excludeFrom"`
-	ExcludeTo          string     `json:"excludeTo"`
-	Missing            []itemJSON `json:"missing,omitempty"`
-	Present            []itemJSON `json:"present,omitempty"`
+	Step             string     `json:"step"`
+	AlbumName        string     `json:"albumName"`
+	AlbumPicker      string     `json:"albumPicker"`
+	AlbumDone        bool       `json:"albumDone"`
+	AlbumCount       int        `json:"albumCount"`
+	PicturesPicker   string     `json:"picturesPicker"`
+	PicturesPickDone bool       `json:"picturesPickDone"`
+	PicturesDone     bool       `json:"picturesDone"`
+	PicturesCount    int        `json:"picturesCount"`
+	ExcludedCount    int        `json:"excludedCount"`
+	ExcludeFrom      string     `json:"excludeFrom"`
+	ExcludeTo        string     `json:"excludeTo"`
+	Missing          []itemJSON `json:"missing,omitempty"`
+	Present          []itemJSON `json:"present,omitempty"`
 }
 
 // thumbURL is the thumbnail URL for a picked item: the same-origin
@@ -261,18 +256,16 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := stateJSON{
-		AlbumName:          s.albumName,
-		AlbumPicker:        s.album.pickerURI,
-		AlbumDone:          s.album.done,
-		AlbumCount:         len(s.album.items),
-		AlbumRefreshing:    s.albumRefresh.sessionID != "" && !s.albumRefresh.done,
-		AlbumRefreshPicker: s.albumRefresh.pickerURI,
-		PicturesPicker:     s.pictures.pickerURI,
-		PicturesPickDone:   s.pictures.done,
-		PicturesDone:       s.picturesFinished,
-		PicturesCount:      len(s.pictures.items),
-		ExcludeFrom:        s.excludeFrom,
-		ExcludeTo:          s.excludeTo,
+		AlbumName:        s.albumName,
+		AlbumPicker:      s.album.pickerURI,
+		AlbumDone:        s.album.done,
+		AlbumCount:       len(s.album.items),
+		PicturesPicker:   s.pictures.pickerURI,
+		PicturesPickDone: s.pictures.done,
+		PicturesDone:     s.picturesFinished,
+		PicturesCount:    len(s.pictures.items),
+		ExcludeFrom:      s.excludeFrom,
+		ExcludeTo:        s.excludeTo,
 	}
 	st.ExcludedCount = len(s.pictures.items) - len(s.comparedPictures())
 	st.Step = "album"
@@ -453,14 +446,13 @@ func (s *Server) handleAlbumStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	// Re-picking the album starts the comparison over: the diff is
-	// between this album and those pictures.
+	// Picking the album only swaps the album: the pictures stay
+	// exactly as they are, and so does the date exclusion. The diff
+	// re-runs on the same pictures once the new album is picked, so
+	// swapping albums never forces a re-pick of the pictures. The
+	// pictures only change when they are re-picked on purpose.
 	s.albumName = req.Name
 	s.album = pickState{sessionID: session.ID, pickerURI: session.PickerURI + "/autoclose"}
-	s.albumRefresh = pickState{}
-	s.pictures = pickState{appendMode: true}
-	s.picturesFinished = false
-	s.excludeFrom, s.excludeTo = "", ""
 	s.mu.Unlock()
 	writeJSON(w, map[string]string{"pickerUri": session.PickerURI + "/autoclose"})
 }
@@ -509,43 +501,6 @@ func (s *Server) handlePicturesFinish(w http.ResponseWriter, r *http.Request) {
 	s.picturesFinished = true
 	s.mu.Unlock()
 	writeJSON(w, map[string]bool{"ok": true})
-}
-
-// handleAlbumRefresh starts a re-pick of the same album: the album's
-// contents are fetched again (the album may have gained photos since
-// the first pick) while the pictures side stays exactly as it is. The
-// album name label is kept — the refresh never asks for it again.
-func (s *Server) handleAlbumRefresh(w http.ResponseWriter, r *http.Request) {
-	session, err := s.client.NewPickerSession()
-	if err != nil {
-		http.Error(w, fmt.Sprintf("could not create a Picker session: %v", err), http.StatusInternalServerError)
-		return
-	}
-	s.mu.Lock()
-	s.albumRefresh = pickState{sessionID: session.ID, pickerURI: session.PickerURI + "/autoclose"}
-	s.mu.Unlock()
-	writeJSON(w, map[string]string{"pickerUri": session.PickerURI + "/autoclose"})
-}
-
-func (s *Server) handleAlbumRefreshStatus(w http.ResponseWriter, r *http.Request) {
-	done, count, phase, err := s.pollStep(&s.albumRefresh)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("could not check the Picker session: %v", err), http.StatusInternalServerError)
-		return
-	}
-	if done {
-		s.mu.Lock()
-		// The refreshed album replaces the old one; the pictures
-		// side is untouched, so the diff re-runs on the new album
-		// contents. The refresh state keeps its items and its done
-		// flag so a re-poll still reports done with the count.
-		s.album.items = s.albumRefresh.items
-		s.albumRefresh.sessionID = ""
-		s.albumRefresh.pickerURI = ""
-		s.albumRefresh.fetching = false
-		s.mu.Unlock()
-	}
-	writeJSON(w, map[string]any{"done": done, "count": count, "phase": phase})
 }
 
 // excludeRequest is the body of the pictures exclude call: a date

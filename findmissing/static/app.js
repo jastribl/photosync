@@ -104,16 +104,6 @@ function render() {
   $('album-picker').hidden = !state.albumPicker || state.albumDone;
   if (state.albumPicker) $('album-link').href = state.albumPicker;
   if (state.albumDone) setInputValue($('album-name'), state.albumName || '');
-  // Refresh lives in the album section, beside Pick the album: it is
-  // only there once an album exists, and it is disabled while a
-  // refresh is running. Its status line is cleared when idle so a
-  // finished poll does not leave a stale "Fetching…" behind.
-  $('refresh-album').hidden = !state.albumDone;
-  $('refresh-album').disabled = state.albumRefreshing;
-  if (!state.albumRefreshing) {
-    $('refresh-picker').hidden = true;
-    $('refresh-status').textContent = '';
-  }
 
   // The pictures step has three states: nothing picked yet (start
   // button), a pick in progress (polling owns the status line), and a
@@ -448,7 +438,12 @@ async function pollAlbum() {
   if (!res.ok) return 'Could not check the Picker session: ' + (await res.text()) + ' Try picking the album again.';
   const data = await res.json();
   if (data.done) {
-    loadState();
+    await loadState();
+    if (data.count === 0) {
+      // loadState re-rendered the (now truthful) diff; the warning
+      // goes on top of it so the empty pick is not silent.
+      setStatus($('album-status'), 'The picked album came back empty — pick the album again.', false);
+    }
     return true;
   }
   return { phase: data.phase || 'waiting' };
@@ -508,37 +503,6 @@ async function reselectPictures() {
 async function finishPictures() {
   await fetch('/api/pictures/finish', { method: 'POST' });
   loadState();
-}
-
-async function refreshAlbum() {
-  const tab = openPickerTab();
-  $('refresh-album').disabled = true;
-  const res = await fetch('/api/album/refresh', { method: 'POST' });
-  if (!res.ok) {
-    if (tab) tab.close();
-    $('refresh-album').disabled = false;
-    setStatus($('refresh-status'), 'Could not start the Picker: ' + (await res.text()), false);
-    return;
-  }
-  const data = await res.json();
-  navigatePickerTab(tab, data.pickerUri, $('refresh-link'), $('refresh-picker'));
-  startPolling(pollRefresh, $('refresh-status'), 'Picker open…', 'Your pick is ready — fetching the album photos…');
-}
-
-async function pollRefresh() {
-  const res = await fetch('/api/album/refresh-status');
-  if (!res.ok) return 'Could not check the Picker session: ' + (await res.text()) + ' Try refreshing the album again.';
-  const data = await res.json();
-  if (data.done) {
-    await loadState();
-    if (data.count === 0) {
-      // loadState re-rendered the (now truthful) diff; the warning
-      // goes on top of it so the empty pick is not silent.
-      setStatus($('refresh-status'), 'The re-picked album came back empty — pick the album again.', false);
-    }
-    return true;
-  }
-  return { phase: data.phase || 'waiting' };
 }
 
 async function applyExclude() {
@@ -619,7 +583,6 @@ $('pictures-start').addEventListener('click', startPictures);
 $('pictures-reselect').addEventListener('click', reselectPictures);
 $('pictures-add').addEventListener('click', startPictures);
 $('pictures-finish').addEventListener('click', finishPictures);
-$('refresh-album').addEventListener('click', refreshAlbum);
 $('exclude-apply').addEventListener('click', applyExclude);
 $('exclude-clear').addEventListener('click', clearExclude);
 $('copy').addEventListener('click', copyMissing);
