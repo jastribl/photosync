@@ -503,7 +503,7 @@ func (s *Server) handleAlbumRefresh(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAlbumRefreshStatus(w http.ResponseWriter, r *http.Request) {
-	done, count, err := s.pollStep(&s.albumRefresh)
+	done, count, phase, err := s.pollStep(&s.albumRefresh)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("could not check the Picker session: %v", err), http.StatusInternalServerError)
 		return
@@ -520,7 +520,7 @@ func (s *Server) handleAlbumRefreshStatus(w http.ResponseWriter, r *http.Request
 		s.albumRefresh.fetching = false
 		s.mu.Unlock()
 	}
-	writeJSON(w, map[string]any{"done": done, "count": count})
+	writeJSON(w, map[string]any{"done": done, "count": count, "phase": phase})
 }
 
 // excludeRequest is the body of the pictures exclude call: a date
@@ -567,16 +567,24 @@ func (s *Server) handlePicturesExcludeClear(w http.ResponseWriter, r *http.Reque
 // the fetching flag keeps two concurrent polls from fetching twice.
 // Fetched items are registered for the thumbnail proxy, and on an
 // accumulating side they merge into the items already picked instead
-// of replacing them.
-func (s *Server) pollStep(st *pickState) (done bool, count int, err error) {
+// of replacing them. It also reports the phase — "waiting" while the
+// pick is still open or Google is processing it, "fetching" while the
+// picked items are being downloaded, "done" once they are in — so the
+// page can say what it is doing instead of looping a bare countdown
+// while the download runs.
+func (s *Server) pollStep(st *pickState) (done bool, count int, phase string, err error) {
 	s.mu.Lock()
 	if st.done {
 		defer s.mu.Unlock()
-		return true, len(st.items), nil
+		return true, len(st.items), "done", nil
 	}
-	if st.fetching || st.sessionID == "" {
+	if st.fetching {
 		defer s.mu.Unlock()
-		return false, 0, nil
+		return false, 0, "fetching", nil
+	}
+	if st.sessionID == "" {
+		defer s.mu.Unlock()
+		return false, 0, "waiting", nil
 	}
 	sessionID := st.sessionID
 	appendMode := st.appendMode
@@ -584,16 +592,16 @@ func (s *Server) pollStep(st *pickState) (done bool, count int, err error) {
 
 	info, err := s.client.GetSessionInfo(sessionID)
 	if err != nil {
-		return false, 0, err
+		return false, 0, "", err
 	}
 	if !info.MediaItemsSet {
-		return false, 0, nil
+		return false, 0, "waiting", nil
 	}
 
 	s.mu.Lock()
 	if st.done {
 		defer s.mu.Unlock()
-		return true, len(st.items), nil
+		return true, len(st.items), "done", nil
 	}
 	st.fetching = true
 	s.mu.Unlock()
@@ -606,11 +614,11 @@ func (s *Server) pollStep(st *pickState) (done bool, count int, err error) {
 		// The user restarted this step while the fetch was running,
 		// so the fetched items belong to the old session — drop them
 		// and leave the new step's state untouched.
-		return false, 0, nil
+		return false, 0, "waiting", nil
 	}
 	st.fetching = false
 	if err != nil {
-		return false, 0, err
+		return false, 0, "", err
 	}
 	if appendMode {
 		st.items = MergeItems(st.items, items)
@@ -623,25 +631,25 @@ func (s *Server) pollStep(st *pickState) (done bool, count int, err error) {
 		}
 	}
 	st.done = true
-	return true, len(st.items), nil
+	return true, len(st.items), "done", nil
 }
 
 func (s *Server) handleAlbumStatus(w http.ResponseWriter, r *http.Request) {
-	done, count, err := s.pollStep(&s.album)
+	done, count, phase, err := s.pollStep(&s.album)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("could not check the Picker session: %v", err), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, map[string]any{"done": done, "count": count})
+	writeJSON(w, map[string]any{"done": done, "count": count, "phase": phase})
 }
 
 func (s *Server) handlePicturesStatus(w http.ResponseWriter, r *http.Request) {
-	done, count, err := s.pollStep(&s.pictures)
+	done, count, phase, err := s.pollStep(&s.pictures)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("could not check the Picker session: %v", err), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, map[string]any{"done": done, "count": count})
+	writeJSON(w, map[string]any{"done": done, "count": count, "phase": phase})
 }
 
 func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {

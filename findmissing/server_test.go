@@ -215,3 +215,22 @@ func TestHandleVideoUnknownItem(t *testing.T) {
 		t.Errorf("unknown item should be 404, got %d", rec.Code)
 	}
 }
+
+func TestPollStepPhases(t *testing.T) {
+	s := NewServer(nil)
+
+	done := &pickState{done: true, items: []*photos.MediaItem{{ID: "x"}}}
+	if _, _, phase, err := s.pollStep(done); err != nil || phase != "done" {
+		t.Errorf("a done step should report phase done, got %q, err %v", phase, err)
+	}
+
+	fetching := &pickState{sessionID: "session-1", fetching: true}
+	if _, _, phase, err := s.pollStep(fetching); err != nil || phase != "fetching" {
+		t.Errorf("a fetching step should report phase fetching, got %q, err %v", phase, err)
+	}
+
+	empty := &pickState{}
+	if _, _, phase, err := s.pollStep(empty); err != nil || phase != "waiting" {
+		t.Errorf("a step with no session should report phase waiting, got %q, err %v", phase, err)
+	}
+}

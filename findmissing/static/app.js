@@ -10,17 +10,24 @@ let countdownLeft = 0;
 const $ = (id) => document.getElementById(id);
 const POLL_MS = 3000;
 
-// startPolling runs pollFn now and every POLL_MS, showing a countdown
-// to the next check so the wait is visible instead of silent. pollFn
-// returns true when the wait is over, false to keep waiting, or an
-// error string to show and stop.
-function startPolling(pollFn, statusEl, waitingText) {
+// startPolling runs pollFn now and every POLL_MS. While the pick is
+// still open it shows a countdown to the next check; once the pick is
+// ready and the server is downloading the picked items, it shows the
+// fetching text instead — the countdown looping on its own hid that
+// step. pollFn returns true when the wait is over, an error string to
+// show and stop, or {phase} to keep waiting with a new phase.
+function startPolling(pollFn, statusEl, waitingText, fetchingText) {
   stopPolling();
+  let phase = 'waiting';
   countdownLeft = POLL_MS / 1000;
-  const showCountdown = () => {
-    statusEl.textContent = `${waitingText} Next check in ${countdownLeft}s…`;
+  const showStatus = () => {
+    if (phase === 'fetching') {
+      statusEl.textContent = fetchingText;
+    } else {
+      statusEl.textContent = `${waitingText} Next check in ${countdownLeft}s…`;
+    }
   };
-  showCountdown();
+  showStatus();
   const run = async () => {
     countdownLeft = POLL_MS / 1000;
     const result = await pollFn();
@@ -30,12 +37,13 @@ function startPolling(pollFn, statusEl, waitingText) {
       stopPolling();
       statusEl.textContent = result;
     } else {
-      showCountdown();
+      phase = result.phase || 'waiting';
+      showStatus();
     }
   };
   countdownTimer = setInterval(() => {
     if (countdownLeft > 1) countdownLeft -= 1;
-    showCountdown();
+    showStatus();
   }, 1000);
   pollTimer = setInterval(run, POLL_MS);
   run();
@@ -339,7 +347,7 @@ async function startAlbum() {
   }
   const data = await res.json();
   navigatePickerTab(tab, data.pickerUri, $('album-link'), $('album-picker'));
-  startPolling(pollAlbum, $('album-status'), 'Picker open — search for the album, select its photos, then tap Done.');
+  startPolling(pollAlbum, $('album-status'), 'Picker open — search for the album, select its photos, then tap Done.', 'Your pick is ready — fetching the album photos…');
 }
 
 async function pollAlbum() {
@@ -350,7 +358,7 @@ async function pollAlbum() {
     loadState();
     return true;
   }
-  return false;
+  return { phase: data.phase || 'waiting' };
 }
 
 async function startPictures() {
@@ -368,7 +376,7 @@ async function startPictures() {
   const data = await res.json();
   navigatePickerTab(tab, data.pickerUri, $('pictures-link'), $('pictures-picker'));
   $('pictures-more').hidden = true;
-  startPolling(pollPictures, $('pictures-status'), 'Picker open — select the pictures to compare, then tap Done.');
+  startPolling(pollPictures, $('pictures-status'), 'Picker open — select the pictures to compare, then tap Done.', 'Your pick is ready — fetching the pictures…');
 }
 
 async function pollPictures() {
@@ -379,7 +387,7 @@ async function pollPictures() {
     loadState();
     return true;
   }
-  return false;
+  return { phase: data.phase || 'waiting' };
 }
 
 async function finishPictures() {
@@ -399,7 +407,7 @@ async function refreshAlbum() {
   }
   const data = await res.json();
   navigatePickerTab(tab, data.pickerUri, $('refresh-link'), $('refresh-picker'));
-  startPolling(pollRefresh, $('refresh-status'), 'Picker open — re-pick the album, then tap Done. Your pictures stay as they are.');
+  startPolling(pollRefresh, $('refresh-status'), 'Picker open — re-pick the album, then tap Done. Your pictures stay as they are.', 'Your pick is ready — fetching the album photos…');
 }
 
 async function pollRefresh() {
@@ -415,7 +423,7 @@ async function pollRefresh() {
     }
     return true;
   }
-  return false;
+  return { phase: data.phase || 'waiting' };
 }
 
 async function applyExclude() {
