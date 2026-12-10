@@ -32,6 +32,13 @@
 // prompting in the terminal: it shows each cluster's photos next to
 // the candidate places, and the rename is confirmed from the page
 // (see webui). --dry-run and --yes do not apply with --web.
+//
+// Every real Nearby Search is counted in cache/places-usage.json
+// (gitignored), keyed by month and day, and the page header (or, for
+// the CLI, the closing line) shows the month's total against the
+// 5,000-call free tier. --seed-usage N sets this month's count to N
+// and exits — use it once to start from the total read out of the
+// Cloud Console, instead of from zero.
 package main
 
 import (
@@ -55,10 +62,25 @@ func main() {
 	dryRun := flag.Bool("dry-run", false, "print suggestions and proposed names without renaming")
 	autoYes := flag.Bool("yes", false, "pick the nearest candidate per cluster and rename without prompting")
 	web := flag.Bool("web", false, "open a local web page to pick places visually instead of prompting in the terminal")
+	seedUsage := flag.Int("seed-usage", -1, "set this month's Places API call count to N and exit (start from your Cloud Console total)")
 	timeGap := flag.Duration("time-gap", 45*time.Minute, "photos more than this apart in time start a new cluster")
 	distanceM := flag.Float64("distance-m", 100, "photos more than this far (meters) from the cluster center start a new cluster")
 	radiusM := flag.Float64("radius-m", 200, "Places search radius in meters around each cluster")
 	flag.Parse()
+
+	// Seeding needs no root dir and no API key: set the count and stop.
+	if *seedUsage != -1 {
+		usage, err := suggest.SeedUsage(suggest.DefaultUsagePath, *seedUsage, time.Now())
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("Places API usage for %s set to %d calls", time.Now().Format("2006-01"), usage.MonthCount(time.Now()))
+		if since := usage.SinceDisplay(); since != "" {
+			fmt.Printf(" (counting since %s)", since)
+		}
+		fmt.Println()
+		return
+	}
 
 	args := flag.Args()
 	if len(args) != 1 {
@@ -75,7 +97,10 @@ func main() {
 		if key == "" {
 			log.Fatal("no Places API key: pass --api-key, set GOOGLE_PLACES_API_KEY, or put \"places-api-key\" in config/config.json (or use --stub for offline testing)")
 		}
-		client = suggest.NewRESTClient(key)
+		// The real client counts every Nearby Search in the usage
+		// tally; the stub is never wrapped, so offline runs count
+		// nothing.
+		client = suggest.CountingClient(suggest.NewRESTClient(key), suggest.DefaultUsagePath)
 	}
 
 	cfg := suggest.Config{
@@ -86,6 +111,7 @@ func main() {
 		DryRun:    *dryRun,
 		AutoYes:   *autoYes,
 		Places:    client,
+		UsagePath: suggest.DefaultUsagePath,
 	}
 	if *web {
 		// The web UI is always interactive: --dry-run and --yes do
@@ -98,6 +124,8 @@ func main() {
 	if _, err := suggest.Run(cfg, os.Stdin, os.Stdout); err != nil {
 		log.Fatal(err)
 	}
+	usage := suggest.LoadUsage(cfg.UsagePath)
+	fmt.Printf("Places API usage this month: %d / %d\n", usage.MonthCount(time.Now()), suggest.MonthlyFreeTierCalls)
 }
 
 // resolveAPIKey finds the Places API key in priority order: the
