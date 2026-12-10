@@ -9,35 +9,52 @@ let countdownTimer = null;
 const $ = (id) => document.getElementById(id);
 const POLL_MS = 3000;
 
+// setStatus writes a status line with a spinner beside it while the
+// page is waiting on something. The spinner element is created once
+// per status element and only the text is rewritten, so its rotation
+// never restarts; pass spinning=false for a final message (an error,
+// a warning) and the spinner is dropped.
+function setStatus(el, text, spinning = true) {
+  let label = el.querySelector('.status-text');
+  if (!label) {
+    // First write to this element (or it holds an older plain-text
+    // message): clear it and build the spinner + label structure.
+    el.textContent = '';
+    label = document.createElement('span');
+    label.className = 'status-text';
+    el.appendChild(label);
+  }
+  let spinner = el.querySelector('.spinner');
+  if (spinning && !spinner) {
+    spinner = document.createElement('span');
+    spinner.className = 'spinner';
+    spinner.setAttribute('aria-hidden', 'true');
+    el.prepend(spinner);
+  } else if (!spinning && spinner) {
+    spinner.remove();
+  }
+  label.textContent = text;
+}
+
 // startPolling runs pollFn now and every POLL_MS. While the pick is
-// still open it shows a countdown to the next check; once the pick is
-// ready and the server is downloading the picked items, it shows the
-// fetching text instead. pollFn returns true when the wait is over, an
-// error string to show and stop, or {phase} to keep waiting with a new
-// phase.
-//
-// Two things the countdown used to get wrong: the count was a counter
-// that each poll reset, and the poll's own network round trip ate
-// into it, so the page only ever showed 2 and 1, never 3 or 0. The
-// count is now derived from the time until the next poll, so it runs
-// 3, 2, 1, 0 in step with the poll. And the Picker tab closing is the
-// one signal the page has that the user tapped Done — after that the
-// wait is Google processing the pick, not the user still choosing,
-// so the text says so instead of repeating the picking instructions.
-// (The download itself is one list call for up to 100 items, so it
-// rarely spans a poll — the processing wait is the one that loops.)
-function startPolling(pollFn, statusEl, waitingText, fetchingText, pickerTab) {
+// still open it shows a countdown to the next check with a spinner
+// beside it, so the wait reads as loading; once the pick is ready and
+// the server is downloading the picked items, it shows the fetching
+// text instead. pollFn returns true when the wait is over, an error
+// string to show and stop, or {phase} to keep waiting with a new
+// phase. The countdown is derived from the time until the next poll,
+// so it runs 3, 2, 1, 0 in step with the poll — a counter that each
+// poll reset only ever showed 2 and 1.
+function startPolling(pollFn, statusEl, waitingText, fetchingText) {
   stopPolling();
   let phase = 'waiting';
   let nextCheckAt = 0;
-  const processingText = 'Your pick is in — waiting for Google to finish processing it…';
   const showStatus = () => {
     if (phase === 'fetching') {
-      statusEl.textContent = fetchingText;
+      setStatus(statusEl, fetchingText);
     } else {
-      const text = pickerTab && pickerTab.closed ? processingText : waitingText;
       const left = Math.max(0, Math.ceil((nextCheckAt - Date.now()) / 1000));
-      statusEl.textContent = `${text} Next check in ${left}s…`;
+      setStatus(statusEl, `${waitingText} Next check in ${left}s…`);
     }
   };
   const run = async () => {
@@ -48,7 +65,7 @@ function startPolling(pollFn, statusEl, waitingText, fetchingText, pickerTab) {
       stopPolling();
     } else if (typeof result === 'string') {
       stopPolling();
-      statusEl.textContent = result;
+      setStatus(statusEl, result, false);
     } else {
       phase = result.phase || 'waiting';
       showStatus();
@@ -352,12 +369,12 @@ async function startAlbum() {
   $('album-start').disabled = false;
   if (!res.ok) {
     if (tab) tab.close();
-    $('album-status').textContent = 'Could not start the Picker: ' + (await res.text());
+    setStatus($('album-status'), 'Could not start the Picker: ' + (await res.text()), false);
     return;
   }
   const data = await res.json();
   navigatePickerTab(tab, data.pickerUri, $('album-link'), $('album-picker'));
-  startPolling(pollAlbum, $('album-status'), 'Picker open — search for the album, select its photos, then tap Done.', 'Your pick is ready — fetching the album photos…', tab);
+  startPolling(pollAlbum, $('album-status'), 'Picker open — search for the album, select its photos, then tap Done.', 'Your pick is ready — fetching the album photos…');
 }
 
 async function pollAlbum() {
@@ -380,13 +397,13 @@ async function startPictures() {
   $('pictures-add').disabled = false;
   if (!res.ok) {
     if (tab) tab.close();
-    $('pictures-status').textContent = 'Could not start the Picker: ' + (await res.text());
+    setStatus($('pictures-status'), 'Could not start the Picker: ' + (await res.text()), false);
     return;
   }
   const data = await res.json();
   navigatePickerTab(tab, data.pickerUri, $('pictures-link'), $('pictures-picker'));
   $('pictures-more').hidden = true;
-  startPolling(pollPictures, $('pictures-status'), 'Picker open — select the pictures to compare, then tap Done.', 'Your pick is ready — fetching the pictures…', tab);
+  startPolling(pollPictures, $('pictures-status'), 'Picker open — select the pictures to compare, then tap Done.', 'Your pick is ready — fetching the pictures…');
 }
 
 async function pollPictures() {
@@ -412,12 +429,12 @@ async function refreshAlbum() {
   if (!res.ok) {
     if (tab) tab.close();
     $('refresh-album').disabled = false;
-    $('refresh-status').textContent = 'Could not start the Picker: ' + (await res.text());
+    setStatus($('refresh-status'), 'Could not start the Picker: ' + (await res.text()), false);
     return;
   }
   const data = await res.json();
   navigatePickerTab(tab, data.pickerUri, $('refresh-link'), $('refresh-picker'));
-  startPolling(pollRefresh, $('refresh-status'), 'Picker open — re-pick the album, then tap Done. Your pictures stay as they are.', 'Your pick is ready — fetching the album photos…', tab);
+  startPolling(pollRefresh, $('refresh-status'), 'Picker open — re-pick the album, then tap Done. Your pictures stay as they are.', 'Your pick is ready — fetching the album photos…');
 }
 
 async function pollRefresh() {
@@ -429,7 +446,7 @@ async function pollRefresh() {
     if (data.count === 0) {
       // loadState re-rendered the (now truthful) diff; the warning
       // goes on top of it so the empty pick is not silent.
-      $('refresh-status').textContent = 'The re-picked album came back empty — pick the album again.';
+      setStatus($('refresh-status'), 'The re-picked album came back empty — pick the album again.', false);
     }
     return true;
   }

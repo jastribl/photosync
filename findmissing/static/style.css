@@ -82,6 +82,23 @@ input[type="text"] {
 }
 
 .hint { color: var(--muted); font-size: 13px; }
+
+/* Spinner beside a status line while the page is waiting on the
+   Picker or the server. It is created once per status element and
+   only the text beside it changes, so the rotation never restarts. */
+.spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  vertical-align: -1px;
+  margin-right: 6px;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
 .status { color: var(--muted); font-size: 13px; min-height: 1.2em; }
 
 button {
