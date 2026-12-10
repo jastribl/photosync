@@ -107,7 +107,6 @@ function render() {
   $('album-start').textContent = state.albumDone ? 'Re-pick the album' : 'Pick the album';
   $('album-picker').hidden = !state.albumPicker || state.albumDone;
   if (state.albumPicker) $('album-link').href = state.albumPicker;
-  if (state.albumDone) setInputValue($('album-name'), state.albumName || '');
 
   // The pictures step has three states: nothing picked yet (start
   // button), a pick in progress (polling owns the status line), and
@@ -136,8 +135,7 @@ function render() {
   }
 
   if (state.step === 'done') {
-    const albumName = state.albumName || 'the album';
-    $('results-heading').textContent = `Missing from ${albumName}`;
+    $('results-heading').textContent = 'Missing from the album';
     let summary = `${state.albumCount} in the album · ${state.picturesCount} compared`;
     if (state.excludedCount > 0) summary += ` (${state.excludedCount} excluded)`;
     summary += ` · ${state.present.length} already in it · ${state.missing.length} missing.`;
@@ -461,13 +459,8 @@ function navigatePickerTab(tab, pickerUri, linkEl, pickerEl) {
 
 async function startAlbum() {
   const tab = openPickerTab();
-  const name = $('album-name').value.trim();
   $('album-start').disabled = true;
-  const res = await fetch('/api/album/start', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name }),
-  });
+  const res = await fetch('/api/album/start', { method: 'POST' });
   $('album-start').disabled = false;
   if (!res.ok) {
     if (tab) tab.close();
@@ -555,19 +548,23 @@ function setExcludeNote(text, isError) {
 
 // onExcludeChange is the date range applying itself: as soon as both
 // dates are set the exclusion goes in, with no Apply button to press.
-// One date alone is an incomplete range, so it shows an error instead
-// of applying; clearing both clears the exclusion.
+// Picking the from date fills the to date with it when the to date is
+// empty, so a single date works without picking it twice. Clearing
+// both clears the exclusion.
 function onExcludeChange() {
   const from = $('exclude-from').value;
-  const to = $('exclude-to').value;
+  const toEl = $('exclude-to');
+  if (from && !toEl.value) {
+    // A plain assignment: it does not fire another change event.
+    toEl.value = from;
+  }
+  const to = toEl.value;
   if (from && to) {
     if (from > to) {
       setExcludeNote('The from date is after the to date.', true);
       return;
     }
     applyExclude();
-  } else if (from || to) {
-    setExcludeNote('Pick both dates to exclude a range.', true);
   } else if (state && (state.excludeFrom || state.excludeTo)) {
     clearExclude();
   }
@@ -662,16 +659,5 @@ $('copy').addEventListener('click', copyMissing);
 $('copy-selected').addEventListener('click', copySelected);
 $('open-selected').addEventListener('click', openSelected);
 $('select-all-check').addEventListener('change', toggleSelectAll);
-
-// The calendar buttons open the date picker's own calendar — typing
-// in the field still works too. showPicker is missing in older
-// browsers, where focusing the field is the fallback.
-document.querySelectorAll('.date-btn').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const input = $(btn.dataset.for);
-    if (input.showPicker) input.showPicker();
-    else input.focus();
-  });
-});
 
 loadState();

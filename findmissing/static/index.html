@@ -13,9 +13,6 @@
 <main>
   <section id="step-album" class="card">
     <h2>1. Pick the album</h2>
-    <label>Album name (just a label for this page)
-      <input id="album-name" type="text" placeholder="e.g. Album name" autocomplete="off">
-    </label>
     <button id="album-start" class="primary" type="button">Pick the album</button>
     <p id="album-status" class="status" aria-live="polite"></p>
     <p id="album-picker" hidden><a id="album-link" href="#" target="_blank" rel="noopener">Open the Picker ↗</a></p>
@@ -42,15 +39,9 @@
     </div>
     <div class="exclude">
       <span>Exclude taken dates</span>
-      <span class="date-wrap">
-        <input id="exclude-from" type="date" aria-label="Exclude from date">
-        <button class="date-btn" type="button" data-for="exclude-from" aria-label="Pick the from date" title="Pick a date"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><line x1="3" y1="10" x2="21" y2="10" stroke="currentColor" stroke-width="2"/><line x1="8" y1="3" x2="8" y2="7" stroke="currentColor" stroke-width="2"/><line x1="16" y1="3" x2="16" y2="7" stroke="currentColor" stroke-width="2"/></svg></button>
-      </span>
+      <input id="exclude-from" type="date" aria-label="Exclude from date">
       <span>to</span>
-      <span class="date-wrap">
-        <input id="exclude-to" type="date" aria-label="Exclude to date">
-        <button class="date-btn" type="button" data-for="exclude-to" aria-label="Pick the to date" title="Pick a date"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><line x1="3" y1="10" x2="21" y2="10" stroke="currentColor" stroke-width="2"/><line x1="8" y1="3" x2="8" y2="7" stroke="currentColor" stroke-width="2"/><line x1="16" y1="3" x2="16" y2="7" stroke="currentColor" stroke-width="2"/></svg></button>
-      </span>
+      <input id="exclude-to" type="date" aria-label="Exclude to date">
       <button id="exclude-clear" type="button">Clear</button>
       <span id="excluded-note" class="hint"></span>
     </div>

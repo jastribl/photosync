@@ -155,24 +155,6 @@ button.primary:hover:not(:disabled) { background: var(--accent-hover); }
   border-radius: 8px;
 }
 
-.date-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.date-btn {
-  padding: 5px 6px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--muted);
-  cursor: pointer;
-  line-height: 0;
-}
-
-.date-btn:hover { color: var(--text); }
-
 /* Lightbox: dark overlay, photo centred, arrows on the sides. */
 .lightbox {
   position: fixed;

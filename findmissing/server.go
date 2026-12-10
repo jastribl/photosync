@@ -110,7 +110,6 @@ type Server struct {
 	fetchMedia func(req *http.Request) (*http.Response, error)
 
 	mu          sync.Mutex
-	albumName   string
 	album       pickState
 	pictures    pickState
 	excludeFrom string
@@ -181,7 +180,6 @@ type stateJSON struct {
 	// compare), or done (both picked, diff shown). It is derived from
 	// what has been picked, not stored, so it cannot go stale.
 	Step             string     `json:"step"`
-	AlbumName        string     `json:"albumName"`
 	AlbumPicker      string     `json:"albumPicker"`
 	AlbumDone        bool       `json:"albumDone"`
 	AlbumCount       int        `json:"albumCount"`
@@ -253,7 +251,6 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := stateJSON{
-		AlbumName:        s.albumName,
 		AlbumPicker:      s.album.pickerURI,
 		AlbumDone:        s.album.done,
 		AlbumCount:       len(s.album.items),
@@ -426,19 +423,7 @@ func (s *Server) handleVideo(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// startRequest is the body of the album start call: the album's name,
-// typed by the user, which is only a label for the page — the session
-// itself never says which album was picked.
-type startRequest struct {
-	Name string `json:"name"`
-}
-
 func (s *Server) handleAlbumStart(w http.ResponseWriter, r *http.Request) {
-	var req startRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "could not read the album name", http.StatusBadRequest)
-		return
-	}
 	session, err := s.client.NewPickerSession()
 	if err != nil {
 		http.Error(w, fmt.Sprintf("could not create a Picker session: %v", err), http.StatusInternalServerError)
@@ -450,7 +435,6 @@ func (s *Server) handleAlbumStart(w http.ResponseWriter, r *http.Request) {
 	// re-runs on the same pictures once the new album is picked, so
 	// swapping albums never forces a re-pick of the pictures. The
 	// pictures only change when they are re-picked on purpose.
-	s.albumName = req.Name
 	s.album = pickState{sessionID: session.ID, pickerURI: session.PickerURI + "/autoclose"}
 	s.mu.Unlock()
 	writeJSON(w, map[string]string{"pickerUri": session.PickerURI + "/autoclose"})
