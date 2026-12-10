@@ -34,6 +34,47 @@
     return folders.filter(function (f) { return f.status !== "pending"; }).length;
   }
 
+  // All-done popup: shows once when every folder is done, and is
+  // dismissed with the button, the ×, a click outside the card, or
+  // Esc. The dismissed folder set is remembered, so a re-render
+  // does not pop it up again; a new folder, or a folder going back
+  // to pending and being finished again, is a new finish and shows
+  // it again.
+  var doneDismissedKey = null; // folder-set signature the popup was dismissed for
+  var doneShownKey = null;     // signature currently shown, if the popup is open
+
+  function folderSignature(folders) {
+    return folders.map(function (f) { return f.id; }).sort().join(",");
+  }
+
+  function showDone(key) {
+    var box = document.getElementById("done");
+    if (!box.hidden && doneShownKey === key) return; // already up for this set
+    doneShownKey = key;
+    box.hidden = false;
+    document.addEventListener("keydown", doneKeys);
+    var dismiss = document.getElementById("done-dismiss");
+    if (dismiss) dismiss.focus();
+  }
+
+  function hideDone() {
+    var box = document.getElementById("done");
+    if (box.hidden) return;
+    doneShownKey = null;
+    box.hidden = true;
+    document.removeEventListener("keydown", doneKeys);
+  }
+
+  function dismissDone() {
+    if (document.getElementById("done").hidden) return;
+    doneDismissedKey = doneShownKey;
+    hideDone();
+  }
+
+  function doneKeys(e) {
+    if (e.key === "Escape") dismissDone();
+  }
+
   // Usage header: calls this month against the 5,000-call free tier,
   // plus calls today. The bar turns amber at 80% of the tier. The
   // "counting since" note says when the tally started — the seed date
@@ -63,7 +104,6 @@
       var done = doneCount(folders);
       document.getElementById("progress").textContent =
         done + " of " + state.folders.length + " folders done";
-      var doneBox = document.getElementById("done");
       if (state.folders.length > 0 && done === state.folders.length) {
         var renamed = state.folders.filter(function (f) { return f.status === "renamed"; }).length;
         var skipped = state.folders.filter(function (f) { return f.status === "skipped"; }).length;
@@ -71,9 +111,17 @@
         var empty = state.folders.filter(function (f) { return f.status === "empty"; }).length;
         document.getElementById("summary").textContent =
           renamed + " renamed, " + skipped + " skipped, " + noGps + " with no GPS, " + empty + " empty.";
-        doneBox.hidden = false;
+        // The popup appears once per folder set: dismissing it
+        // keeps it away until the set changes or a folder goes
+        // back to pending and is finished again.
+        var key = folderSignature(state.folders);
+        if (doneDismissedKey !== key) showDone(key);
       } else {
-        doneBox.hidden = true;
+        // A folder went back to pending, so the next finish is a
+        // new finish: the popup may show again. Hide it if it is
+        // up — there is work to do again.
+        doneDismissedKey = null;
+        hideDone();
       }
       // The list re-scans the disk on every read, so the folder
       // currently open may have been renamed by hand or deleted
@@ -702,6 +750,13 @@
       showError(err.message, true);
     });
   }
+
+  var doneBox = document.getElementById("done");
+  document.getElementById("done-dismiss").addEventListener("click", dismissDone);
+  document.getElementById("done-close").addEventListener("click", dismissDone);
+  doneBox.addEventListener("click", function (e) {
+    if (e.target === doneBox) dismissDone();
+  });
 
   document.getElementById("refresh").addEventListener("click", function () {
     refreshFolders();

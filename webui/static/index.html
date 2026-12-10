@@ -25,10 +25,15 @@
     <p class="hint">Pick a folder on the left to start naming it.</p>
   </main>
 </div>
-<div id="done" hidden>
-  <h2>All done</h2>
-  <p id="summary"></p>
-  <p>Stop the server with Ctrl-C in the terminal when you're finished.</p>
+<div id="done" class="done-overlay" hidden>
+  <div class="done-modal" role="dialog" aria-modal="true" aria-labelledby="done-title">
+    <button id="done-close" class="done-close" type="button" aria-label="Dismiss">×</button>
+    <div class="done-check" aria-hidden="true">✓</div>
+    <h2 id="done-title">All done</h2>
+    <p id="summary"></p>
+    <p class="done-note">Stop the server with Ctrl-C in the terminal when you're finished.</p>
+    <button id="done-dismiss" class="primary" type="button">Back to folders</button>
+  </div>
 </div>
 <script src="/app.js"></script>
 </body>

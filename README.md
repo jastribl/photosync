@@ -147,7 +147,9 @@ re-applied (an over-long edit is shortened, and the page says so). A
 name can't contain, since on macOS it is the path separator — and
 the page says so too.
 Confirming a rename moves to the next folder, scrolled back to the
-top. Places is only called for folders you actually open, one call per
+top. When every folder is done, a popup shows the totals — dismissed
+with its button, the ×, a click outside it, or Esc — so finishing is
+unmistakable. Places is only called for folders you actually open, one call per
 cluster (two stops at the same spot share one cached lookup), and
 `--dry-run` / `--yes` do not apply with `--web`. The
 header shows Places API usage for the month against the 5,000-call
