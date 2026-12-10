@@ -152,7 +152,10 @@ name: renames only ever change the description after the date. The
 page re-scans the folders from disk whenever the list loads (and
 there is a ↻ Refresh button for a manual re-scan), so a folder
 renamed by hand outside the browser shows up under its new name, new
-folders appear, and deleted ones drop out. A renamed folder stays in
+folders appear, and deleted ones drop out. Photos moved between
+folders show up in their new place too: a folder whose photos
+changed reloads fresh on refresh, while a folder whose photos did
+not change keeps its picks. A renamed folder stays in
 the list and stays clickable: opening it reloads its stops fresh and
 derives the starting picks from the name it has now (the description
 split on `", "`, mapped to the stops in order), so you can keep

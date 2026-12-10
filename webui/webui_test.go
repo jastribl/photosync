@@ -205,6 +205,85 @@ func TestCandidatesCarryPlaceID(t *testing.T) {
 	}
 }
 
+// countPhotos counts the photos across all clusters in a folder
+// detail response.
+func countPhotos(body map[string]any) int {
+	clusters, ok := body["clusters"].([]any)
+	if !ok {
+		return 0
+	}
+	n := 0
+	for _, c := range clusters {
+		photos, _ := c.(map[string]any)["photos"].([]any)
+		n += len(photos)
+	}
+	return n
+}
+
+func TestRefreshReloadsMovedPhotos(t *testing.T) {
+	root, places := fixtureRoot(t)
+	s := newTestServer(t, root, places)
+	// Open 2026-11-27 (3 photos) so its clusters are cached.
+	status, body := getJSON(t, s, "/api/folders/2026-11-27")
+	if status != http.StatusOK {
+		t.Fatalf("folder status = %d: %v", status, body)
+	}
+	if n := countPhotos(body); n != 3 {
+		t.Fatalf("photos in 2026-11-27 = %d, want 3", n)
+	}
+	// Move one photo to 2026-11-28 (2 photos).
+	if err := os.Rename(filepath.Join(root, "2026-11-27", "c.jpg"), filepath.Join(root, "2026-11-28", "c.jpg")); err != nil {
+		t.Fatal(err)
+	}
+	// Refresh, then re-open both folders: the moved photo must show
+	// in its new folder and be gone from the old one.
+	if status, _ := postJSON(t, s, "/api/refresh", ""); status != http.StatusOK {
+		t.Fatalf("refresh status = %d", status)
+	}
+	status, body = getJSON(t, s, "/api/folders/2026-11-27")
+	if status != http.StatusOK {
+		t.Fatalf("folder status = %d: %v", status, body)
+	}
+	if n := countPhotos(body); n != 2 {
+		t.Errorf("photos in 2026-11-27 after move = %d, want 2", n)
+	}
+	status, body = getJSON(t, s, "/api/folders/2026-11-28")
+	if status != http.StatusOK {
+		t.Fatalf("folder status = %d: %v", status, body)
+	}
+	if n := countPhotos(body); n != 3 {
+		t.Errorf("photos in 2026-11-28 after move = %d, want 3", n)
+	}
+}
+
+func TestRefreshKeepsPicksWhenNothingMoved(t *testing.T) {
+	root, places := fixtureRoot(t)
+	s := newTestServer(t, root, places)
+	status, body := getJSON(t, s, "/api/folders/2026-11-27")
+	if status != http.StatusOK {
+		t.Fatalf("folder status = %d: %v", status, body)
+	}
+	if status, body := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"place","placeIndex":0}`); status != http.StatusOK {
+		t.Fatalf("pick status = %d: %v", status, body)
+	}
+	// Refresh with nothing moved must not drop the pick: the folder's
+	// file listing is unchanged, so its cached clusters stay.
+	if status, _ := postJSON(t, s, "/api/refresh", ""); status != http.StatusOK {
+		t.Fatalf("refresh status = %d", status)
+	}
+	status, body = getJSON(t, s, "/api/folders/2026-11-27")
+	if status != http.StatusOK {
+		t.Fatalf("folder status = %d: %v", status, body)
+	}
+	picks, ok := body["picks"].([]any)
+	if !ok || len(picks) == 0 {
+		t.Fatalf("picks = %v, want at least 1", body["picks"])
+	}
+	if mode := picks[0].(map[string]any)["mode"]; mode != "place" {
+		t.Errorf("pick mode after refresh = %v, want place", mode)
+	}
+}
+
 func TestFolderLoadIsLazyAndOnce(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)

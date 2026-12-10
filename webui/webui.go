@@ -124,6 +124,11 @@ type folderState struct {
 	loadErr  string
 	clusters []clusterView
 	picks    []pickState
+	// contentSig summarizes the folder's files (name, size, modtime)
+	// as of the last load or refresh, so a refresh can tell whether
+	// its photos changed: a photo moved between folders changes both
+	// folders' signatures.
+	contentSig string
 }
 
 // clusterView is one cluster as the UI shows it: its photos and the
@@ -349,7 +354,53 @@ func (s *Server) refreshLocked() error {
 		return kept[i].name < kept[j].name
 	})
 	s.folders = kept
+	// A folder's photos can change without its name changing — a
+	// photo moved to another folder, for example — and the list
+	// re-scan above only reconciles folder names. Compare each
+	// folder's file listing with the one recorded at its last load:
+	// when it differs, the cached clusters (and the picks on them,
+	// which point at stops that may no longer exist) are stale, so
+	// drop them and let the next open load the folder fresh. A
+	// folder whose listing is unchanged keeps everything, picks
+	// included.
+	for _, f := range s.folders {
+		sig, err := folderContentSig(filepath.Join(s.rootDir, f.name))
+		if err != nil {
+			continue
+		}
+		if f.loaded && sig != f.contentSig {
+			f.loaded = false
+			f.clusters = nil
+			f.picks = nil
+			f.loadErr = ""
+		}
+		f.contentSig = sig
+	}
 	return nil
+}
+
+// folderContentSig summarizes a folder's files (name, size, modtime)
+// so a refresh can tell whether its photos changed. Directories and
+// .DS_Store are skipped, as in LoadPhotos. A rename moves the file
+// out of one folder's listing and into another's, so both folders'
+// signatures change; a file edited in place changes size or modtime.
+func folderContentSig(dir string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for _, e := range entries {
+		if e.IsDir() || e.Name() == ".DS_Store" {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&b, "%s|%d|%d\n", e.Name(), info.Size(), info.ModTime().UnixNano())
+	}
+	return b.String(), nil
 }
 
 // Handler returns the server's HTTP handler, for tests and for Serve.
@@ -535,6 +586,11 @@ func (s *Server) loadFolderLocked(f *folderState) {
 		f.loadErr = err.Error()
 		return
 	}
+	// Record the file listing this load is based on, so a later
+	// refresh can tell whether the folder's photos changed since.
+	if sig, err := folderContentSig(folderPath); err == nil {
+		f.contentSig = sig
+	}
 	if len(photos) == 0 {
 		f.status = statusEmpty
 		return
@@ -585,6 +641,13 @@ func (s *Server) loadFolderLocked(f *folderState) {
 		}
 		s.searchClusterLocked(&view, suggest.DefaultMaxResults)
 		f.clusters = append(f.clusters, view)
+	}
+	// A folder that was empty or had no GPS can gain photos (or GPS
+	// photos) afterwards — a refresh invalidates it and it reloads
+	// here, so it goes back to pending instead of staying stuck in
+	// its finished state.
+	if f.status == statusEmpty || f.status == statusNoGPS {
+		f.status = statusPending
 	}
 	// A folder that already has a description starts from it:
 	// derive the starting picks from the name it has now, so

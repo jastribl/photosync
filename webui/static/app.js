@@ -100,12 +100,32 @@
 
   // Refresh re-reads the folders from disk and re-renders the list:
   // folders renamed by hand show up under their new names, new
-  // folders appear, deleted ones drop out. (The list also re-scans
-  // automatically on every loadState, so this is just the manual
-  // trigger.)
+  // folders appear, deleted ones drop out, and a folder whose photos
+  // changed reloads from disk. (The list also re-scans automatically
+  // on every loadState, so this is just the manual trigger.) The
+  // folder on screen is re-opened after the refresh, so a photo
+  // moved between folders shows up in its new place instead of the
+  // cached one: a folder whose contents did not change re-opens from
+  // its cache (no new Places calls), one whose contents changed
+  // reloads and re-searches. A name being typed in the name box is
+  // kept across the re-open.
   function refreshFolders() {
     return api("/api/refresh", { method: "POST" }).then(function () {
       return loadState();
+    }).then(function (state) {
+      if (currentId !== null && state.folders.some(function (f) { return f.id === currentId; })) {
+        var nameInput = document.getElementById("proposed-name");
+        var keptName = nameEdited && nameInput ? nameInput.value : null;
+        return openFolder(currentId).then(function () {
+          if (keptName !== null) {
+            var input = document.getElementById("proposed-name");
+            if (input) {
+              input.value = keptName;
+              nameEdited = true;
+            }
+          }
+        });
+      }
     }).catch(function (err) {
       showError(err.message);
     });
