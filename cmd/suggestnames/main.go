@@ -27,10 +27,10 @@
 // The server listens on 127.0.0.1:8765 by default (--port to change
 // it), so the URL is the same every run and can be bookmarked.
 //
-// The Places API needs an API key: pass --api-key, set
-// GOOGLE_PLACES_API_KEY, or put "places-api-key" in config/config.json
-// (see config/example-config.json). --stub answers with canned places
-// and no network, for offline testing.
+// The Places API needs an API key in config/config.json
+// (see config/example-config.json): set "places-api-key" there. If it
+// is missing, the tool says so and exits. --stub answers with canned
+// places and no network, for offline testing.
 //
 // Every real Nearby Search is counted in cache/places-usage.json
 // (gitignored), keyed by month and day, and the page header shows the
@@ -57,7 +57,6 @@ func main() {
 	log.SetOutput(os.Stdout)
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
 
-	apiKey := flag.String("api-key", "", "Google Places API key (or set GOOGLE_PLACES_API_KEY)")
 	stub := flag.Bool("stub", false, "use canned places with no network calls")
 	port := flag.Int("port", 8765, "local port for the web UI; the URL is the same every run unless this changes")
 	seedUsage := flag.Int("seed-usage", -1, "set this month's Places API call count to N and exit (start from your Cloud Console total)")
@@ -91,9 +90,9 @@ func main() {
 	if *stub {
 		client = suggest.NewStubClient()
 	} else {
-		key := resolveAPIKey(*apiKey)
+		key := resolveAPIKey()
 		if key == "" {
-			log.Fatal("no Places API key: pass --api-key, set GOOGLE_PLACES_API_KEY, or put \"places-api-key\" in config/config.json (or use --stub for offline testing)")
+			log.Fatal("no Places API key: put \"places-api-key\" in config/config.json (or use --stub for offline testing)")
 		}
 		// The real client counts every Nearby Search in the usage
 		// tally and caches lookups for 5 days; the stub is never
@@ -116,21 +115,15 @@ func main() {
 	}
 }
 
-// resolveAPIKey finds the Places API key in priority order: the
-// --api-key flag, then GOOGLE_PLACES_API_KEY, then the "places-api-key"
+// resolveAPIKey reads the Places API key from the "places-api-key"
 // field of config/config.json (the repo's gitignored config file, read
-// from the current directory like the other tools do). When the config
-// file is the source being tried, a failure to read or parse it is
-// logged rather than swallowed: the bare "no Places API key" error
-// gives no clue which of "wrong directory", "wrong file", or "broken
-// JSON" is the cause, and that cost a debugging round on 2026-12-08.
-func resolveAPIKey(flagKey string) string {
-	if flagKey != "" {
-		return flagKey
-	}
-	if key := os.Getenv("GOOGLE_PLACES_API_KEY"); key != "" {
-		return key
-	}
+// from the current directory like the other tools do). That file is
+// the only source: there is no flag or environment override. A failure
+// to read or parse it is logged rather than swallowed: the bare "no
+// Places API key" error gives no clue which of "wrong directory",
+// "wrong file", or "broken JSON" is the cause, and that cost a
+// debugging round on 2026-12-08.
+func resolveAPIKey() string {
 	cwd, _ := os.Getwd()
 	data, err := os.ReadFile("config/config.json")
 	if err != nil {

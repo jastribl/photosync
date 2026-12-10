@@ -17,29 +17,33 @@ func writeTestConfig(t *testing.T, dir, key string) {
 	}
 }
 
-func TestResolveAPIKeyOrder(t *testing.T) {
+func TestResolveAPIKeyFromConfig(t *testing.T) {
 	dir := t.TempDir()
 	writeTestConfig(t, dir, "config-key")
 	t.Chdir(dir)
-
-	t.Setenv("GOOGLE_PLACES_API_KEY", "env-key")
-	if got := resolveAPIKey("flag-key"); got != "flag-key" {
-		t.Errorf("flag key should win, got %q", got)
-	}
-	if got := resolveAPIKey(""); got != "env-key" {
-		t.Errorf("env key should win over config, got %q", got)
-	}
-	t.Setenv("GOOGLE_PLACES_API_KEY", "")
-	if got := resolveAPIKey(""); got != "config-key" {
-		t.Errorf("config key should be used when no flag/env, got %q", got)
+	if got := resolveAPIKey(); got != "config-key" {
+		t.Errorf("config key should be used, got %q", got)
 	}
 }
 
 func TestResolveAPIKeyNoConfig(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
-	t.Setenv("GOOGLE_PLACES_API_KEY", "")
-	if got := resolveAPIKey(""); got != "" {
-		t.Errorf("expected empty key with no flag/env/config, got %q", got)
+	if got := resolveAPIKey(); got != "" {
+		t.Errorf("expected empty key with no config file, got %q", got)
+	}
+}
+
+func TestResolveAPIKeyInvalidConfig(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "config"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config", "config.json"), []byte(`{"places-api-key": `), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	if got := resolveAPIKey(); got != "" {
+		t.Errorf("expected empty key with invalid config JSON, got %q", got)
 	}
 }

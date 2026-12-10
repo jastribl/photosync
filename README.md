@@ -70,7 +70,7 @@ Options:
 
 - `--port 8765` — the page is served at http://127.0.0.1:8765 by default, so the URL is the same every run and can be bookmarked. Never 8080 — the Photos OAuth callback uses that.
 - `--stub` — canned places with no network, for offline testing.
-- `--api-key KEY` — Google Places API key; also read from `GOOGLE_PLACES_API_KEY` or `"places-api-key"` in `config/config.json` (see `config/example-config.json`).
+- Places API key — set `"places-api-key"` in `config/config.json` (see `config/example-config.json`); the tool errors out if it is missing.
 - `--time-gap 45m` / `--distance-m 100` — clustering knobs: a new stop starts when a photo is more than 45 minutes after the previous one or more than 100 m from the cluster center.
 - `--radius-m 200` — Places search radius in meters around each stop.
 - `--seed-usage N` — set this month's Places API call count to N and exit (see Cost below).
