@@ -544,6 +544,42 @@ func TestClustersCarryCenter(t *testing.T) {
 	}
 }
 
+func TestReopenFolderUsesLookupCache(t *testing.T) {
+	root, places := fixtureRoot(t)
+	cachePath := filepath.Join(t.TempDir(), "places-lookups.json")
+	cached := suggest.CachingClient(places, cachePath)
+	s := newTestServer(t, root, cached)
+
+	status, body := getJSON(t, s, "/api/folders/2026-11-27")
+	if status != http.StatusOK {
+		t.Fatalf("folder status = %d: %v", status, body)
+	}
+	// One call, not two: both clusters are at the same point
+	// (41.0082, 28.9784), so the second cluster's search is the
+	// first cluster's cached lookup.
+	if places.calls != 1 {
+		t.Fatalf("calls after first open = %d, want 1 (both clusters share one location)", places.calls)
+	}
+	// Rename, then reopen: the fresh search hits the cache, so no
+	// new API calls happen — and the candidates are still there.
+	if status, body := postJSON(t, s, "/api/folders/2026-11-27/confirm", `{"name":"2026-11-27 - Stub Restaurant"}`); status != http.StatusOK || body["renamed"] != true {
+		t.Fatalf("confirm = %d %v", status, body)
+	}
+	status, body = getJSON(t, s, "/api/folders/2026-11-27")
+	if status != http.StatusOK {
+		t.Fatalf("reopen status = %d: %v", status, body)
+	}
+	if places.calls != 1 {
+		t.Errorf("calls after reopen = %d, want 1 — the reopen must reuse the cached lookups", places.calls)
+	}
+	clusters := body["clusters"].([]any)
+	for i, c := range clusters {
+		if len(c.(map[string]any)["candidates"].([]any)) == 0 {
+			t.Errorf("cluster %d has no candidates after reopen", i)
+		}
+	}
+}
+
 func TestNoGPSFolder(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)

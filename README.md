@@ -148,11 +148,15 @@ name can't contain, since on macOS it is the path separator — and
 the page says so too.
 Confirming a rename moves to the next folder, scrolled back to the
 top. Places is only called for folders you actually open, one call per
-cluster, and `--dry-run` / `--yes` do not apply with `--web`. The
+cluster (two stops at the same spot share one cached lookup), and
+`--dry-run` / `--yes` do not apply with `--web`. The
 header shows Places API usage for the month against the 5,000-call
 free tier in one compact row at the right of the progress line, with
 today's count and a "since" note, updating live as stops are searched
-and re-searched.
+and re-searched. Lookups are cached in `cache/places-lookups.json`
+for 5 days, keyed by the stop's location, so reopening a folder — or
+re-running the tool on the same photos — reuses the shortlist
+instead of calling the API again.
 
 A folder's identity is its `YYYY-MM-DD` date prefix, not its full
 name: renames only ever change the description after the date. The

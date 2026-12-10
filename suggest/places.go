@@ -14,15 +14,16 @@ import (
 )
 
 // Place is one candidate venue near a cluster of photos, as returned by
-// Google Places Nearby Search.
+// Google Places Nearby Search. The json tags are for the lookup cache
+// file; the live API response is parsed into its own struct.
 type Place struct {
-	ID          string
-	Name        string
-	Address     string
-	PrimaryType string
-	Types       []string
-	Lat         float64
-	Long        float64
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Address     string   `json:"address"`
+	PrimaryType string   `json:"primaryType"`
+	Types       []string `json:"types"`
+	Lat         float64  `json:"lat"`
+	Long        float64  `json:"long"`
 }
 
 // PlacesClient is the one call suggestnames needs: the places near a

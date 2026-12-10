@@ -101,9 +101,11 @@ func main() {
 			log.Fatal("no Places API key: pass --api-key, set GOOGLE_PLACES_API_KEY, or put \"places-api-key\" in config/config.json (or use --stub for offline testing)")
 		}
 		// The real client counts every Nearby Search in the usage
-		// tally; the stub is never wrapped, so offline runs count
-		// nothing.
-		client = suggest.CountingClient(suggest.NewRESTClient(key), suggest.DefaultUsagePath)
+		// tally and caches lookups for 5 days; the stub is never
+		// wrapped, so offline runs count nothing and cache nothing.
+		// The cache wraps the counter, so a cache hit never reaches
+		// it — no API call happened.
+		client = suggest.CachingClient(suggest.CountingClient(suggest.NewRESTClient(key), suggest.DefaultUsagePath), suggest.DefaultLookupCachePath)
 	}
 
 	cfg := suggest.Config{

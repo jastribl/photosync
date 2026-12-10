@@ -30,7 +30,14 @@ against the 5,000-call Pro free tier plus today, at the right of the progress li
 80% and a "counting since" note from the seed date, updating live as
 searches happen. `--seed-usage N` sets this month's count to N and
 exits (overwrites, never adds; negative/non-numeric rejected) — the
-way to start from the Cloud Console total (154 for December 2026).
+way to start from the Cloud Console total (154 for December 2026). Lookups are cached in
+`cache/places-lookups.json` (gitignored, atomic writes) for 5 days,
+keyed by the search point (cluster center rounded to 6 decimals plus
+radius): a folder re-run reuses the cached shortlist instead of
+calling the API again, a cached list at least as long as requested
+serves its first N results (Nearby Search is ranked by distance), and
+a shorter list or an expired entry fetches fresh. The cache wraps the
+counting client, so a hit is never counted; the stub is never wrapped.
 `--stub` never counts; the CLI prints the month total when it
 finishes. A new month starts a fresh key while older months stay
 stored. A 429 / RESOURCE_EXHAUSTED reads as the daily quota resetting
