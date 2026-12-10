@@ -299,13 +299,22 @@ button.primary:hover:not(:disabled) { background: var(--accent-hover); }
 }
 
 .meta { min-width: 0; }
+.meta-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.meta-top .filename { min-width: 0; }
 .filename { font-weight: 600; overflow-wrap: anywhere; }
 .taken { color: var(--muted); font-size: 13px; }
 
 .photos-link {
+  flex: 0 0 auto;
   font-size: 13px;
   color: var(--accent);
   text-decoration: none;
+  white-space: nowrap;
 }
 .photos-link:hover { text-decoration: underline; }
 

@@ -237,25 +237,29 @@ function renderList(el, items, emptyText, selectable) {
     }
     const meta = document.createElement('div');
     meta.className = 'meta';
+    const top = document.createElement('div');
+    top.className = 'meta-top';
     const name = document.createElement('div');
     name.className = 'filename';
     name.textContent = item.filename;
-    const taken = document.createElement('div');
-    taken.className = 'taken';
-    taken.textContent = item.taken ? item.taken.slice(0, 10) : '';
-    meta.appendChild(name);
-    meta.appendChild(taken);
     // A Picker ID is not a Google Photos item ID, so there is no
-    // direct link to the photo's page — the closest thing is a Photos
-    // search for the filename, which lands on the photo (usually the
-    // only result) and from there it can be added to an album.
+    // direct link to the photo's page — this is a Photos search for
+    // the filename, which lands on the photo (usually the only
+    // result) and from there it can be added to an album. It sits on
+    // the filename's line, right-aligned, so the row stays two lines.
     const photosLink = document.createElement('a');
     photosLink.className = 'photos-link';
     photosLink.href = `https://photos.google.com/search/${encodeURIComponent(item.filename)}`;
     photosLink.target = '_blank';
     photosLink.rel = 'noopener';
-    photosLink.textContent = 'Find in Google Photos ↗';
-    meta.appendChild(photosLink);
+    photosLink.textContent = 'Google Photos';
+    top.appendChild(name);
+    top.appendChild(photosLink);
+    const taken = document.createElement('div');
+    taken.className = 'taken';
+    taken.textContent = item.taken ? item.taken.slice(0, 10) : '';
+    meta.appendChild(top);
+    meta.appendChild(taken);
     row.appendChild(thumb);
     row.appendChild(meta);
     el.appendChild(row);
@@ -294,7 +298,7 @@ function openLightbox(items, index) {
   photosLink.id = 'lightbox-photos-link';
   photosLink.target = '_blank';
   photosLink.rel = 'noopener';
-  photosLink.textContent = 'Find in Google Photos ↗';
+  photosLink.textContent = 'Google Photos';
   const prev = document.createElement('button');
   prev.className = 'lightbox-nav prev';
   prev.setAttribute('aria-label', 'Previous photo');
