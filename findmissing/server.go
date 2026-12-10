@@ -200,6 +200,7 @@ type stateJSON struct {
 	ExcludeTo          string     `json:"excludeTo"`
 	Missing            []itemJSON `json:"missing,omitempty"`
 	Present            []itemJSON `json:"present,omitempty"`
+	AlbumOnly          []itemJSON `json:"albumOnly,omitempty"`
 }
 
 // thumbURL is the thumbnail URL for a picked item: the same-origin
@@ -276,12 +277,15 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.album.done && s.picturesFinished {
 		st.Step = "done"
-		missing, present := Diff(s.album.items, s.comparedPictures())
+		missing, present, albumOnly := Diff(s.album.items, s.comparedPictures())
 		for _, item := range missing {
 			st.Missing = append(st.Missing, toItemJSON(item))
 		}
 		for _, item := range present {
 			st.Present = append(st.Present, toItemJSON(item))
+		}
+		for _, item := range albumOnly {
+			st.AlbumOnly = append(st.AlbumOnly, toItemJSON(item))
 		}
 	}
 	writeJSON(w, st)

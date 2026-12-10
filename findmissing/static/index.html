@@ -36,8 +36,12 @@
   </section>
 
   <section id="results" class="card" hidden>
-    <h2>Missing from <span id="results-album"></span></h2>
+    <h2 id="results-heading"></h2>
     <p id="summary" class="status"></p>
+    <div class="diff-toggle" role="group" aria-label="Which difference to show">
+      <button id="mode-missing" type="button" class="toggle-btn active">Missing from album</button>
+      <button id="mode-album-only" type="button" class="toggle-btn">In the album, not picked</button>
+    </div>
     <div class="actions">
       <button id="copy" type="button">Copy missing filenames</button>
       <button id="copy-selected" type="button" disabled>Copy selected filenames</button>
@@ -64,7 +68,7 @@
       <button id="exclude-clear" type="button">Clear</button>
       <span id="excluded-note" class="hint"></span>
     </div>
-    <div id="missing"></div>
+    <div id="diff-list"></div>
     <details id="present-wrap">
       <summary id="present-summary"></summary>
       <div id="present"></div>
