@@ -5,9 +5,11 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -61,6 +63,12 @@ const (
 // regardless of result count, so asking for more is free — it just
 // returns a longer shortlist.
 const DefaultMaxResults = 5
+
+// ErrQuotaExceeded marks a Places error caused by the Google-side
+// quota being exhausted (HTTP 429 / RESOURCE_EXHAUSTED). The daily
+// quota resets at midnight Pacific, so the UI can say that instead of
+// showing the raw error.
+var ErrQuotaExceeded = errors.New("Places API quota exceeded — the daily quota resets at midnight Pacific")
 
 // restClient talks to the Places API (New) over plain REST: one POST per
 // call, API key in a header, no SDK and no new dependencies.
@@ -156,6 +164,9 @@ func (c *restClient) SearchNearby(ctx context.Context, lat, lng, radiusM float64
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusTooManyRequests || strings.Contains(string(respBody), "RESOURCE_EXHAUSTED") {
+			return nil, fmt.Errorf("places search nearby: %w (HTTP %d: %s)", ErrQuotaExceeded, resp.StatusCode, string(respBody))
+		}
 		return nil, fmt.Errorf("places search nearby: HTTP %d: %s", resp.StatusCode, string(respBody))
 	}
 	var parsed nearbySearchResponse
@@ -175,6 +186,36 @@ func (c *restClient) SearchNearby(ctx context.Context, lat, lng, radiusM float64
 		})
 	}
 	return places, nil
+}
+
+// countingClient wraps a PlacesClient and records every SearchNearby
+// invocation in the usage tally at usagePath before delegating. It is
+// how real calls get counted: main wraps the REST client with it, and
+// never wraps the stub, so offline runs count nothing. The attempt is
+// recorded before the call, so a call that later fails still counts —
+// it still hit the API. A tally failure never breaks the search.
+type countingClient struct {
+	inner PlacesClient
+	path  string
+}
+
+// CountingClient returns a PlacesClient that counts every SearchNearby
+// invocation in the usage tally at usagePath.
+func CountingClient(inner PlacesClient, usagePath string) PlacesClient {
+	return &countingClient{inner: inner, path: usagePath}
+}
+
+func (c *countingClient) SearchNearby(ctx context.Context, lat, lng, radiusM float64, maxResults int) ([]Place, error) {
+	_, _ = RecordUsage(c.path, time.Now())
+	return c.inner.SearchNearby(ctx, lat, lng, radiusM, maxResults)
+}
+
+// IsStubClient reports whether the client is the offline stub (no real
+// API calls, nothing to count). The web UI uses it to say the usage
+// total is not being counted in --stub mode.
+func IsStubClient(c PlacesClient) bool {
+	_, ok := c.(*stubClient)
+	return ok
 }
 
 // stubClient returns canned places near the requested point, with no

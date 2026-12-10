@@ -22,6 +22,10 @@ type Config struct {
 	DryRun    bool
 	AutoYes   bool
 	Places    PlacesClient
+	// UsagePath is where the Places usage tally lives (see
+	// DefaultUsagePath). Empty means DefaultUsagePath. The web UI
+	// reads the tally from here for its usage display.
+	UsagePath string
 }
 
 // Summary counts what Run did, for the closing line. In a dry run,

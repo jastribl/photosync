@@ -3,11 +3,15 @@ package suggest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const cannedPlacesJSON = `{
@@ -121,6 +125,125 @@ func TestRESTClientNonOK(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "400") || !strings.Contains(err.Error(), "API key not valid") {
 		t.Errorf("error = %v, want it to carry the status and body", err)
+	}
+}
+
+func TestCountingClientCountsRealCallsOnce(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(cannedPlacesJSON))
+	}))
+	defer server.Close()
+
+	path := filepath.Join(t.TempDir(), "usage.json")
+	inner := &restClient{apiKey: "test-key", httpClient: server.Client(), baseURL: server.URL}
+	client := CountingClient(inner, path)
+	if _, err := client.SearchNearby(context.Background(), 41.0082, 28.9784, 200, 5); err != nil {
+		t.Fatalf("SearchNearby: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("API calls = %d, want 1", calls)
+	}
+	// Exactly one tally increment per SearchNearby invocation.
+	if u := LoadUsage(path); u.MonthCount(time.Now()) != 1 {
+		t.Errorf("month count = %d, want 1", u.MonthCount(time.Now()))
+	}
+	if _, err := client.SearchNearby(context.Background(), 41.0082, 28.9784, 200, 5); err != nil {
+		t.Fatalf("SearchNearby again: %v", err)
+	}
+	if u := LoadUsage(path); u.MonthCount(time.Now()) != 2 {
+		t.Errorf("month count = %d, want 2", u.MonthCount(time.Now()))
+	}
+}
+
+func TestCountingClientCountsFailedAttempts(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("boom"))
+	}))
+	defer server.Close()
+
+	path := filepath.Join(t.TempDir(), "usage.json")
+	inner := &restClient{apiKey: "test-key", httpClient: server.Client(), baseURL: server.URL}
+	client := CountingClient(inner, path)
+	if _, err := client.SearchNearby(context.Background(), 41.0, 28.9, 200, 5); err == nil {
+		t.Fatal("expected an error for HTTP 500")
+	}
+	// The attempt still hit the API, so it still counts.
+	if u := LoadUsage(path); u.MonthCount(time.Now()) != 1 {
+		t.Errorf("month count = %d, want 1 (failed attempt counts)", u.MonthCount(time.Now()))
+	}
+}
+
+func TestStubClientNeverCounts(t *testing.T) {
+	// The stub has no counting hook: calling it touches no tally.
+	// (Production only wraps the REST client; this pins the invariant
+	// that the stub itself cannot count.)
+	path := filepath.Join(t.TempDir(), "usage.json")
+	if _, err := NewStubClient().SearchNearby(context.Background(), 41.0, 28.9, 200, 5); err != nil {
+		t.Fatalf("stub SearchNearby: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("usage file exists after stub calls, want no file created")
+	}
+	if !IsStubClient(NewStubClient()) {
+		t.Errorf("IsStubClient(stub) = false, want true")
+	}
+	if IsStubClient(CountingClient(NewStubClient(), path)) {
+		t.Errorf("IsStubClient(wrapped stub) = true, want false (the wrapper is what counts)")
+	}
+}
+
+func TestRESTClientQuotaExceeded(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "Quota exceeded."}}`))
+	}))
+	defer server.Close()
+
+	client := &restClient{apiKey: "test-key", httpClient: server.Client(), baseURL: server.URL}
+	_, err := client.SearchNearby(context.Background(), 41.0, 28.9, 200, 5)
+	if err == nil {
+		t.Fatal("expected an error for HTTP 429")
+	}
+	if !errors.Is(err, ErrQuotaExceeded) {
+		t.Errorf("error = %v, want it to wrap ErrQuotaExceeded", err)
+	}
+}
+
+func TestRESTClientQuotaExceededByBody(t *testing.T) {
+	// Some quota errors arrive on a non-429 status with the
+	// RESOURCE_EXHAUSTED status in the body.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error": {"status": "RESOURCE_EXHAUSTED"}}`))
+	}))
+	defer server.Close()
+
+	client := &restClient{apiKey: "test-key", httpClient: server.Client(), baseURL: server.URL}
+	_, err := client.SearchNearby(context.Background(), 41.0, 28.9, 200, 5)
+	if !errors.Is(err, ErrQuotaExceeded) {
+		t.Errorf("error = %v, want it to wrap ErrQuotaExceeded", err)
+	}
+}
+
+func TestRESTClientNonQuotaErrorIsNotQuota(t *testing.T) {
+	// A plain 400 (e.g. bad key) must not be mistaken for quota.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error": {"code": 400, "message": "API key not valid."}}`))
+	}))
+	defer server.Close()
+
+	client := &restClient{apiKey: "bad-key", httpClient: server.Client(), baseURL: server.URL}
+	_, err := client.SearchNearby(context.Background(), 41.0, 28.9, 200, 5)
+	if err == nil {
+		t.Fatal("expected an error for HTTP 400")
+	}
+	if errors.Is(err, ErrQuotaExceeded) {
+		t.Errorf("error = %v, want it NOT to be a quota error", err)
 	}
 }
 
