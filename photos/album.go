@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math/rand"
 	"time"
 )
 
@@ -127,6 +128,40 @@ type AddEnrichmentToAlbumRequest struct {
 	NewEnrichmentItem *NewEnrichmentItem `json:"newEnrichmentItem,omitempty"`
 }
 
+// sleep is time.Sleep, as a variable so tests can stub it.
+var sleep = time.Sleep
+
+// photosAPIBase is the Photos Library API root. A variable (not a
+// constant) so tests can point it at a local server.
+var photosAPIBase = "https://photoslibrary.googleapis.com"
+
+// maxRateLimitRetries is how many times a rate-limited (per-minute)
+// call is retried before giving up: 5 retries at ~30s is about two
+// and a half minutes of waiting, after which the run should stop and
+// the user should wait a few minutes and re-run.
+const maxRateLimitRetries = 5
+
+// maxServerRetries is how many times a transient server or transport
+// failure is retried before giving up.
+const maxServerRetries = 5
+
+// rateLimitDelay is the wait before retrying a rate-limited call:
+// Google requires a minimum 30s delay after a 429, so 30s plus up to
+// 5s of jitter, so retries do not all land at once.
+func rateLimitDelay() time.Duration {
+	return 30*time.Second + time.Duration(rand.Intn(6))*time.Second
+}
+
+// fastBackoff is the wait before retrying a transient server failure:
+// 1s, 2s, 4s, then 8s. attempt is 1-based.
+func fastBackoff(attempt int) time.Duration {
+	d := time.Duration(1<<uint(attempt-1)) * time.Second
+	if d > 8*time.Second {
+		d = 8 * time.Second
+	}
+	return d
+}
+
 func (m *Client) AddTextEnrichmentToAlbum(
 	albumID string,
 	afterMediaItem *MediaItem,
@@ -139,10 +174,15 @@ func (m *Client) AddTextEnrichmentToAlbum(
 		position = "AFTER_MEDIA_ITEM"
 	}
 
-	for sleepSeconds := 1; ; sleepSeconds *= 2 {
-		if sleepSeconds > 10 {
-			sleepSeconds = 10
-		}
+	// Retries are classified, not blind: a per-minute rate limit waits
+	// 30-35s (Google requires at least 30s after a 429) and retries a
+	// few times; a per-day quota fails immediately, since retrying
+	// cannot help until the daily reset; a transient server failure
+	// retries fast. Anything else — including the anchor-missing 400
+	// the caller handles — is returned at once, unretried.
+	rateLimitAttempts := 0
+	serverAttempts := 0
+	for {
 		request := AddEnrichmentToAlbumRequest{
 			NewEnrichmentItem: &NewEnrichmentItem{
 				TextEnrichment: &TextEnrichment{
@@ -158,29 +198,55 @@ func (m *Client) AddTextEnrichmentToAlbum(
 		}
 		response := &AddEnrichmentResponse{}
 		err := m.postJson(
-			fmt.Sprintf("https://photoslibrary.googleapis.com/v1/albums/%s:addEnrichment", albumID),
+			fmt.Sprintf("%s/v1/albums/%s:addEnrichment", photosAPIBase, albumID),
 			request,
 			response,
 		)
 		if err != nil {
-			return nil, err
+			// Not an API error (network failure, unreadable
+			// response): transient, so retry fast, capped.
+			serverAttempts++
+			if serverAttempts > maxServerRetries {
+				return nil, fmt.Errorf("Photos API request failed after %d attempts: %w", maxServerRetries, err)
+			}
+			delay := fastBackoff(serverAttempts)
+			log.Printf("Photos API request failed (%v) — retrying in %s (attempt %d/%d)...", err, delay, serverAttempts, maxServerRetries)
+			sleep(delay)
+			continue
 		}
 		if response.Error == nil {
 			return response, nil
 		}
-		if response.Error.Status == "RESOURCE_EXHAUSTED" {
-			// this means we need to retry after some time
-			log.Println("Hit API Quota Limit, retrying after a short sleep...")
-			time.Sleep(time.Duration(sleepSeconds) * time.Second)
+		apiErr := response.Error
+		switch ClassifyAPIError(apiErr) {
+		case KindDailyQuota:
+			return nil, fmt.Errorf("daily Photos Library API quota reached (10,000 requests/day) — try again tomorrow: %w", apiErr)
+		case KindRateLimit:
+			rateLimitAttempts++
+			if rateLimitAttempts > maxRateLimitRetries {
+				return nil, fmt.Errorf("still rate-limited by the Photos API after %d attempts — wait a few minutes and re-run: %w", maxRateLimitRetries, apiErr)
+			}
+			delay := rateLimitDelay()
+			log.Printf("Photos API rate limit reached (%s) — waiting %s before retry (attempt %d/%d)...", apiErr.QuotaDescription(), delay, rateLimitAttempts, maxRateLimitRetries)
+			sleep(delay)
 			continue
+		case KindServerError:
+			serverAttempts++
+			if serverAttempts > maxServerRetries {
+				return nil, fmt.Errorf("Photos API kept returning server errors: %w", apiErr)
+			}
+			delay := fastBackoff(serverAttempts)
+			log.Printf("Photos API server error (%s) — retrying in %s (attempt %d/%d)...", apiErr.Status, delay, serverAttempts, maxServerRetries)
+			sleep(delay)
+			continue
+		default:
+			// A missing media item is handled by the caller: labelphotos tries
+			// the next folder's photo as a fallback anchor, and leaves the
+			// label out if no anchor works. Return the API error itself so
+			// the caller can tell a missing anchor apart from any other
+			// failure (see IsInvalidMediaItemID).
+			return nil, apiErr
 		}
-
-		// A missing media item is handled by the caller: labelphotos tries
-		// the next folder's photo as a fallback anchor, and leaves the
-		// label out if no anchor works. Return the API error itself so
-		// the caller can tell a missing anchor apart from any other
-		// failure (see IsInvalidMediaItemID).
-		return nil, response.Error
 	}
 }
 
@@ -203,9 +269,11 @@ type EnrichmentItem struct {
 }
 
 type ErrorDetails struct {
-	Type     string            `json:"type"`
-	Metadata map[string]string `json:"metadata"`
-	Reason   string            `json:"reason"`
+	Type       string            `json:"type"`
+	AtType     string            `json:"@type"`
+	Metadata   map[string]string `json:"metadata"`
+	Reason     string            `json:"reason"`
+	Violations []QuotaViolation  `json:"violations,omitempty"`
 }
 
 type ErrorResponse struct {
