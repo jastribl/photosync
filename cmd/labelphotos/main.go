@@ -154,11 +154,12 @@ func describePlacement(placement labelling.LabelPlacement) {
 // the caller uses it to skip later labels whose whole folder is proven
 // missing. Any other error is inconclusive and records nothing.
 //
-// Logging is one line per label at most: a single "Added label ..." line
-// when the label lands on its first anchor or at the front, a single
-// warning when a fallback anchor is the one that worked, a single error
-// from the caller when the label could not be added at all. Failed
-// attempts are not logged individually.
+// Logging: every anchor miss is logged, with its position in the
+// chain, so a run racing through an album that holds none of the
+// photos is obvious in the log and can be killed quickly — a whole
+// anchor chain can be hundreds of calls. A label that lands logs one
+// "Added label ..." line (or a fallback warning), and a label that
+// could not be added at all is reported once by the caller.
 func addLabelWithFallback(client *photos.Client, albumID string, placement labelling.LabelPlacement, knownMissing map[string]bool) error {
 	if len(placement.Anchors) == 0 {
 		_, err := client.AddTextEnrichmentToAlbum(albumID, nil, placement.Text)
@@ -180,6 +181,7 @@ func addLabelWithFallback(client *photos.Client, albumID string, placement label
 			return nil
 		}
 		if photos.IsInvalidMediaItemID(err) {
+			log.Printf("Not in album: '%s' (anchor %d of %d for label '%s')", anchor.Filename, i+1, len(placement.Anchors), placement.Text)
 			knownMissing[anchor.ID] = true
 		}
 		lastErr = err
