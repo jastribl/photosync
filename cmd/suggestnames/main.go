@@ -31,7 +31,9 @@
 // without prompting. --web starts a local web page instead of
 // prompting in the terminal: it shows each cluster's photos next to
 // the candidate places, and the rename is confirmed from the page
-// (see webui). --dry-run and --yes do not apply with --web.
+// (see webui). --dry-run and --yes do not apply with --web. --web
+// listens on 127.0.0.1:8765 by default (--port to change it), so the
+// URL is the same every run and can be bookmarked.
 //
 // Every real Nearby Search is counted in cache/places-usage.json
 // (gitignored), keyed by month and day, and the page header (or, for
@@ -62,6 +64,7 @@ func main() {
 	dryRun := flag.Bool("dry-run", false, "print suggestions and proposed names without renaming")
 	autoYes := flag.Bool("yes", false, "pick the nearest candidate per cluster and rename without prompting")
 	web := flag.Bool("web", false, "open a local web page to pick places visually instead of prompting in the terminal")
+	port := flag.Int("port", 8765, "local port for the web UI (with --web); the URL is the same every run unless this changes")
 	seedUsage := flag.Int("seed-usage", -1, "set this month's Places API call count to N and exit (start from your Cloud Console total)")
 	timeGap := flag.Duration("time-gap", 45*time.Minute, "photos more than this apart in time start a new cluster")
 	distanceM := flag.Float64("distance-m", 100, "photos more than this far (meters) from the cluster center start a new cluster")
@@ -116,7 +119,7 @@ func main() {
 	if *web {
 		// The web UI is always interactive: --dry-run and --yes do
 		// not apply to it, and the rename happens from the page.
-		if err := webui.Serve(cfg); err != nil {
+		if err := webui.Serve(cfg, *port); err != nil {
 			log.Fatal(err)
 		}
 		return

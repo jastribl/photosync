@@ -15,11 +15,14 @@ import (
 )
 
 // Serve starts the web UI for cfg and blocks until the user stops it
-// with Ctrl-C. It listens on 127.0.0.1 with an OS-assigned port —
-// never 8080, which the Photos OAuth callback uses — prints the URL,
-// and opens it in the browser on macOS (best-effort; elsewhere it
-// just prints the URL).
-func Serve(cfg suggest.Config) error {
+// with Ctrl-C. It listens on 127.0.0.1:port — 8765 by default, so the
+// URL is the same every run and can be bookmarked (never 8080, which
+// the Photos OAuth callback uses) — prints the URL, and opens it in
+// the browser on macOS (best-effort; elsewhere it just prints the
+// URL). If the port is already in use (another copy running, most
+// likely), it says so plainly instead of silently picking another
+// one: use --port to pick a different port.
+func Serve(cfg suggest.Config, port int) error {
 	s, err := NewServer(cfg)
 	if err != nil {
 		return err
@@ -27,9 +30,9 @@ func Serve(cfg suggest.Config) error {
 	// Thumbnails live in a per-run temp dir; delete it on every exit,
 	// including an interrupted run, so nothing lingers afterwards.
 	defer s.Cleanup()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
-		return err
+		return fmt.Errorf("cannot listen on 127.0.0.1:%d (is another suggestnames web UI already running? use --port to pick another): %w", port, err)
 	}
 	url := "http://" + listener.Addr().String()
 	fmt.Printf("Suggestnames web UI running at %s\n", url)

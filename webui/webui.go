@@ -9,9 +9,9 @@
 // ClusterPhotos, ComposeFolderName). The server only adds HTTP, the
 // pick state, the rename, and thumbnails.
 //
-// The server binds 127.0.0.1 on an OS-assigned port (never 8080 — the
-// Photos OAuth callback uses that) and serves only files under the
-// root dir passed on the command line. Thumbnails are converted with
+// The server binds 127.0.0.1:8765 by default (--port to change it;
+// never 8080 — the Photos OAuth callback uses that) and serves only
+// files under the root dir passed on the command line. Thumbnails are converted with
 // macOS `sips` when it exists; without it, JPEG/PNG files are served
 // directly and HEIC files get a placeholder tile, never an error.
 // Videos (.mov/.mp4) are clustered alongside photos — their own
