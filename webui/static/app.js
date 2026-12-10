@@ -181,11 +181,23 @@
     if (detail) detail.scrollTop = 0;
   }
 
-  function showError(msg) {
+  // Errors vanish after 8 seconds, so a stale one never lingers —
+  // except a failed confirm or skip, which stays until the next
+  // render: that failure is the thing the user has to act on, and
+  // a message that disappears before it is read looks like nothing
+  // happened at all. A note is not an error: it reports a rename
+  // that succeeded with its name adjusted, and also stays until
+  // the next render.
+  function showError(msg, sticky) {
     var detail = document.getElementById("detail");
     var p = el("p", "error", msg);
     detail.prepend(p);
-    setTimeout(function () { p.remove(); }, 8000);
+    if (!sticky) setTimeout(function () { p.remove(); }, 8000);
+  }
+
+  function showNote(msg) {
+    var detail = document.getElementById("detail");
+    detail.prepend(el("p", "hint", msg));
   }
 
   function renderDetail(d) {
@@ -210,10 +222,10 @@
       detail.appendChild(el("p", null, "This folder has no photos. Skipped."));
       return;
     }
-    if (d.status === "skipped") {
-      detail.appendChild(el("p", null, "This folder is skipped."));
-      return;
-    }
+    // Skipped folders reopen like pending ones: opening one puts
+    // it back in the queue (the server flips it to pending), so
+    // there is no separate skipped view — the editor below is
+    // how a skipped folder gets worked on again.
     // Renamed folders stay editable: opening one reloads its stops
     // and derives the starting picks from the name it has now, so
     // editing continues from where it left off.
@@ -639,17 +651,27 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: editedName })
     }).then(function (result) {
-      if (result.truncated) {
-        showError("That name was over 255 bytes, so it was shortened to: " + result.newName);
+      // The rename may have adjusted the name — a slash replaced,
+      // or an over-long name shortened. Say so after the next
+      // folder opens: showing it before would be wiped by that
+      // folder's render, which is how the old message never
+      // reached anyone.
+      var note = null;
+      if (result.sanitized) {
+        note = "Folder names can't contain /, so it was saved as: " + result.newName;
+      } else if (result.truncated) {
+        note = "That name was over 255 bytes, so it was shortened to: " + result.newName;
       }
       return loadState().then(function (state) {
         var next = state.folders.find(function (f) { return f.status === "pending"; });
         if (next) return openFolder(next.id);
         document.getElementById("detail").innerHTML = "";
         document.getElementById("detail").appendChild(el("p", "hint", "Renamed to “" + result.newName + "”."));
+      }).then(function () {
+        if (note) showNote(note);
       });
     }).catch(function (err) {
-      showError(err.message);
+      showError(err.message, true);
     });
   }
 
@@ -661,7 +683,7 @@
         document.getElementById("detail").innerHTML = "";
       });
     }).catch(function (err) {
-      showError(err.message);
+      showError(err.message, true);
     });
   }
 

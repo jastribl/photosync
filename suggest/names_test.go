@@ -39,6 +39,9 @@ func TestComposeFolderName(t *testing.T) {
 		{"2026-11-27", []string{"Araf İstanbul", "Topdeck"}, "2026-11-27 - Araf İstanbul, Topdeck"},
 		{"2026-11-27", []string{"Araf İstanbul", "Araf İstanbul", "Topdeck"}, "2026-11-27 - Araf İstanbul, Topdeck"},
 		{"2026-11-27", []string{"  ", "Topdeck"}, "2026-11-27 - Topdeck"},
+		// A slash cannot appear in a folder name, so it becomes
+		// " - " and the place still reads as one segment.
+		{"2026-11-27", []string{"Zübeyir Ocakbaşı/Taksim"}, "2026-11-27 - Zübeyir Ocakbaşı - Taksim"},
 		{"2026-11-27", nil, ""},
 		{"2026-11-27", []string{}, ""},
 	}

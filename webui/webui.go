@@ -546,10 +546,11 @@ type folderDetail struct {
 }
 
 // editable reports whether a folder can still be worked on: pending
-// folders, and renamed ones reopened for more edits. Skipped, no-GPS,
-// and empty folders are finished states.
+// folders, skipped ones (skipping is a pause, not a finish — opening
+// one puts it back to pending), and renamed ones reopened for more
+// edits. No-GPS and empty folders are finished states.
 func (f *folderState) editable() bool {
-	return f.status == statusPending || f.status == statusRenamed || f.status == statusUnchanged
+	return f.status == statusPending || f.status == statusSkipped || f.status == statusRenamed || f.status == statusUnchanged
 }
 
 func (s *Server) handleFolder(w http.ResponseWriter, r *http.Request) {
@@ -569,6 +570,15 @@ func (s *Server) handleFolder(w http.ResponseWriter, r *http.Request) {
 		f.clusters = nil
 		f.picks = nil
 		f.loadErr = ""
+	}
+	if f.status == statusSkipped {
+		// Skipping is a pause, not a finish: reopening a skipped
+		// folder puts it back in the queue so it can be worked on
+		// again, with the picks it already had. It still never
+		// auto-advances into — only pending folders do. The
+		// cached clusters are still valid (the name never
+		// changed), so there is no need to reload or re-search.
+		f.status = statusPending
 	}
 	s.loadFolderLocked(f)
 	writeJSON(w, http.StatusOK, s.detailLocked(f))
@@ -960,6 +970,7 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 	s.loadFolderLocked(f)
 	proposed := s.proposedNameLocked(f)
 	edited := strings.TrimSpace(req.Name)
+	truncated, sanitized := false, false
 	if edited != "" {
 		if edited == f.name && folderDescription(edited) != "" {
 			// Confirming the exact name it already has is a no-op,
@@ -969,15 +980,15 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 			// date with no description is not a no-op — it is
 			// still rejected below as needing at least one place.
 			f.status = statusUnchanged
-			writeJSON(w, http.StatusOK, map[string]any{"renamed": false, "oldName": f.name, "newName": f.name, "truncated": false, "detail": s.detailLocked(f)})
+			writeJSON(w, http.StatusOK, map[string]any{"renamed": false, "oldName": f.name, "newName": f.name, "truncated": false, "sanitized": false, "detail": s.detailLocked(f)})
 			return
 		}
-		capped, err := capEditedName(f.date, edited)
+		capped, trunc, san, err := capEditedName(f.date, edited)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		proposed = capped
+		proposed, truncated, sanitized = capped, trunc, san
 	}
 	if proposed == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no picks yet — pick a place for at least one cluster, or skip the folder"})
@@ -985,7 +996,7 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 	if proposed == f.name {
 		f.status = statusUnchanged
-		writeJSON(w, http.StatusOK, map[string]any{"renamed": false, "oldName": f.name, "newName": f.name, "truncated": false, "detail": s.detailLocked(f)})
+		writeJSON(w, http.StatusOK, map[string]any{"renamed": false, "oldName": f.name, "newName": f.name, "truncated": false, "sanitized": false, "detail": s.detailLocked(f)})
 		return
 	}
 	oldPath := filepath.Join(s.rootDir, f.name)
@@ -1001,7 +1012,8 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 		"renamed":   true,
 		"oldName":   oldName,
 		"newName":   proposed,
-		"truncated": edited != "" && proposed != edited,
+		"truncated": truncated,
+		"sanitized": sanitized,
 		"detail":    s.detailLocked(f),
 	})
 }
@@ -1012,17 +1024,20 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 // rest of the workflow relies on. The description part is run back
 // through ComposeFolderName, so an over-long edit drops trailing
 // places and truncates at a UTF-8 rune boundary, exactly as a picked
-// name would be capped.
-func capEditedName(date, edited string) (string, error) {
+// name would be capped, and a slash in it is replaced with " - ".
+// It reports whether the name was shortened by the cap (truncated)
+// or had a slash replaced (sanitized), so the UI can say what
+// changed instead of renaming to something else silently.
+func capEditedName(date, edited string) (string, bool, bool, error) {
 	gotDate, ok := suggest.ParseFolderDate(edited)
 	if !ok || gotDate != date {
-		return "", fmt.Errorf("the name must start with %s", date)
+		return "", false, false, fmt.Errorf("the name must start with %s", date)
 	}
 	rest := strings.TrimSpace(strings.TrimPrefix(edited, date))
 	rest = strings.TrimPrefix(rest, "-")
 	rest = strings.TrimSpace(rest)
 	if rest == "" {
-		return "", fmt.Errorf("the name needs at least one place after %s", date)
+		return "", false, false, fmt.Errorf("the name needs at least one place after %s", date)
 	}
 	parts := strings.Split(rest, ",")
 	for i := range parts {
@@ -1030,9 +1045,9 @@ func capEditedName(date, edited string) (string, error) {
 	}
 	name := suggest.ComposeFolderName(date, parts)
 	if name == "" {
-		return "", fmt.Errorf("the name needs at least one place after %s", date)
+		return "", false, false, fmt.Errorf("the name needs at least one place after %s", date)
 	}
-	return name, nil
+	return name, len(edited) > suggest.MaxFolderNameBytes, strings.Contains(edited, "/"), nil
 }
 
 func (s *Server) handleSkip(w http.ResponseWriter, r *http.Request) {

@@ -453,6 +453,70 @@ func TestConfirmEditedNameValidatesDateAndCaps(t *testing.T) {
 	}
 }
 
+func TestConfirmEditedNameReplacesSlash(t *testing.T) {
+	root, places := fixtureRoot(t)
+	s := newTestServer(t, root, places)
+	if status, _ := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"place","placeIndex":0}`); status != http.StatusOK {
+		t.Fatalf("pick status = %d", status)
+	}
+	// A slash cannot appear in a folder name at all — on macOS it
+	// is the path separator, so the rename used to fail as if the
+	// name were a subdirectory that does not exist. It is now
+	// replaced with " - ", the rename succeeds, and the response
+	// says so (without also claiming the name was shortened).
+	status, body := postJSON(t, s, "/api/folders/2026-11-27/confirm", `{"name":"2026-11-27 - Zübeyir Ocakbaşı/Taksim"}`)
+	if status != http.StatusOK {
+		t.Fatalf("confirm status = %d: %v", status, body)
+	}
+	if body["sanitized"] != true {
+		t.Errorf("sanitized = %v, want true", body["sanitized"])
+	}
+	if body["truncated"] != false {
+		t.Errorf("truncated = %v, want false — the name fits, only the slash changed", body["truncated"])
+	}
+	if body["newName"] != "2026-11-27 - Zübeyir Ocakbaşı - Taksim" {
+		t.Errorf("newName = %v, want the slash replaced with \" - \"", body["newName"])
+	}
+	if _, err := os.Stat(filepath.Join(root, "2026-11-27 - Zübeyir Ocakbaşı - Taksim")); err != nil {
+		t.Errorf("renamed folder missing on disk: %v", err)
+	}
+}
+
+func TestReopenSkippedFolder(t *testing.T) {
+	root, places := fixtureRoot(t)
+	s := newTestServer(t, root, places)
+	// Open the folder, then skip it: it leaves the queue.
+	if status, _ := getJSON(t, s, "/api/folders/2026-11-27"); status != http.StatusOK {
+		t.Fatalf("open status = %d", status)
+	}
+	if status, _ := postJSON(t, s, "/api/folders/2026-11-27/skip", `{}`); status != http.StatusOK {
+		t.Fatalf("skip status = %d", status)
+	}
+	status, body := getJSON(t, s, "/api/state")
+	if body["folders"].([]any)[0].(map[string]any)["status"] != "skipped" {
+		t.Fatalf("folder status = %v, want skipped", body["folders"])
+	}
+	// Reopening puts it back to pending, with its cached clusters
+	// still there — no fresh Places search — and it can be renamed.
+	callsBeforeReopen := places.calls
+	status, body = getJSON(t, s, "/api/folders/2026-11-27")
+	if status != http.StatusOK {
+		t.Fatalf("reopen status = %d: %v", status, body)
+	}
+	if body["status"] != "pending" {
+		t.Errorf("status = %v, want pending", body["status"])
+	}
+	if n := countPhotos(body); n != 3 {
+		t.Errorf("photos = %d, want 3", n)
+	}
+	if places.calls != callsBeforeReopen {
+		t.Errorf("calls = %d, want %d — reopening a skipped folder reuses its cached clusters", places.calls, callsBeforeReopen)
+	}
+	if status, body := postJSON(t, s, "/api/folders/2026-11-27/confirm", `{"name":"2026-11-27 - Stub Restaurant"}`); status != http.StatusOK || body["renamed"] != true {
+		t.Fatalf("confirm after reopen = %d %v", status, body)
+	}
+}
+
 func TestNoGPSFolder(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)

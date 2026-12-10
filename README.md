@@ -139,7 +139,10 @@ After all clusters it shows the proposed folder name in an editable
 field — fix a typo, add a place the search missed, drop one you don't
 want — and the confirm button renames with the edited text. The edited
 name must keep the folder's date prefix, and the 255-byte cap is
-re-applied (an over-long edit is shortened, and the page says so).
+re-applied (an over-long edit is shortened, and the page says so). A
+/ in a name is replaced with " - " — the only character a folder
+name can't contain, since on macOS it is the path separator — and
+the page says so too.
 Confirming a rename moves to the next folder, scrolled back to the
 top. Places is only called for folders you actually open, one call per
 cluster, and `--dry-run` / `--yes` do not apply with `--web`. The
@@ -163,7 +166,10 @@ split on `", "`, mapped to the stops in order), so you can keep
 editing it — and confirming renames it again from the name it has
 now. Text fields never trim while you type: a trailing space stays
 until the field loses focus, when it is trimmed, and the server
-trims the stored name on submit.
+trims the stored name on submit. A skipped folder stays in the list
+and stays clickable too: opening it puts it back to pending with
+its picks kept — skipping only keeps it out of the automatic move
+to the next folder, it never locks the folder.
 
 Thumbnails: Chrome cannot display HEIC, so on macOS the server
 converts HEICs (and large JPEGs) to 800 px JPEG thumbnails with the
