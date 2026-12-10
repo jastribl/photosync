@@ -103,6 +103,8 @@ function render() {
   if (state.albumDone) {
     $('album-status').textContent = `Album picked: ${state.albumCount} photo${state.albumCount === 1 ? '' : 's'}.`;
   }
+  // Once an album is picked the button is for picking another one.
+  $('album-start').textContent = state.albumDone ? 'Re-pick the album' : 'Pick the album';
   $('album-picker').hidden = !state.albumPicker || state.albumDone;
   if (state.albumPicker) $('album-link').href = state.albumPicker;
   if (state.albumDone) setInputValue($('album-name'), state.albumName || '');
@@ -611,8 +613,11 @@ async function copySelected() {
 // own new tab, in list order — so each can be added to the album
 // from there. The opens happen synchronously inside this click, so
 // Chrome treats them as user-initiated (the same as opening a whole
-// bookmark folder); an open that returns null was blocked by the
-// pop-up blocker, and the hint says to allow pop-ups for this page.
+// bookmark folder). A null return means the pop-up blocker stopped
+// that tab, and the hint says to allow pop-ups for this page — but
+// only a null return counts: window.open with 'noopener' returns null
+// even when the tab opens, so the opener is severed afterwards
+// instead (win.opener = null), which keeps the count truthful.
 // More than 20 at once asks first — that many heavy Photos tabs at
 // once is usually a mistake. The last tab opened ends up in front.
 function openSelected() {
@@ -621,7 +626,9 @@ function openSelected() {
   if (items.length > 20 && !window.confirm(`Open ${items.length} photos in new tabs?`)) return;
   let blocked = 0;
   for (const item of items) {
-    if (!window.open(photosURL(item), '_blank', 'noopener')) blocked++;
+    const win = window.open(photosURL(item), '_blank');
+    if (!win) blocked++;
+    else win.opener = null;
   }
   const hint = $('tabs-blocked');
   hint.hidden = blocked === 0;
