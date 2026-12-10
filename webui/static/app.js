@@ -338,11 +338,14 @@
         if (cand.id) {
           // The address is hidden to keep the list clean; the Maps
           // link is how a place is checked instead. It is built
-          // from the place ID the search already returned, so it
-          // costs no extra API call. It sits beside the button,
-          // not inside it, so clicking it never picks the place.
+          // from the place ID and name the search already returned,
+          // so it costs no extra API call. The name has to be there
+          // as the query: Google requires query on every search URL,
+          // and a place ID on its own does not load. It sits beside
+          // the button, not inside it, so clicking it never picks
+          // the place.
           var link = document.createElement("a");
-          link.href = "https://www.google.com/maps/search/?api=1&query_place_id=" + encodeURIComponent(cand.id);
+          link.href = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(cand.name) + "&query_place_id=" + encodeURIComponent(cand.id);
           link.target = "_blank";
           link.rel = "noopener";
           link.className = "maps-link";

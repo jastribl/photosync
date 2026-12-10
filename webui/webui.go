@@ -162,9 +162,12 @@ type photoView struct {
 
 type placeView struct {
 	// ID is the Places place ID. The page builds the Google Maps
-	// link from it (maps/search/?api=1&query_place_id=...), so
-	// opening a place's listing costs no extra API call — the ID
-	// already comes back in the Nearby Search response.
+	// link from it and the name
+	// (maps/search/?api=1&query=<name>&query_place_id=<id>), so
+	// opening a place's listing costs no extra API call — both
+	// already come back in the Nearby Search response. The name
+	// has to be there as the query: Google requires query on every
+	// search URL, and a place ID on its own does not load.
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Type      string `json:"type"`
