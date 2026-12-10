@@ -52,7 +52,7 @@ func ClusterPhotos(photos []Photo, timeGap time.Duration, distanceM float64) []C
 		last := &clusters[len(clusters)-1]
 		prev := last.Photos[len(last.Photos)-1]
 		centerLat, centerLong := clusterCenter(last.Photos)
-		if p.Taken.Sub(prev.Taken) > timeGap || haversineM(p.Lat, p.Long, centerLat, centerLong) > distanceM {
+		if p.Taken.Sub(prev.Taken) > timeGap || HaversineM(p.Lat, p.Long, centerLat, centerLong) > distanceM {
 			clusters = append(clusters, Cluster{Photos: []Photo{p}, Start: p.Taken, End: p.Taken})
 			continue
 		}
@@ -87,9 +87,9 @@ func median(values []float64) float64 {
 	return (sorted[n/2-1] + sorted[n/2]) / 2
 }
 
-// haversineM returns the great-circle distance between two points in
+// HaversineM returns the great-circle distance between two points in
 // meters.
-func haversineM(lat1, lng1, lat2, lng2 float64) float64 {
+func HaversineM(lat1, lng1, lat2, lng2 float64) float64 {
 	const earthRadiusM = 6371000
 	toRad := func(d float64) float64 { return d * math.Pi / 180 }
 	dLat := toRad(lat2 - lat1)

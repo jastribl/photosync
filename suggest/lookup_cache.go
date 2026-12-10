@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 )
@@ -87,12 +86,11 @@ func (c *cachingClient) loadLocked() {
 	}
 }
 
-// saveLocked writes the entries atomically (temp file in the same
-// directory, then rename, so a crash mid-write never leaves a
-// half-written file) and drops expired entries on the way out, so
-// the file does not grow with lookups that can never be served
-// again. A save failure is returned, but the caller ignores it: a
-// lost save just means the next run fetches again.
+// saveLocked writes the entries atomically (see atomicWrite) and
+// drops expired entries on the way out, so the file does not grow
+// with lookups that can never be served again. A save failure is
+// returned, but the caller ignores it: a lost save just means the
+// next run fetches again.
 func (c *cachingClient) saveLocked() error {
 	now := time.Now()
 	kept := make(map[string]lookupEntry, len(c.entries))
@@ -107,25 +105,7 @@ func (c *cachingClient) saveLocked() error {
 		return err
 	}
 	data = append(data, '\n')
-	dir := filepath.Dir(c.path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".places-lookups-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	return os.Rename(tmpName, c.path)
+	return atomicWrite(c.path, data, ".places-lookups-*.tmp")
 }
 
 func (c *cachingClient) SearchNearby(ctx context.Context, lat, lng, radiusM float64, maxResults int) ([]Place, error) {

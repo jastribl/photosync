@@ -1,10 +1,12 @@
 // Command suggestnames proposes names for sortlocal's date folders from
 // the places near where each day's photos were taken, and renames the
-// folders with the confirmed picks.
+// folders with the confirmed picks. It is a local web app: it serves a
+// page in the browser where each cluster's photos sit next to the
+// candidate places, and the rename is confirmed from the page.
 //
 // Usage:
 //
-//	go run cmd/suggestnames/main.go [flags] <root dir>
+//	suggestnames [flags] <root dir>
 //
 // The root dir holds YYYY-MM-DD folders (as sortlocal produces them).
 // Folders already named "YYYY-MM-DD - <description>" are handled the
@@ -22,25 +24,21 @@
 // and a single over-long place is truncated at a UTF-8 rune boundary,
 // so the rename can never fail on length.
 //
+// The server listens on 127.0.0.1:8765 by default (--port to change
+// it), so the URL is the same every run and can be bookmarked.
+//
 // The Places API needs an API key: pass --api-key, set
 // GOOGLE_PLACES_API_KEY, or put "places-api-key" in config/config.json
 // (see config/example-config.json). --stub answers with canned places
-// and no network, for offline testing. --dry-run prints suggestions and
-// proposed names without renaming (it still calls Places unless
-// --stub). --yes picks the nearest candidate per cluster and renames
-// without prompting. --web starts a local web page instead of
-// prompting in the terminal: it shows each cluster's photos next to
-// the candidate places, and the rename is confirmed from the page
-// (see webui). --dry-run and --yes do not apply with --web. --web
-// listens on 127.0.0.1:8765 by default (--port to change it), so the
-// URL is the same every run and can be bookmarked.
+// and no network, for offline testing.
 //
 // Every real Nearby Search is counted in cache/places-usage.json
-// (gitignored), keyed by month and day, and the page header (or, for
-// the CLI, the closing line) shows the month's total against the
-// 5,000-call free tier. --seed-usage N sets this month's count to N
-// and exits — use it once to start from the total read out of the
-// Cloud Console, instead of from zero.
+// (gitignored), keyed by month and day, and the page header shows the
+// month's total against the 5,000-call free tier. --seed-usage N sets
+// this month's count to N and exits — use it once to start from the
+// total read out of the Cloud Console, instead of from zero, or any
+// time the tally needs correcting (for example if the tally file was
+// deleted, or calls were made outside this tool).
 package main
 
 import (
@@ -61,10 +59,7 @@ func main() {
 
 	apiKey := flag.String("api-key", "", "Google Places API key (or set GOOGLE_PLACES_API_KEY)")
 	stub := flag.Bool("stub", false, "use canned places with no network calls")
-	dryRun := flag.Bool("dry-run", false, "print suggestions and proposed names without renaming")
-	autoYes := flag.Bool("yes", false, "pick the nearest candidate per cluster and rename without prompting")
-	web := flag.Bool("web", false, "open a local web page to pick places visually instead of prompting in the terminal")
-	port := flag.Int("port", 8765, "local port for the web UI (with --web); the URL is the same every run unless this changes")
+	port := flag.Int("port", 8765, "local port for the web UI; the URL is the same every run unless this changes")
 	seedUsage := flag.Int("seed-usage", -1, "set this month's Places API call count to N and exit (start from your Cloud Console total)")
 	timeGap := flag.Duration("time-gap", 45*time.Minute, "photos more than this apart in time start a new cluster")
 	distanceM := flag.Float64("distance-m", 100, "photos more than this far (meters) from the cluster center start a new cluster")
@@ -113,24 +108,12 @@ func main() {
 		TimeGap:   *timeGap,
 		DistanceM: *distanceM,
 		RadiusM:   *radiusM,
-		DryRun:    *dryRun,
-		AutoYes:   *autoYes,
 		Places:    client,
 		UsagePath: suggest.DefaultUsagePath,
 	}
-	if *web {
-		// The web UI is always interactive: --dry-run and --yes do
-		// not apply to it, and the rename happens from the page.
-		if err := webui.Serve(cfg, *port); err != nil {
-			log.Fatal(err)
-		}
-		return
-	}
-	if _, err := suggest.Run(cfg, os.Stdin, os.Stdout); err != nil {
+	if err := webui.Serve(cfg, *port); err != nil {
 		log.Fatal(err)
 	}
-	usage := suggest.LoadUsage(cfg.UsagePath)
-	fmt.Printf("Places API usage this month: %d / %d\n", usage.MonthCount(time.Now()), suggest.MonthlyFreeTierCalls)
 }
 
 // resolveAPIKey finds the Places API key in priority order: the

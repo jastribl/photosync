@@ -275,7 +275,7 @@ func TestStubClient(t *testing.T) {
 		t.Errorf("stub places = %v", places)
 	}
 	for _, p := range places {
-		if d := haversineM(41.0082, 28.9784, p.Lat, p.Long); d > 500 {
+		if d := HaversineM(41.0082, 28.9784, p.Lat, p.Long); d > 500 {
 			t.Errorf("stub place %q is %v m from the centroid, want it nearby", p.Name, d)
 		}
 	}

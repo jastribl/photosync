@@ -107,11 +107,11 @@ func TestInheritGPSNone(t *testing.T) {
 
 func TestHaversineM(t *testing.T) {
 	// ~111 m per 0.001 degrees of latitude.
-	d := haversineM(41.0082, 28.9784, 41.0092, 28.9784)
+	d := HaversineM(41.0082, 28.9784, 41.0092, 28.9784)
 	if d < 100 || d > 125 {
 		t.Errorf("haversine = %v m, want ~111 m", d)
 	}
-	if got := haversineM(41.0082, 28.9784, 41.0082, 28.9784); got != 0 {
+	if got := HaversineM(41.0082, 28.9784, 41.0082, 28.9784); got != 0 {
 		t.Errorf("haversine of a point with itself = %v, want 0", got)
 	}
 }

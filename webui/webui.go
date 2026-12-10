@@ -1,11 +1,11 @@
 // Package webui is the visual mode for suggestnames: a local web app
-// that walks through the same folder-naming flow as the CLI, but shows
-// each cluster's photos next to the candidate places so the pick can be
-// made by looking instead of by filename.
+// that walks through the folder-naming flow, showing each cluster's
+// photos next to the candidate places so the pick can be made by
+// looking instead of by filename.
 //
 // It is deliberately a thin layer over the suggest package: folders are
-// listed, photos loaded and clustered, and names composed with the same
-// functions the CLI uses (LoadPhotos, InheritGPS, HasAnyGPS,
+// listed, photos loaded and clustered, and names composed with the
+// shared suggest functions (LoadPhotos, InheritGPS, HasAnyGPS,
 // ClusterPhotos, ComposeFolderName). The server only adds HTTP, the
 // pick state, the rename, and thumbnails.
 //
@@ -31,7 +31,6 @@ import (
 	"fmt"
 	"html"
 	"log"
-	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -753,7 +752,7 @@ func (s *Server) searchClusterLocked(view *clusterView, count int) {
 			ID:        place.ID,
 			Name:      place.Name,
 			Type:      kind,
-			DistanceM: int(haversineM(view.CenterLat, view.CenterLong, place.Lat, place.Long) + 0.5),
+			DistanceM: int(suggest.HaversineM(view.CenterLat, view.CenterLong, place.Lat, place.Long) + 0.5),
 			Address:   place.Address,
 		})
 	}
@@ -1128,19 +1127,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(v)
-}
-
-// haversineM returns the great-circle distance between two points in
-// meters. (Same formula as suggest's, kept local so the candidate
-// distances can be computed here without exporting it there.)
-func haversineM(lat1, lng1, lat2, lng2 float64) float64 {
-	const earthRadiusM = 6371000
-	toRad := func(d float64) float64 { return d * math.Pi / 180 }
-	dLat := toRad(lat2 - lat1)
-	dLng := toRad(lng2 - lng1)
-	a := math.Sin(dLat/2)*math.Sin(dLat/2) +
-		math.Cos(toRad(lat1))*math.Cos(toRad(lat2))*math.Sin(dLng/2)*math.Sin(dLng/2)
-	return 2 * earthRadiusM * math.Asin(math.Sqrt(a))
 }
 
 // thumbSize is the thumbnail's longest side in pixels; largeSize is

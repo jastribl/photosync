@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 )
@@ -64,8 +63,8 @@ func LoadUsage(path string) Usage {
 	return u
 }
 
-// save writes the tally atomically: temp file in the same directory,
-// then rename, so a crash mid-write never leaves a half-written file.
+// save writes the tally atomically (see atomicWrite), so a crash
+// mid-write never leaves a half-written file.
 func (u Usage) save(path string) error {
 	u.ensureMaps()
 	data, err := json.MarshalIndent(u, "", "  ")
@@ -73,25 +72,7 @@ func (u Usage) save(path string) error {
 		return err
 	}
 	data = append(data, '\n')
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".places-usage-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	return os.Rename(tmpName, path)
+	return atomicWrite(path, data, ".places-usage-*.tmp")
 }
 
 // MonthCount returns the calls recorded for t's calendar month.

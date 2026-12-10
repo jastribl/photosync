@@ -57,45 +57,47 @@ API calls and nothing is probed.
 ## Suggest folder names
 After `sortlocal` sorts photos into `YYYY-MM-DD` folders, `suggestnames`
 proposes a name for each folder from the places near where that day's
-photos were taken:
+photos were taken. It is a local web app — run it, open the page, and
+pick places next to the photos:
 
 ```
-go run cmd/suggestnames/main.go [--stub] [--dry-run] [--yes] /path/to/date/folders
+./bin/suggestnames /path/to/date/folders
 ```
+
+(or `go run cmd/suggestnames/main.go /path/to/date/folders`).
+
+Options:
+
+- `--port 8765` — the page is served at http://127.0.0.1:8765 by default, so the URL is the same every run and can be bookmarked. Never 8080 — the Photos OAuth callback uses that.
+- `--stub` — canned places with no network, for offline testing.
+- `--api-key KEY` — Google Places API key; also read from `GOOGLE_PLACES_API_KEY` or `"places-api-key"` in `config/config.json` (see `config/example-config.json`).
+- `--time-gap 45m` / `--distance-m 100` — clustering knobs: a new stop starts when a photo is more than 45 minutes after the previous one or more than 100 m from the cluster center.
+- `--radius-m 200` — Places search radius in meters around each stop.
+- `--seed-usage N` — set this month's Places API call count to N and exit (see Cost below).
 
 Per folder it groups photos into clusters — photos near each other in
-space and time are one stop (new cluster when a photo is >45 min after
-the previous one, `--time-gap`, or >100 m from the cluster center,
-`--distance-m`) — then makes one Google Places Nearby Search per
-cluster (`--radius-m` default 200 m, 5 results, nearest first). You pick
-from a numbered shortlist per cluster (or type a name, or 0 to skip),
-and the proposed name is `YYYY-MM-DD - <picked names joined with ", ">`
-— one pick per cluster, in chronological order; it prompts once to
-confirm the rename. The name is capped at 255 bytes (the macOS APFS
+space and time are one stop — then makes one Google Places Nearby Search per
+cluster (5 results, nearest first). The proposed name is
+`YYYY-MM-DD - <picked names joined with ", ">` — one pick per cluster,
+in chronological order. The name is capped at 255 bytes (the macOS APFS
 limit for a folder name): trailing places are dropped until it fits,
 and a single over-long place is truncated at a UTF-8 rune boundary,
 so the rename can never fail on length. Photos with no GPS inherit the
 nearest photo in time in the same folder; a folder with no GPS at all
 is skipped.
 
-The Places key resolves `--api-key` → `GOOGLE_PLACES_API_KEY` →
-`"places-api-key"` in `config/config.json` (see
-`config/example-config.json`). `--stub` answers with canned places and
-no network, for offline testing. `--dry-run` prints proposals without
-renaming. `--yes` picks the nearest candidate per cluster and renames
-without prompting.
-
 Cost: a 2-month batch is roughly 30 days × ~5 clusters ≈ 150 calls,
 about 3% of the 5,000/month free Pro tier — effectively $0. Every real
 Nearby Search is counted in `cache/places-usage.json` (gitignored),
-keyed by month and day: the web page header shows the month's total
+keyed by month and day: the page header shows the month's total
 against the 5,000-call tier (with a warning past 80%), plus calls
-today and a "counting since" note, and the CLI prints the month-to-date
-total when it finishes. `--stub` never counts. To start from the real
-total instead of zero, run once: `suggestnames --seed-usage N` with N
+today and a "counting since" note. `--stub` never counts. To start from the real
+total instead of zero, run once: `./bin/suggestnames --seed-usage N` with N
 from the Cloud Console (154 for December 2026); seeding overwrites the
 month, never adds, and a new month starts a fresh key while older
-months stay stored. The console daily quota is the hard stop — there
+months stay stored. Run it again any time the tally needs correcting —
+for example if the tally file is ever deleted, or if calls were made
+outside this tool. The console daily quota is the hard stop — there
 is no local cap — and a quota failure reads as "daily quota reached,
 resets at midnight Pacific" instead of the raw error. Live-tested Nov
 2026 against the real API without billing enabled (Istanbul and SF
@@ -108,18 +110,7 @@ Nov 26, 2026 on real iPhone HEICs downloaded from a shared album: all
 71 HEICs yielded GPS + EXIF dates on this Linux box, so no `mdls`
 fallback is needed for them.
 
-## Suggest folder names — web mode
-The terminal prompts are hard to use blind: you can't see the photos
-while picking places. `--web` runs the same flow in a browser page
-instead:
-
-```
-go run cmd/suggestnames/main.go --web [--stub] /path/to/date/folders
-```
-
-It starts a local server on 127.0.0.1:8765 by default (--port to
-change it; never 8080 — the Photos OAuth callback uses that), prints
-the URL, and opens it in the browser on macOS. The page lists the folders with progress;
+The page lists the folders with progress;
 per folder it shows each cluster's photos as thumbnails next to the
 candidate shortlist (name, type, distance — the type is shown
 so a cafe, a restaurant, and a trailhead are easy to tell apart;
@@ -150,8 +141,7 @@ Confirming a rename moves to the next folder, scrolled back to the
 top. When every folder is done, a popup shows the totals — dismissed
 with its button, the ×, a click outside it, or Esc — so finishing is
 unmistakable. Places is only called for folders you actually open, one call per
-cluster (two stops at the same spot share one cached lookup), and
-`--dry-run` / `--yes` do not apply with `--web`. The
+cluster (two stops at the same spot share one cached lookup). The
 header shows Places API usage for the month against the 5,000-call
 free tier in one compact row at the right of the progress line, with
 today's count and a "since" note, updating live as stops are searched
