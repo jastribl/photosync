@@ -296,7 +296,34 @@ function closeLightbox() {
   document.removeEventListener('keydown', lightboxKeys);
 }
 
+// openPickerTab opens the Picker tab synchronously inside the click
+// handler, so the browser treats it as part of the gesture. The
+// session is created by a fetch that follows, and by the time it
+// returns the gesture is gone — window.open then gets blocked — so
+// the tab is opened blank first and navigated once the Picker URL
+// arrives. Returns the tab, or null if the popup blocker stopped it,
+// in which case the page falls back to a link.
+function openPickerTab() {
+  try {
+    return window.open('', '_blank');
+  } catch {
+    return null;
+  }
+}
+
+// navigatePickerTab sends an opened tab to the Picker URL, or shows
+// the fallback link when no tab could be opened.
+function navigatePickerTab(tab, pickerUri, linkEl, pickerEl) {
+  if (tab) {
+    tab.location.href = pickerUri;
+  } else {
+    linkEl.href = pickerUri;
+    pickerEl.hidden = false;
+  }
+}
+
 async function startAlbum() {
+  const tab = openPickerTab();
   const name = $('album-name').value.trim();
   $('album-start').disabled = true;
   const res = await fetch('/api/album/start', {
@@ -306,12 +333,12 @@ async function startAlbum() {
   });
   $('album-start').disabled = false;
   if (!res.ok) {
+    if (tab) tab.close();
     $('album-status').textContent = 'Could not start the Picker: ' + (await res.text());
     return;
   }
   const data = await res.json();
-  $('album-link').href = data.pickerUri;
-  $('album-picker').hidden = false;
+  navigatePickerTab(tab, data.pickerUri, $('album-link'), $('album-picker'));
   startPolling(pollAlbum, $('album-status'), 'Picker open — search for the album, select its photos, then tap Done.');
 }
 
@@ -327,18 +354,19 @@ async function pollAlbum() {
 }
 
 async function startPictures() {
+  const tab = openPickerTab();
   $('pictures-start').disabled = true;
   $('pictures-add').disabled = true;
   const res = await fetch('/api/pictures/start', { method: 'POST' });
   $('pictures-start').disabled = false;
   $('pictures-add').disabled = false;
   if (!res.ok) {
+    if (tab) tab.close();
     $('pictures-status').textContent = 'Could not start the Picker: ' + (await res.text());
     return;
   }
   const data = await res.json();
-  $('pictures-link').href = data.pickerUri;
-  $('pictures-picker').hidden = false;
+  navigatePickerTab(tab, data.pickerUri, $('pictures-link'), $('pictures-picker'));
   $('pictures-more').hidden = true;
   startPolling(pollPictures, $('pictures-status'), 'Picker open — select the pictures to compare, then tap Done.');
 }
@@ -360,16 +388,17 @@ async function finishPictures() {
 }
 
 async function refreshAlbum() {
+  const tab = openPickerTab();
   $('refresh-album').disabled = true;
   const res = await fetch('/api/album/refresh', { method: 'POST' });
   if (!res.ok) {
+    if (tab) tab.close();
     $('refresh-album').disabled = false;
     $('refresh-status').textContent = 'Could not start the Picker: ' + (await res.text());
     return;
   }
   const data = await res.json();
-  $('refresh-link').href = data.pickerUri;
-  $('refresh-picker').hidden = false;
+  navigatePickerTab(tab, data.pickerUri, $('refresh-link'), $('refresh-picker'));
   startPolling(pollRefresh, $('refresh-status'), 'Picker open — re-pick the album, then tap Done. Your pictures stay as they are.');
 }
 
