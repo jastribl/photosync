@@ -22,11 +22,14 @@
 // Thumbnails are proxied through this server (/api/thumb): a Picker
 // base URL needs an Authorization header to download, which a plain
 // <img> cannot send, so handing the base URL to the page shows broken
-// images. The server fetches the sized JPEG (=w400, which also
-// converts HEIC) with the user's token and streams it to the page.
-// The sessions are deliberately not deleted after the fetch — deleting
-// a session revokes access to its picked items' base URLs, which the
-// thumbnails need while the page is open.
+// images. The server fetches the sized JPEG (=w400 by default, which
+// also converts HEIC) with the user's token and streams it to the
+// page; the lightbox asks for a wider one (=w1600) through the same
+// endpoint. Videos go through /api/video the same way, fetching the
+// video bytes (=dv) with the token and forwarding the browser's Range
+// header so seeking works. The sessions are deliberately not deleted
+// after the fetch — deleting a session revokes access to its picked
+// items' base URLs, which the thumbnails need while the page is open.
 //
 // The Picker cannot pre-fill a selection: PickingConfig holds only
 // maxItemCount, so every pick starts empty. Editing a selection is
@@ -48,6 +51,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -86,11 +90,11 @@ type pickState struct {
 	items      []*photos.MediaItem
 }
 
-// thumbRef is what the thumbnail proxy needs for one picked item: the
+// mediaRef is what the media proxy needs for one picked item: the
 // base URL to fetch, and the session it came from (kept for the day
 // the proxy needs it; the fetch itself only needs the base URL and
-// the user's token).
-type thumbRef struct {
+// the user's token). It covers photos and videos alike.
+type mediaRef struct {
 	baseURL   string
 	sessionID string
 }
@@ -100,10 +104,10 @@ type thumbRef struct {
 type Server struct {
 	client *photos.Client
 	mux    *http.ServeMux
-	// fetchThumb fetches a thumbnail URL with the user's token. It is
-	// a field so tests can stub it; in production it is the client's
-	// authenticated GET.
-	fetchThumb func(url string) (*http.Response, error)
+	// fetchMedia fetches a media URL with the user's token. It is a
+	// field so tests can stub it; in production it is the client's
+	// authenticated request.
+	fetchMedia func(req *http.Request) (*http.Response, error)
 
 	mu               sync.Mutex
 	albumName        string
@@ -113,15 +117,15 @@ type Server struct {
 	picturesFinished bool
 	excludeFrom      string
 	excludeTo        string
-	thumbs           map[string]thumbRef
+	media            map[string]mediaRef
 }
 
 // NewServer builds the web UI around an already-authenticated Photos
 // client.
 func NewServer(client *photos.Client) *Server {
-	s := &Server{client: client, mux: http.NewServeMux(), thumbs: map[string]thumbRef{}}
-	s.fetchThumb = func(url string) (*http.Response, error) {
-		return client.GetWithAuth(url)
+	s := &Server{client: client, mux: http.NewServeMux(), media: map[string]mediaRef{}}
+	s.fetchMedia = func(req *http.Request) (*http.Response, error) {
+		return client.DoWithAuth(req)
 	}
 	s.routes()
 	return s
@@ -136,6 +140,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /style.css", s.handleCSS)
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("GET /api/thumb", s.handleThumb)
+	s.mux.HandleFunc("GET /api/video", s.handleVideo)
 	s.mux.HandleFunc("POST /api/album/start", s.handleAlbumStart)
 	s.mux.HandleFunc("GET /api/album/status", s.handleAlbumStatus)
 	s.mux.HandleFunc("POST /api/album/refresh", s.handleAlbumRefresh)
@@ -163,11 +168,15 @@ func (s *Server) handleCSS(w http.ResponseWriter, r *http.Request) {
 	w.Write(styleCSS)
 }
 
-// itemJSON is one photo in the diff, as the page shows it.
+// itemJSON is one photo in the diff, as the page shows it. Thumb is
+// the list thumbnail, Full the wider lightbox image, Video the
+// playable video — only the ones that apply to the item are set.
 type itemJSON struct {
 	Filename string `json:"filename"`
 	Taken    string `json:"taken"`
 	Thumb    string `json:"thumb"`
+	Full     string `json:"full"`
+	Video    string `json:"video"`
 	IsVideo  bool   `json:"isVideo"`
 }
 
@@ -205,11 +214,31 @@ func thumbURL(item *photos.MediaItem) string {
 	return "/api/thumb?item=" + url.QueryEscape(item.ID)
 }
 
+// fullURL is the lightbox image for a picked photo: the same proxy at
+// 1600px wide, which also converts HEIC to JPEG.
+func fullURL(item *photos.MediaItem) string {
+	if item.BaseURL == "" || strings.HasPrefix(item.MimeType, "video/") {
+		return ""
+	}
+	return "/api/thumb?item=" + url.QueryEscape(item.ID) + "&w=1600"
+}
+
+// videoURL is the playable video for a picked video: the video proxy,
+// which fetches the video bytes with the user's token.
+func videoURL(item *photos.MediaItem) string {
+	if item.BaseURL == "" || !strings.HasPrefix(item.MimeType, "video/") {
+		return ""
+	}
+	return "/api/video?item=" + url.QueryEscape(item.ID)
+}
+
 func toItemJSON(item *photos.MediaItem) itemJSON {
 	return itemJSON{
 		Filename: item.Filename,
 		Taken:    item.MediaMetadata.CreationTime,
 		Thumb:    thumbURL(item),
+		Full:     fullURL(item),
+		Video:    videoURL(item),
 		IsVideo:  strings.HasPrefix(item.MimeType, "video/"),
 	}
 }
@@ -256,12 +285,13 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleThumb serves one thumbnail through the server: it fetches the
-// picked item's base URL (sized to 400px, which also converts HEIC to
-// JPEG) with the user's token and streams it to the page. A plain
-// <img> to the base URL cannot send the Authorization header, so the
-// browser gets a 403 and the thumbnail breaks — that is why this
-// proxy exists. Base URLs live about 60 minutes, so a stale page's
-// thumbnails fail here with a 502 and the page drops the image.
+// picked item's base URL (sized to the w parameter, 400px by default,
+// which also converts HEIC to JPEG) with the user's token and streams
+// it to the page. A plain <img> to the base URL cannot send the
+// Authorization header, so the browser gets a 403 and the thumbnail
+// breaks — that is why this proxy exists. Base URLs live about 60
+// minutes, so a stale page's thumbnails fail here with a 502 and the
+// page drops the image.
 func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("item")
 	if id == "" {
@@ -269,13 +299,24 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	ref, ok := s.thumbs[id]
+	ref, ok := s.media[id]
 	s.mu.Unlock()
 	if !ok {
 		http.Error(w, "unknown thumbnail", http.StatusNotFound)
 		return
 	}
-	resp, err := s.fetchThumb(ref.baseURL + "=w400")
+	width := 400
+	if q := r.URL.Query().Get("w"); q != "" {
+		if n, err := strconv.Atoi(q); err == nil {
+			width = min(max(n, 100), 4000)
+		}
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, ref.baseURL+fmt.Sprintf("=w%d", width), nil)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("could not build the thumbnail request: %v", err), http.StatusInternalServerError)
+		return
+	}
+	resp, err := s.fetchMedia(req)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("could not fetch the thumbnail: %v", err), http.StatusBadGateway)
 		return
@@ -291,6 +332,54 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	if _, err := io.Copy(w, resp.Body); err != nil {
 		log.Printf("could not stream thumbnail %s: %v", id, err)
+	}
+}
+
+// handleVideo serves one picked video through the server: it fetches
+// the video bytes (=dv) with the user's token and streams them to the
+// page's <video> element, which cannot send the Authorization header
+// itself. The browser's Range header is forwarded and the upstream
+// status and range headers are passed back, so seeking works.
+func (s *Server) handleVideo(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("item")
+	if id == "" {
+		http.Error(w, "missing item", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	ref, ok := s.media[id]
+	s.mu.Unlock()
+	if !ok {
+		http.Error(w, "unknown video", http.StatusNotFound)
+		return
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, ref.baseURL+"=dv", nil)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("could not build the video request: %v", err), http.StatusInternalServerError)
+		return
+	}
+	if rng := r.Header.Get("Range"); rng != "" {
+		req.Header.Set("Range", rng)
+	}
+	resp, err := s.fetchMedia(req)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("could not fetch the video: %v", err), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+		http.Error(w, "could not fetch the video", http.StatusBadGateway)
+		return
+	}
+	for _, h := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"} {
+		if v := resp.Header.Get(h); v != "" {
+			w.Header().Set(h, v)
+		}
+	}
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.WriteHeader(resp.StatusCode)
+	if _, err := io.Copy(w, resp.Body); err != nil {
+		log.Printf("could not stream video %s: %v", id, err)
 	}
 }
 
@@ -484,7 +573,7 @@ func (s *Server) pollStep(st *pickState) (done bool, count int, err error) {
 	}
 	for _, item := range items {
 		if item.BaseURL != "" {
-			s.thumbs[item.ID] = thumbRef{baseURL: item.BaseURL, sessionID: sessionID}
+			s.media[item.ID] = mediaRef{baseURL: item.BaseURL, sessionID: sessionID}
 		}
 	}
 	st.done = true

@@ -115,12 +115,12 @@ func NewClientForUser(cfg *config.Config) (*Client, error) {
 	}, nil
 }
 
-// GetWithAuth fetches a URL with the user's OAuth token. Picker base
-// URLs need the Authorization header to download — a plain browser
-// request to one fails — so the findmissing thumbnail proxy fetches
-// through here instead of handing the base URL to the page.
-func (m *Client) GetWithAuth(url string) (*http.Response, error) {
-	return m.httpClient.Get(url)
+// DoWithAuth executes a request with the user's OAuth token. Picker
+// base URLs need the Authorization header to download — a plain
+// browser request to one fails — so the findmissing media proxy
+// fetches through here instead of handing the base URL to the page.
+func (m *Client) DoWithAuth(req *http.Request) (*http.Response, error) {
+	return m.httpClient.Do(req)
 }
 
 func (m *Client) postJson(url string, requestBody interface{}, responseObj interface{}) error {

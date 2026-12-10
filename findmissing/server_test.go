@@ -19,6 +19,9 @@ func TestThumbURL(t *testing.T) {
 	if got := thumbURL(photo); got != "/api/thumb?item=picker-id-1" {
 		t.Errorf("photo thumb should be the proxy URL, got %q", got)
 	}
+	if got := fullURL(photo); got != "/api/thumb?item=picker-id-1&w=1600" {
+		t.Errorf("photo lightbox image should be the wider proxy URL, got %q", got)
+	}
 
 	video := &photos.MediaItem{
 		ID:       "picker-id-2",
@@ -27,6 +30,15 @@ func TestThumbURL(t *testing.T) {
 	}
 	if got := thumbURL(video); got != "" {
 		t.Errorf("video should have no thumbnail, got %q", got)
+	}
+	if got := fullURL(video); got != "" {
+		t.Errorf("video should have no lightbox image, got %q", got)
+	}
+	if got := videoURL(video); got != "/api/video?item=picker-id-2" {
+		t.Errorf("video should have a video proxy URL, got %q", got)
+	}
+	if got := videoURL(photo); got != "" {
+		t.Errorf("photo should have no video URL, got %q", got)
 	}
 
 	noBase := &photos.MediaItem{ID: "picker-id-3", MimeType: "image/jpeg"}
@@ -38,9 +50,9 @@ func TestThumbURL(t *testing.T) {
 func TestHandleThumb(t *testing.T) {
 	s := NewServer(nil)
 	fakeJPEG := []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10}
-	s.fetchThumb = func(url string) (*http.Response, error) {
-		if url != "https://example.com/photo=w400" {
-			t.Errorf("proxy should fetch the sized base URL, got %q", url)
+	s.fetchMedia = func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() != "https://example.com/photo=w400" {
+			t.Errorf("proxy should fetch the sized base URL, got %q", req.URL.String())
 		}
 		return &http.Response{
 			StatusCode: http.StatusOK,
@@ -48,7 +60,7 @@ func TestHandleThumb(t *testing.T) {
 			Body:       io.NopCloser(bytes.NewReader(fakeJPEG)),
 		}, nil
 	}
-	s.thumbs["picker-id-1"] = thumbRef{baseURL: "https://example.com/photo", sessionID: "session-1"}
+	s.media["picker-id-1"] = mediaRef{baseURL: "https://example.com/photo", sessionID: "session-1"}
 
 	req := httptest.NewRequest("GET", "/api/thumb?item=picker-id-1", nil)
 	rec := httptest.NewRecorder()
@@ -64,11 +76,81 @@ func TestHandleThumb(t *testing.T) {
 	}
 }
 
+func TestHandleThumbWidth(t *testing.T) {
+	s := NewServer(nil)
+	s.fetchMedia = func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() != "https://example.com/photo=w1600" {
+			t.Errorf("proxy should fetch the requested width, got %q", req.URL.String())
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"image/jpeg"}},
+			Body:       io.NopCloser(bytes.NewReader([]byte{1})),
+		}, nil
+	}
+	s.media["picker-id-1"] = mediaRef{baseURL: "https://example.com/photo", sessionID: "session-1"}
+
+	req := httptest.NewRequest("GET", "/api/thumb?item=picker-id-1&w=1600", nil)
+	rec := httptest.NewRecorder()
+	s.handleThumb(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestHandleThumbUnknownItem(t *testing.T) {
 	s := NewServer(nil)
 	req := httptest.NewRequest("GET", "/api/thumb?item=nope", nil)
 	rec := httptest.NewRecorder()
 	s.handleThumb(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("unknown item should be 404, got %d", rec.Code)
+	}
+}
+
+func TestHandleVideo(t *testing.T) {
+	s := NewServer(nil)
+	fakeMP4 := []byte{0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70}
+	s.fetchMedia = func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() != "https://example.com/video=dv" {
+			t.Errorf("proxy should fetch the video bytes, got %q", req.URL.String())
+		}
+		if got := req.Header.Get("Range"); got != "bytes=0-1023" {
+			t.Errorf("proxy should forward the Range header, got %q", got)
+		}
+		return &http.Response{
+			StatusCode: http.StatusPartialContent,
+			Header: http.Header{
+				"Content-Type":   []string{"video/mp4"},
+				"Content-Range":  []string{"bytes 0-1023/4096"},
+				"Content-Length": []string{"1024"},
+				"Accept-Ranges":  []string{"bytes"},
+			},
+			Body: io.NopCloser(bytes.NewReader(fakeMP4)),
+		}, nil
+	}
+	s.media["picker-id-2"] = mediaRef{baseURL: "https://example.com/video", sessionID: "session-1"}
+
+	req := httptest.NewRequest("GET", "/api/video?item=picker-id-2", nil)
+	req.Header.Set("Range", "bytes=0-1023")
+	rec := httptest.NewRecorder()
+	s.handleVideo(rec, req)
+	if rec.Code != http.StatusPartialContent {
+		t.Fatalf("expected 206, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if cr := rec.Header().Get("Content-Range"); cr != "bytes 0-1023/4096" {
+		t.Errorf("expected Content-Range passthrough, got %q", cr)
+	}
+	if !bytes.Equal(rec.Body.Bytes(), fakeMP4) {
+		t.Errorf("video bytes were not passed through")
+	}
+}
+
+func TestHandleVideoUnknownItem(t *testing.T) {
+	s := NewServer(nil)
+	req := httptest.NewRequest("GET", "/api/video?item=nope", nil)
+	rec := httptest.NewRecorder()
+	s.handleVideo(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("unknown item should be 404, got %d", rec.Code)
 	}

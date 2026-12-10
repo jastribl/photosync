@@ -114,9 +114,10 @@ function renderList(el, items, emptyText) {
     if (emptyText) el.innerHTML = `<p class="hint">${emptyText}</p>`;
     return;
   }
-  for (const item of items) {
+  items.forEach((item, i) => {
     const row = document.createElement('div');
     row.className = 'row';
+    row.addEventListener('click', () => openLightbox(items, i));
     const thumb = document.createElement('div');
     thumb.className = 'thumb';
     if (item.isVideo) {
@@ -142,7 +143,99 @@ function renderList(el, items, emptyText) {
     row.appendChild(thumb);
     row.appendChild(meta);
     el.appendChild(row);
+  });
+}
+
+// Lightbox, adapted from suggestnames: click a row to expand it,
+// arrows or ‹ › to move through that list, Esc/backdrop/× to close.
+// Photos show the wider proxy image; videos play through the video
+// proxy, which the <video> element could not fetch itself (it cannot
+// send the Authorization header the base URL needs).
+let lightboxState = null; // { items, index }
+
+function openLightbox(items, index) {
+  closeLightbox();
+  lightboxState = { items, index };
+  const overlay = document.createElement('div');
+  overlay.className = 'lightbox';
+  overlay.id = 'lightbox';
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) closeLightbox(); });
+  const content = document.createElement('div');
+  content.className = 'lightbox-content';
+  const close = document.createElement('button');
+  close.className = 'lightbox-close';
+  close.setAttribute('aria-label', 'Close');
+  close.textContent = '×';
+  close.addEventListener('click', closeLightbox);
+  const media = document.createElement('div');
+  media.className = 'lightbox-media';
+  media.id = 'lightbox-media';
+  const caption = document.createElement('p');
+  caption.className = 'lightbox-caption';
+  caption.id = 'lightbox-caption';
+  const prev = document.createElement('button');
+  prev.className = 'lightbox-nav prev';
+  prev.setAttribute('aria-label', 'Previous photo');
+  prev.textContent = '‹';
+  prev.addEventListener('click', (e) => { e.stopPropagation(); stepLightbox(-1); });
+  const next = document.createElement('button');
+  next.className = 'lightbox-nav next';
+  next.setAttribute('aria-label', 'Next photo');
+  next.textContent = '›';
+  next.addEventListener('click', (e) => { e.stopPropagation(); stepLightbox(1); });
+  content.appendChild(close);
+  content.appendChild(prev);
+  content.appendChild(media);
+  content.appendChild(next);
+  content.appendChild(caption);
+  overlay.appendChild(content);
+  document.body.appendChild(overlay);
+  document.addEventListener('keydown', lightboxKeys);
+  showLightboxItem();
+}
+
+function showLightboxItem() {
+  if (!lightboxState) return;
+  const item = lightboxState.items[lightboxState.index];
+  const media = $('lightbox-media');
+  media.innerHTML = '';
+  if (item.isVideo && item.video) {
+    const video = document.createElement('video');
+    video.src = item.video;
+    video.controls = true;
+    video.autoplay = true;
+    video.playsInline = true;
+    media.appendChild(video);
+  } else if (item.full) {
+    const img = document.createElement('img');
+    img.src = item.full;
+    img.alt = item.filename;
+    media.appendChild(img);
   }
+  $('lightbox-caption').textContent =
+    `${item.filename} · ${item.taken ? item.taken.slice(0, 10) : ''} (${lightboxState.index + 1} of ${lightboxState.items.length})`;
+}
+
+function stepLightbox(delta) {
+  if (!lightboxState) return;
+  const n = lightboxState.items.length;
+  lightboxState.index = (lightboxState.index + delta + n) % n;
+  showLightboxItem();
+}
+
+function lightboxKeys(e) {
+  if (!lightboxState) return;
+  if (e.key === 'Escape') closeLightbox();
+  else if (e.key === 'ArrowLeft') stepLightbox(-1);
+  else if (e.key === 'ArrowRight') stepLightbox(1);
+}
+
+function closeLightbox() {
+  if (!lightboxState) return;
+  lightboxState = null;
+  const overlay = $('lightbox');
+  if (overlay) overlay.remove();
+  document.removeEventListener('keydown', lightboxKeys);
 }
 
 async function startAlbum() {
@@ -279,5 +372,16 @@ $('exclude-apply').addEventListener('click', applyExclude);
 $('exclude-clear').addEventListener('click', clearExclude);
 $('copy').addEventListener('click', copyMissing);
 $('reset').addEventListener('click', reset);
+
+// The calendar buttons open the date picker's own calendar — typing
+// in the field still works too. showPicker is missing in older
+// browsers, where focusing the field is the fallback.
+document.querySelectorAll('.date-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const input = $(btn.dataset.for);
+    if (input.showPicker) input.showPicker();
+    else input.focus();
+  });
+});
 
 loadState();
