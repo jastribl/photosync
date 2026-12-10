@@ -25,10 +25,14 @@
 
   <section id="step-pictures" class="card" hidden>
     <h2>2. Pick the pictures to compare</h2>
-    <p class="hint">Select the pictures to check — a date range, a trip, or whatever you want to compare against the album. Up to 2,000 items per pick.</p>
+    <p class="hint">Select the pictures to check — a date range, a trip, or whatever you want to compare against the album. Each pick holds up to 2,000 items, so for a bigger range pick, then pick again: the picks add up, and a photo picked twice is counted once.</p>
     <button id="pictures-start" class="primary" type="button">Pick the pictures</button>
     <p id="pictures-status" class="status" aria-live="polite"></p>
     <p id="pictures-picker" hidden><a id="pictures-link" href="#" target="_blank" rel="noopener">Open the Picker ↗</a> <span class="hint">The tab closes itself after you pick.</span></p>
+    <div id="pictures-more" hidden>
+      <button id="pictures-add" type="button">Add more pictures</button>
+      <button id="pictures-finish" class="primary" type="button">Show the diff</button>
+    </div>
   </section>
 
   <section id="results" class="card" hidden>
@@ -37,7 +41,19 @@
     <div class="actions">
       <button id="copy" type="button">Copy missing filenames</button>
       <span id="copied" class="hint" hidden>Copied.</span>
+      <button id="refresh-album" type="button">Refresh album</button>
       <button id="reset" type="button">Start over</button>
+    </div>
+    <p id="refresh-status" class="status" aria-live="polite"></p>
+    <p id="refresh-picker" hidden><a id="refresh-link" href="#" target="_blank" rel="noopener">Open the Picker to re-pick the album ↗</a> <span class="hint">Your pictures stay as they are — only the album is re-fetched.</span></p>
+    <div class="exclude">
+      <span>Exclude taken dates</span>
+      <input id="exclude-from" type="date" aria-label="Exclude from date">
+      <span>to</span>
+      <input id="exclude-to" type="date" aria-label="Exclude to date">
+      <button id="exclude-apply" type="button">Apply</button>
+      <button id="exclude-clear" type="button">Clear</button>
+      <span id="excluded-note" class="hint"></span>
     </div>
     <div id="missing"></div>
     <details id="present-wrap">

@@ -101,6 +101,52 @@ func TestDiffKeyWithoutCreationTime(t *testing.T) {
 	}
 }
 
+func TestMergeItems(t *testing.T) {
+	existing := []*photos.MediaItem{
+		item("IMG_1001.HEIC", "2026-11-27T10:00:00Z"),
+		item("IMG_1002.HEIC", "2026-11-27T10:05:00Z"),
+	}
+	newItems := []*photos.MediaItem{
+		item("IMG_1002.HEIC", "2026-11-27T10:05:00Z"), // already picked: skipped
+		item("IMG_1003.HEIC", "2026-11-27T11:00:00Z"),
+	}
+	merged := MergeItems(existing, newItems)
+	if got := filenames(merged); len(got) != 3 ||
+		got[0] != "IMG_1001.HEIC" || got[1] != "IMG_1002.HEIC" || got[2] != "IMG_1003.HEIC" {
+		t.Errorf("merge should keep order and drop the duplicate, got %v", got)
+	}
+}
+
+func TestMergeItemsSameFilenameDifferentTimeIsNew(t *testing.T) {
+	existing := []*photos.MediaItem{item("IMG_1001.HEIC", "2026-11-27T10:00:00Z")}
+	newItems := []*photos.MediaItem{item("IMG_1001.HEIC", "2026-11-27T15:30:00Z")}
+	if merged := MergeItems(existing, newItems); len(merged) != 2 {
+		t.Errorf("same filename, different time is a different photo: expected 2, got %d", len(merged))
+	}
+}
+
+func TestApplyExclusion(t *testing.T) {
+	items := []*photos.MediaItem{
+		item("IMG_1001.HEIC", "2026-11-27T10:00:00Z"),
+		item("IMG_1002.HEIC", "2026-11-28T10:00:00Z"),
+		item("IMG_1003.HEIC", "2026-11-29T10:00:00Z"),
+		item("IMG_1004.HEIC", ""),
+	}
+	kept := ApplyExclusion(items, "2026-11-28", "2026-11-28")
+	if got := filenames(kept); len(got) != 3 ||
+		got[0] != "IMG_1001.HEIC" || got[1] != "IMG_1003.HEIC" || got[2] != "IMG_1004.HEIC" {
+		t.Errorf("only 11-28 should be excluded, got %v", got)
+	}
+	// Open-ended: from only.
+	if kept := ApplyExclusion(items, "2026-11-29", ""); len(kept) != 3 {
+		t.Errorf("from-only exclusion should keep 3, got %d", len(kept))
+	}
+	// No range: unchanged.
+	if kept := ApplyExclusion(items, "", ""); len(kept) != 4 {
+		t.Errorf("no range should keep all 4, got %d", len(kept))
+	}
+}
+
 func filenames(items []*photos.MediaItem) []string {
 	var out []string
 	for _, item := range items {

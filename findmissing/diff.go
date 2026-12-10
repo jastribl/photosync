@@ -43,3 +43,60 @@ func Diff(album, selected []*photos.MediaItem) (missing, present []*photos.Media
 	}
 	return missing, present
 }
+
+// MergeItems appends new items to existing, skipping any whose diff
+// key is already present — so picking the same photo in two sessions
+// does not list it twice. Order is kept: the existing items first,
+// then the new ones in the order they were picked.
+func MergeItems(existing, newItems []*photos.MediaItem) []*photos.MediaItem {
+	seen := map[string]bool{}
+	for _, item := range existing {
+		seen[diffKey(item)] = true
+	}
+	out := append([]*photos.MediaItem{}, existing...)
+	for _, item := range newItems {
+		if key := diffKey(item); !seen[key] {
+			seen[key] = true
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// takenDate is the date part (YYYY-MM-DD) of a photo's creation time,
+// as Google reports it. Items with no creation time have none.
+func takenDate(item *photos.MediaItem) string {
+	t := item.MediaMetadata.CreationTime
+	if len(t) < 10 {
+		return ""
+	}
+	return t[:10]
+}
+
+// ApplyExclusion drops the items whose taken date falls in the
+// inclusive [from, to] range (YYYY-MM-DD). Either end may be empty
+// for an open-ended range; both empty returns the items unchanged.
+// Items with no taken date are never excluded.
+func ApplyExclusion(items []*photos.MediaItem, from, to string) []*photos.MediaItem {
+	if from == "" && to == "" {
+		return items
+	}
+	var out []*photos.MediaItem
+	for _, item := range items {
+		date := takenDate(item)
+		if date == "" {
+			out = append(out, item)
+			continue
+		}
+		if from != "" && date < from {
+			out = append(out, item)
+			continue
+		}
+		if to != "" && date > to {
+			out = append(out, item)
+			continue
+		}
+		// Inside the range: excluded.
+	}
+	return out
+}

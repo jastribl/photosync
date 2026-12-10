@@ -1,33 +1,49 @@
 // Command findmissing: which of a set of pictures are missing from an
-// album. It opens two Picker sessions in turn — first the album, then
-// the pictures to compare — and shows the diff in a web page.
+// album. It opens Picker sessions — first the album, then the pictures
+// to compare, as many picture picks as needed — and shows the diff in
+// a web page.
 //
-// The two sessions are the point: a Picker session returns a flat list
-// of picked items with no record of where each came from, so one
-// session cannot separate "the album" from "my pictures". The album
-// pick is how the app learns exactly what is in an album at all — the
-// Library API cannot list it, since user-added photos in an album are
-// invisible to the app (verified Nov 2026), and the shared-album API
-// is gone. In the Picker, albums are not shown directly: the user
-// searches for the album title (or opens it under Collections) and
-// selects its photos.
+// The two sides are the point: a Picker session returns a flat list of
+// picked items with no record of where each came from, so one session
+// cannot separate "the album" from "my pictures". The album pick is
+// how the app learns exactly what is in an album at all — the Library
+// API cannot list it, since user-added photos in an album are invisible
+// to the app (verified Nov 2026), and the shared-album API is gone. In
+// the Picker, albums are not shown directly: the user searches for the
+// album title (or opens it under Collections) and selects its photos.
 //
 // The diff itself is by lowercase filename plus creation time (see
 // Diff): Picker IDs are session-scoped, so the same photo gets a
-// different ID in each session and cannot be matched on ID.
+// different ID in each session and cannot be matched on ID. The
+// pictures side accumulates across sessions (each pick is capped at
+// 2,000 items), merging by the same key so a photo picked twice is
+// counted once.
 //
-// The picked items' base URLs are what the page shows thumbnails with,
-// so the sessions are deliberately not deleted after the fetch —
-// deleting a session revokes access to its picked items.
+// Thumbnails are proxied through this server (/api/thumb): a Picker
+// base URL needs an Authorization header to download, which a plain
+// <img> cannot send, so handing the base URL to the page shows broken
+// images. The server fetches the sized JPEG (=w400, which also
+// converts HEIC) with the user's token and streams it to the page.
+// The sessions are deliberately not deleted after the fetch — deleting
+// a session revokes access to its picked items' base URLs, which the
+// thumbnails need while the page is open.
+//
+// The Picker cannot pre-fill a selection: PickingConfig holds only
+// maxItemCount, so every pick starts empty. Editing a selection is
+// therefore done here, not in the Picker — more picks accumulate, and
+// a date-range exclusion drops a range from the comparison without
+// re-picking.
 package findmissing
 
 import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -35,6 +51,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/jastribl/photosync/photos"
 )
@@ -58,26 +75,54 @@ type pickState struct {
 	sessionID string
 	pickerURI string
 	fetching  bool
-	done      bool
-	items     []*photos.MediaItem
+	// done means this session's items have been fetched. For the
+	// pictures side that does not finish the step — the user can
+	// pick again to add more, and finishes with "Show the diff".
+	done bool
+	// appendMode merges fetched items into items (the pictures side,
+	// which accumulates across sessions) instead of replacing them
+	// (the album side, which is one pick).
+	appendMode bool
+	items      []*photos.MediaItem
 }
 
-// Server is the findmissing web UI: two Picker sessions and the diff
-// between what they picked.
+// thumbRef is what the thumbnail proxy needs for one picked item: the
+// base URL to fetch, and the session it came from (kept for the day
+// the proxy needs it; the fetch itself only needs the base URL and
+// the user's token).
+type thumbRef struct {
+	baseURL   string
+	sessionID string
+}
+
+// Server is the findmissing web UI: the album pick, the accumulating
+// pictures picks, and the diff between them.
 type Server struct {
 	client *photos.Client
 	mux    *http.ServeMux
+	// fetchThumb fetches a thumbnail URL with the user's token. It is
+	// a field so tests can stub it; in production it is the client's
+	// authenticated GET.
+	fetchThumb func(url string) (*http.Response, error)
 
-	mu        sync.Mutex
-	albumName string
-	album     pickState
-	pictures  pickState
+	mu               sync.Mutex
+	albumName        string
+	album            pickState
+	albumRefresh     pickState
+	pictures         pickState
+	picturesFinished bool
+	excludeFrom      string
+	excludeTo        string
+	thumbs           map[string]thumbRef
 }
 
 // NewServer builds the web UI around an already-authenticated Photos
 // client.
 func NewServer(client *photos.Client) *Server {
-	s := &Server{client: client, mux: http.NewServeMux()}
+	s := &Server{client: client, mux: http.NewServeMux(), thumbs: map[string]thumbRef{}}
+	s.fetchThumb = func(url string) (*http.Response, error) {
+		return client.GetWithAuth(url)
+	}
 	s.routes()
 	return s
 }
@@ -90,10 +135,16 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /app.js", s.handleJS)
 	s.mux.HandleFunc("GET /style.css", s.handleCSS)
 	s.mux.HandleFunc("GET /api/state", s.handleState)
+	s.mux.HandleFunc("GET /api/thumb", s.handleThumb)
 	s.mux.HandleFunc("POST /api/album/start", s.handleAlbumStart)
 	s.mux.HandleFunc("GET /api/album/status", s.handleAlbumStatus)
+	s.mux.HandleFunc("POST /api/album/refresh", s.handleAlbumRefresh)
+	s.mux.HandleFunc("GET /api/album/refresh-status", s.handleAlbumRefreshStatus)
 	s.mux.HandleFunc("POST /api/pictures/start", s.handlePicturesStart)
 	s.mux.HandleFunc("GET /api/pictures/status", s.handlePicturesStatus)
+	s.mux.HandleFunc("POST /api/pictures/finish", s.handlePicturesFinish)
+	s.mux.HandleFunc("POST /api/pictures/exclude", s.handlePicturesExclude)
+	s.mux.HandleFunc("POST /api/pictures/exclude-clear", s.handlePicturesExcludeClear)
 	s.mux.HandleFunc("POST /api/reset", s.handleReset)
 }
 
@@ -124,27 +175,34 @@ type stateJSON struct {
 	// Step is album (pick the album), pictures (pick the pictures to
 	// compare), or done (both picked, diff shown). It is derived from
 	// what has been picked, not stored, so it cannot go stale.
-	Step           string     `json:"step"`
-	AlbumName      string     `json:"albumName"`
-	AlbumPicker    string     `json:"albumPicker"`
-	AlbumDone      bool       `json:"albumDone"`
-	AlbumCount     int        `json:"albumCount"`
-	PicturesPicker string     `json:"picturesPicker"`
-	PicturesDone   bool       `json:"picturesDone"`
-	PicturesCount  int        `json:"picturesCount"`
-	Missing        []itemJSON `json:"missing,omitempty"`
-	Present        []itemJSON `json:"present,omitempty"`
+	Step               string     `json:"step"`
+	AlbumName          string     `json:"albumName"`
+	AlbumPicker        string     `json:"albumPicker"`
+	AlbumDone          bool       `json:"albumDone"`
+	AlbumCount         int        `json:"albumCount"`
+	AlbumRefreshing    bool       `json:"albumRefreshing"`
+	AlbumRefreshPicker string     `json:"albumRefreshPicker"`
+	PicturesPicker     string     `json:"picturesPicker"`
+	PicturesPickDone   bool       `json:"picturesPickDone"`
+	PicturesDone       bool       `json:"picturesDone"`
+	PicturesCount      int        `json:"picturesCount"`
+	ExcludedCount      int        `json:"excludedCount"`
+	ExcludeFrom        string     `json:"excludeFrom"`
+	ExcludeTo          string     `json:"excludeTo"`
+	Missing            []itemJSON `json:"missing,omitempty"`
+	Present            []itemJSON `json:"present,omitempty"`
 }
 
-// thumbURL is the thumbnail URL for a picked item: the base URL sized
-// to 400px wide. Videos get no thumbnail — their base URL is a video,
-// not an image — so the page shows a video tile instead. An item with
-// no base URL gets none either.
+// thumbURL is the thumbnail URL for a picked item: the same-origin
+// proxy, which fetches the sized JPEG with the user's token. Videos
+// get no thumbnail — their base URL is a video, not an image — so the
+// page shows a video tile instead. An item with no base URL gets none
+// either.
 func thumbURL(item *photos.MediaItem) string {
 	if item.BaseURL == "" || strings.HasPrefix(item.MimeType, "video/") {
 		return ""
 	}
-	return item.BaseURL + "=w400"
+	return "/api/thumb?item=" + url.QueryEscape(item.ID)
 }
 
 func toItemJSON(item *photos.MediaItem) itemJSON {
@@ -156,25 +214,37 @@ func toItemJSON(item *photos.MediaItem) itemJSON {
 	}
 }
 
+// comparedPictures is the pictures set the diff runs on: the picked
+// pictures minus the excluded date range, if one is set.
+func (s *Server) comparedPictures() []*photos.MediaItem {
+	return ApplyExclusion(s.pictures.items, s.excludeFrom, s.excludeTo)
+}
+
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := stateJSON{
-		AlbumName:      s.albumName,
-		AlbumPicker:    s.album.pickerURI,
-		AlbumDone:      s.album.done,
-		AlbumCount:     len(s.album.items),
-		PicturesPicker: s.pictures.pickerURI,
-		PicturesDone:   s.pictures.done,
-		PicturesCount:  len(s.pictures.items),
+		AlbumName:          s.albumName,
+		AlbumPicker:        s.album.pickerURI,
+		AlbumDone:          s.album.done,
+		AlbumCount:         len(s.album.items),
+		AlbumRefreshing:    s.albumRefresh.sessionID != "" && !s.albumRefresh.done,
+		AlbumRefreshPicker: s.albumRefresh.pickerURI,
+		PicturesPicker:     s.pictures.pickerURI,
+		PicturesPickDone:   s.pictures.done,
+		PicturesDone:       s.picturesFinished,
+		PicturesCount:      len(s.pictures.items),
+		ExcludeFrom:        s.excludeFrom,
+		ExcludeTo:          s.excludeTo,
 	}
+	st.ExcludedCount = len(s.pictures.items) - len(s.comparedPictures())
 	st.Step = "album"
 	if s.album.done {
 		st.Step = "pictures"
 	}
-	if s.album.done && s.pictures.done {
+	if s.album.done && s.picturesFinished {
 		st.Step = "done"
-		missing, present := Diff(s.album.items, s.pictures.items)
+		missing, present := Diff(s.album.items, s.comparedPictures())
 		for _, item := range missing {
 			st.Missing = append(st.Missing, toItemJSON(item))
 		}
@@ -183,6 +253,45 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, st)
+}
+
+// handleThumb serves one thumbnail through the server: it fetches the
+// picked item's base URL (sized to 400px, which also converts HEIC to
+// JPEG) with the user's token and streams it to the page. A plain
+// <img> to the base URL cannot send the Authorization header, so the
+// browser gets a 403 and the thumbnail breaks — that is why this
+// proxy exists. Base URLs live about 60 minutes, so a stale page's
+// thumbnails fail here with a 502 and the page drops the image.
+func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("item")
+	if id == "" {
+		http.Error(w, "missing item", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	ref, ok := s.thumbs[id]
+	s.mu.Unlock()
+	if !ok {
+		http.Error(w, "unknown thumbnail", http.StatusNotFound)
+		return
+	}
+	resp, err := s.fetchThumb(ref.baseURL + "=w400")
+	if err != nil {
+		http.Error(w, fmt.Sprintf("could not fetch the thumbnail: %v", err), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		http.Error(w, "could not fetch the thumbnail", http.StatusBadGateway)
+		return
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	if _, err := io.Copy(w, resp.Body); err != nil {
+		log.Printf("could not stream thumbnail %s: %v", id, err)
+	}
 }
 
 // startRequest is the body of the album start call: the album's name,
@@ -204,11 +313,14 @@ func (s *Server) handleAlbumStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	// Re-picking the album invalidates the pictures too: the diff is
+	// Re-picking the album starts the comparison over: the diff is
 	// between this album and those pictures.
 	s.albumName = req.Name
 	s.album = pickState{sessionID: session.ID, pickerURI: session.PickerURI + "/autoclose"}
-	s.pictures = pickState{}
+	s.albumRefresh = pickState{}
+	s.pictures = pickState{appendMode: true}
+	s.picturesFinished = false
+	s.excludeFrom, s.excludeTo = "", ""
 	s.mu.Unlock()
 	writeJSON(w, map[string]string{"pickerUri": session.PickerURI + "/autoclose"})
 }
@@ -220,9 +332,97 @@ func (s *Server) handlePicturesStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	s.pictures = pickState{sessionID: session.ID, pickerURI: session.PickerURI + "/autoclose"}
+	// A new pictures pick adds to the ones already picked — it never
+	// clears them. That is how a comparison bigger than the 2,000-item
+	// per-session cap is built: pick, pick again, and the sets merge.
+	s.pictures.sessionID = session.ID
+	s.pictures.pickerURI = session.PickerURI + "/autoclose"
+	s.pictures.fetching = false
+	s.pictures.done = false
+	s.pictures.appendMode = true
 	s.mu.Unlock()
 	writeJSON(w, map[string]string{"pickerUri": session.PickerURI + "/autoclose"})
+}
+
+func (s *Server) handlePicturesFinish(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	s.picturesFinished = true
+	s.mu.Unlock()
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// handleAlbumRefresh starts a re-pick of the same album: the album's
+// contents are fetched again (the album may have gained photos since
+// the first pick) while the pictures side stays exactly as it is. The
+// album name label is kept — the refresh never asks for it again.
+func (s *Server) handleAlbumRefresh(w http.ResponseWriter, r *http.Request) {
+	session, err := s.client.NewPickerSession()
+	if err != nil {
+		http.Error(w, fmt.Sprintf("could not create a Picker session: %v", err), http.StatusInternalServerError)
+		return
+	}
+	s.mu.Lock()
+	s.albumRefresh = pickState{sessionID: session.ID, pickerURI: session.PickerURI + "/autoclose"}
+	s.mu.Unlock()
+	writeJSON(w, map[string]string{"pickerUri": session.PickerURI + "/autoclose"})
+}
+
+func (s *Server) handleAlbumRefreshStatus(w http.ResponseWriter, r *http.Request) {
+	done, count, err := s.pollStep(&s.albumRefresh)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("could not check the Picker session: %v", err), http.StatusInternalServerError)
+		return
+	}
+	if done {
+		s.mu.Lock()
+		// The refreshed album replaces the old one; the pictures
+		// side is untouched, so the diff re-runs on the new album
+		// contents. The refresh state keeps its items and its done
+		// flag so a re-poll still reports done with the count.
+		s.album.items = s.albumRefresh.items
+		s.albumRefresh.sessionID = ""
+		s.albumRefresh.pickerURI = ""
+		s.albumRefresh.fetching = false
+		s.mu.Unlock()
+	}
+	writeJSON(w, map[string]any{"done": done, "count": count})
+}
+
+// excludeRequest is the body of the pictures exclude call: a date
+// range (YYYY-MM-DD, inclusive) to drop from the comparison. Either
+// end may be empty for an open-ended range. The dates are the ones the
+// page shows — the taken date as Google reports it.
+type excludeRequest struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+func (s *Server) handlePicturesExclude(w http.ResponseWriter, r *http.Request) {
+	var req excludeRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "could not read the date range", http.StatusBadRequest)
+		return
+	}
+	for _, d := range []string{req.From, req.To} {
+		if d == "" {
+			continue
+		}
+		if _, err := time.Parse("2006-01-02", d); err != nil {
+			http.Error(w, fmt.Sprintf("not a date (YYYY-MM-DD): %q", d), http.StatusBadRequest)
+			return
+		}
+	}
+	s.mu.Lock()
+	s.excludeFrom, s.excludeTo = req.From, req.To
+	s.mu.Unlock()
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) handlePicturesExcludeClear(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	s.excludeFrom, s.excludeTo = "", ""
+	s.mu.Unlock()
+	writeJSON(w, map[string]bool{"ok": true})
 }
 
 // pollStep checks one pick's session: if the user has picked, it
@@ -230,6 +430,9 @@ func (s *Server) handlePicturesStart(w http.ResponseWriter, r *http.Request) {
 // the status endpoints, which the page polls every few seconds. The
 // fetch runs outside the lock (it takes a while for a big pick), and
 // the fetching flag keeps two concurrent polls from fetching twice.
+// Fetched items are registered for the thumbnail proxy, and on an
+// accumulating side they merge into the items already picked instead
+// of replacing them.
 func (s *Server) pollStep(st *pickState) (done bool, count int, err error) {
 	s.mu.Lock()
 	if st.done {
@@ -241,6 +444,7 @@ func (s *Server) pollStep(st *pickState) (done bool, count int, err error) {
 		return false, 0, nil
 	}
 	sessionID := st.sessionID
+	appendMode := st.appendMode
 	s.mu.Unlock()
 
 	info, err := s.client.GetSessionInfo(sessionID)
@@ -273,9 +477,18 @@ func (s *Server) pollStep(st *pickState) (done bool, count int, err error) {
 	if err != nil {
 		return false, 0, err
 	}
-	st.items = items
+	if appendMode {
+		st.items = MergeItems(st.items, items)
+	} else {
+		st.items = items
+	}
+	for _, item := range items {
+		if item.BaseURL != "" {
+			s.thumbs[item.ID] = thumbRef{baseURL: item.BaseURL, sessionID: sessionID}
+		}
+	}
 	st.done = true
-	return true, len(items), nil
+	return true, len(st.items), nil
 }
 
 func (s *Server) handleAlbumStatus(w http.ResponseWriter, r *http.Request) {
@@ -300,7 +513,10 @@ func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.albumName = ""
 	s.album = pickState{}
-	s.pictures = pickState{}
+	s.albumRefresh = pickState{}
+	s.pictures = pickState{appendMode: true}
+	s.picturesFinished = false
+	s.excludeFrom, s.excludeTo = "", ""
 	s.mu.Unlock()
 	writeJSON(w, map[string]bool{"ok": true})
 }
