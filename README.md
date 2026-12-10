@@ -144,8 +144,9 @@ Confirming a rename moves to the next folder, scrolled back to the
 top. Places is only called for folders you actually open, one call per
 cluster, and `--dry-run` / `--yes` do not apply with `--web`. The
 header shows Places API usage for the month against the 5,000-call
-free tier in one compact row, with today's count and a "since" note,
-updating live as stops are searched and re-searched.
+free tier in one compact row at the right of the progress line, with
+today's count and a "since" note, updating live as stops are searched
+and re-searched.
 
 A folder's identity is its `YYYY-MM-DD` date prefix, not its full
 name: renames only ever change the description after the date. The

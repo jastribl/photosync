@@ -41,11 +41,12 @@ header p { margin: 0; color: var(--muted); font-size: 13px; }
 header #refresh { margin-top: 8px; padding: 5px 11px; font-size: 13px; }
 
 /* Usage tally: calls this month against the 5,000-call free tier.
-   One compact row in the header — text, a short bar, and the
-   since-note inline — so it stays out of the way. The bar and text
-   turn amber at 80% of the tier, so a month that is nearly used up is
-   hard to miss. */
-.usage { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--muted); }
+   One compact row at the right of the progress line — text, a short
+   bar, and the since-note inline — so it stays out of the way. The
+   bar and text turn amber at 80% of the tier, so a month that is
+   nearly used up is hard to miss. */
+.header-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-top: 2px; }
+.usage { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
 .usage-bar { flex: 0 0 110px; height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
 .usage-bar #usage-fill { height: 100%; width: 0%; background: var(--accent); border-radius: 2px; }
 .usage.warn #usage-fill { background: #d97706; }

@@ -26,7 +26,7 @@ never commit them.
 **Usage counter:** every real Nearby Search is counted in
 `cache/places-usage.json` (gitignored, month + day keys, atomic
 writes, a corrupt file restarts at zero); the header shows the month
-against the 5,000-call Pro free tier plus today, with a warning at
+against the 5,000-call Pro free tier plus today, at the right of the progress line, with a warning at
 80% and a "counting since" note from the seed date, updating live as
 searches happen. `--seed-usage N` sets this month's count to N and
 exits (overwrites, never adds; negative/non-numeric rejected) — the
