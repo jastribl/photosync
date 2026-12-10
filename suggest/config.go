@@ -1,0 +1,15 @@
+package suggest
+
+import "time"
+
+type Config struct {
+	RootDir   string
+	TimeGap   time.Duration
+	DistanceM float64
+	RadiusM   float64
+	Places    PlacesClient
+	// UsagePath is where the Places usage tally lives (see
+	// DefaultUsagePath). Empty means DefaultUsagePath. The web UI
+	// reads the tally from here for its usage display.
+	UsagePath string
+}
