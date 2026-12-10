@@ -27,6 +27,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -93,6 +94,10 @@ type Server struct {
 	thumbDir  string
 	hasSips   bool
 	hasFFmpeg bool
+	// usagePath is where the Places usage tally lives (see
+	// suggest.DefaultUsagePath). The header shows the month's calls
+	// against the 5,000-call free tier from here.
+	usagePath string
 	// convertImage turns src into a JPEG thumbnail at dst, at most
 	// sizePx on its longest side. It defaults to sips on macOS; tests
 	// replace it with a stub.
@@ -183,6 +188,10 @@ func NewServer(cfg suggest.Config) (*Server, error) {
 		rootDir: rootDir,
 		mux:     http.NewServeMux(),
 		byID:    map[string]*folderState{},
+	}
+	s.usagePath = cfg.UsagePath
+	if s.usagePath == "" {
+		s.usagePath = suggest.DefaultUsagePath
 	}
 	s.convertImage = convertWithSips
 	if _, err := exec.LookPath("sips"); err == nil {
@@ -343,6 +352,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /style.css", s.handleCSS)
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/refresh", s.handleRefresh)
+	s.mux.HandleFunc("GET /api/usage", s.handleUsage)
 	s.mux.HandleFunc("GET /api/folders/{id}", s.handleFolder)
 	s.mux.HandleFunc("POST /api/folders/{id}/pick", s.handlePick)
 	s.mux.HandleFunc("POST /api/folders/{id}/research", s.handleResearch)
@@ -379,6 +389,46 @@ type folderSummary struct {
 	Status string `json:"status"`
 }
 
+// usageView is the Places usage tally as the page header shows it:
+// calls this month against the 5,000-call free tier, calls today, and
+// the date counting started. Warning turns on at 80% of the free tier.
+// Counted is false in --stub mode, where no real calls happen and the
+// total stays at zero.
+type usageView struct {
+	Month        int    `json:"month"`
+	Today        int    `json:"today"`
+	Since        string `json:"since"`
+	SinceDisplay string `json:"sinceDisplay"`
+	FreeTier     int    `json:"freeTier"`
+	Warning      bool   `json:"warning"`
+	Counted      bool   `json:"counted"`
+}
+
+// usageLocked reads the tally for the header. It always shows the
+// current month and day — a new month or day starts from a fresh key
+// in the tally, so the numbers roll over on their own.
+func (s *Server) usageLocked() usageView {
+	u := suggest.LoadUsage(s.usagePath)
+	now := time.Now()
+	month := u.MonthCount(now)
+	return usageView{
+		Month:        month,
+		Today:        u.DayCount(now),
+		Since:        u.SinceDate(),
+		SinceDisplay: u.SinceDisplay(),
+		FreeTier:     suggest.MonthlyFreeTierCalls,
+		Warning:      month >= suggest.MonthlyFreeTierCalls*4/5,
+		Counted:      !suggest.IsStubClient(s.cfg.Places),
+	}
+}
+
+// handleUsage serves the tally on its own, for the header.
+func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	writeJSON(w, http.StatusOK, s.usageLocked())
+}
+
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -391,7 +441,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	for _, f := range s.folders {
 		folders = append(folders, folderSummary{ID: f.id, Name: f.name, Date: f.date, Status: f.status})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"folders": folders})
+	writeJSON(w, http.StatusOK, map[string]any{"folders": folders, "usage": s.usageLocked()})
 }
 
 // handleRefresh is the manual version of the same re-scan, for the
@@ -407,11 +457,12 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	for _, f := range s.folders {
 		folders = append(folders, folderSummary{ID: f.id, Name: f.name, Date: f.date, Status: f.status})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"folders": folders})
+	writeJSON(w, http.StatusOK, map[string]any{"folders": folders, "usage": s.usageLocked()})
 }
 
 // folderDetail is the full view of one folder: its clusters, the picks
-// made so far, and the name those picks compose to.
+// made so far, and the name those picks compose to. Usage rides along
+// so the header stays live as searches happen during the session.
 type folderDetail struct {
 	ID           string        `json:"id"`
 	Name         string        `json:"name"`
@@ -421,6 +472,7 @@ type folderDetail struct {
 	Clusters     []clusterView `json:"clusters"`
 	Picks        []pickState   `json:"picks"`
 	ProposedName string        `json:"proposedName"`
+	Usage        usageView     `json:"usage"`
 }
 
 // editable reports whether a folder can still be worked on: pending
@@ -584,7 +636,14 @@ func (s *Server) searchClusterLocked(view *clusterView, count int) {
 	view.Candidates = []placeView{}
 	view.LookupErr = ""
 	if err != nil {
-		view.LookupErr = err.Error()
+		// A quota failure is not a bug in the page: say plainly
+		// that the daily quota is reached and when it resets,
+		// instead of showing the raw API error.
+		if errors.Is(err, suggest.ErrQuotaExceeded) {
+			view.LookupErr = "Daily Places quota reached — it resets at midnight Pacific. Try again tomorrow."
+		} else {
+			view.LookupErr = err.Error()
+		}
 		return
 	}
 	for _, place := range places {
@@ -631,6 +690,7 @@ func (s *Server) detailLocked(f *folderState) folderDetail {
 		Clusters:     clusters,
 		Picks:        picks,
 		ProposedName: s.proposedNameLocked(f),
+		Usage:        s.usageLocked(),
 	}
 }
 

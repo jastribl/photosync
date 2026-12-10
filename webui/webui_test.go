@@ -985,3 +985,156 @@ func TestConfirmAfterExternalRename(t *testing.T) {
 		t.Errorf("final folder missing on disk: %v", err)
 	}
 }
+
+// quotaFailingClient fails every search with a quota error, as the
+// real API does when the Google-side daily quota is exhausted.
+type quotaFailingClient struct{}
+
+func (quotaFailingClient) SearchNearby(ctx context.Context, lat, lng, radiusM float64, maxResults int) ([]suggest.Place, error) {
+	return nil, fmt.Errorf("places search nearby: %w (HTTP 429)", suggest.ErrQuotaExceeded)
+}
+
+func TestUsageEndpointShowsSeededCounts(t *testing.T) {
+	root, _ := fixtureRoot(t)
+	s := newTestServer(t, root, suggest.NewStubClient())
+	usagePath := filepath.Join(t.TempDir(), "usage.json")
+	s.usagePath = usagePath
+	// Seed from a Console total, as Justin does for real (154 for
+	// December 2026): the endpoint must show it, with the seed date
+	// as the "counting since" date.
+	if _, err := suggest.SeedUsage(usagePath, 154, time.Now()); err != nil {
+		t.Fatalf("SeedUsage: %v", err)
+	}
+	status, body := getJSON(t, s, "/api/usage")
+	if status != http.StatusOK {
+		t.Fatalf("usage status = %d", status)
+	}
+	if body["month"] != float64(154) {
+		t.Errorf("month = %v, want 154", body["month"])
+	}
+	if body["today"] != float64(0) {
+		t.Errorf("today = %v, want 0 (seed covers the month, not today)", body["today"])
+	}
+	if body["freeTier"] != float64(5000) {
+		t.Errorf("freeTier = %v, want 5000", body["freeTier"])
+	}
+	if body["counted"] != false {
+		t.Errorf("counted = %v, want false (stub makes no real calls)", body["counted"])
+	}
+	if body["since"] != time.Now().Format("2006-01-02") {
+		t.Errorf("since = %v, want today", body["since"])
+	}
+	if body["sinceDisplay"] != time.Now().Format("Jan 2, 2006") {
+		t.Errorf("sinceDisplay = %v, want today rendered", body["sinceDisplay"])
+	}
+	if body["warning"] != false {
+		t.Errorf("warning = %v, want false at 154/5000", body["warning"])
+	}
+}
+
+func TestStateIncludesUsage(t *testing.T) {
+	root, _ := fixtureRoot(t)
+	s := newTestServer(t, root, suggest.NewStubClient())
+	usagePath := filepath.Join(t.TempDir(), "usage.json")
+	s.usagePath = usagePath
+	if _, err := suggest.SeedUsage(usagePath, 154, time.Now()); err != nil {
+		t.Fatalf("SeedUsage: %v", err)
+	}
+	status, body := getJSON(t, s, "/api/state")
+	if status != http.StatusOK {
+		t.Fatalf("state status = %d", status)
+	}
+	usage, ok := body["usage"].(map[string]any)
+	if !ok {
+		t.Fatalf("state has no usage object: %v", body)
+	}
+	if usage["month"] != float64(154) {
+		t.Errorf("state usage month = %v, want 154", usage["month"])
+	}
+}
+
+func TestUsageCountsSearchesThroughServer(t *testing.T) {
+	root, _ := fixtureRoot(t)
+	usagePath := filepath.Join(t.TempDir(), "usage.json")
+	// The counting wrapper around the stub proves the server path
+	// counts searches: production wraps the real client the same way.
+	counted := suggest.CountingClient(suggest.NewStubClient(), usagePath)
+	s := newTestServer(t, root, counted)
+	s.usagePath = usagePath
+
+	status, body := getJSON(t, s, "/api/folders/2026-11-27")
+	if status != http.StatusOK {
+		t.Fatalf("folder status = %d: %v", status, body)
+	}
+	// Two clusters in the folder, one Places call each.
+	usage := body["usage"].(map[string]any)
+	if usage["month"] != float64(2) {
+		t.Errorf("usage month after open = %v, want 2", usage["month"])
+	}
+	if usage["today"] != float64(2) {
+		t.Errorf("usage today after open = %v, want 2", usage["today"])
+	}
+	if usage["counted"] != true {
+		t.Errorf("counted = %v, want true (wrapped client counts)", usage["counted"])
+	}
+	// A re-search is another call, and the detail response carries
+	// the bumped total live.
+	status, body = postJSON(t, s, "/api/folders/2026-11-27/research", `{"cluster":0,"count":10}`)
+	if status != http.StatusOK {
+		t.Fatalf("research status = %d: %v", status, body)
+	}
+	usage = body["usage"].(map[string]any)
+	if usage["month"] != float64(3) {
+		t.Errorf("usage month after research = %v, want 3", usage["month"])
+	}
+	// The standalone endpoint agrees.
+	_, body = getJSON(t, s, "/api/usage")
+	if body["month"] != float64(3) {
+		t.Errorf("usage endpoint month = %v, want 3", body["month"])
+	}
+}
+
+func TestUsageWarningAtEightyPercent(t *testing.T) {
+	root, _ := fixtureRoot(t)
+	s := newTestServer(t, root, suggest.NewStubClient())
+	usagePath := filepath.Join(t.TempDir(), "usage.json")
+	s.usagePath = usagePath
+	if _, err := suggest.SeedUsage(usagePath, 3999, time.Now()); err != nil {
+		t.Fatalf("SeedUsage: %v", err)
+	}
+	_, body := getJSON(t, s, "/api/usage")
+	if body["warning"] != false {
+		t.Errorf("warning at 3999 = %v, want false", body["warning"])
+	}
+	if _, err := suggest.SeedUsage(usagePath, 4000, time.Now()); err != nil {
+		t.Fatalf("SeedUsage: %v", err)
+	}
+	_, body = getJSON(t, s, "/api/usage")
+	if body["warning"] != true {
+		t.Errorf("warning at 4000 = %v, want true (80%% of 5000)", body["warning"])
+	}
+}
+
+func TestQuotaErrorShowsFriendlyMessage(t *testing.T) {
+	root, _ := fixtureRoot(t)
+	s := newTestServer(t, root, quotaFailingClient{})
+	status, body := getJSON(t, s, "/api/folders/2026-11-27")
+	if status != http.StatusOK {
+		t.Fatalf("folder status = %d: %v", status, body)
+	}
+	clusters, ok := body["clusters"].([]any)
+	if !ok || len(clusters) != 2 {
+		t.Fatalf("clusters = %v, want 2", body["clusters"])
+	}
+	lookupErr, _ := clusters[0].(map[string]any)["lookupErr"].(string)
+	if !strings.Contains(lookupErr, "Daily Places quota reached") {
+		t.Errorf("lookupErr = %q, want the friendly quota message", lookupErr)
+	}
+	if strings.Contains(lookupErr, "429") || strings.Contains(lookupErr, "RESOURCE_EXHAUSTED") {
+		t.Errorf("lookupErr = %q, want no raw API error in it", lookupErr)
+	}
+	// The folder still renders both clusters despite the failures.
+	if _, ok := clusters[1].(map[string]any)["candidates"]; !ok {
+		t.Errorf("second cluster has no candidates key: %v", clusters[1])
+	}
+}
