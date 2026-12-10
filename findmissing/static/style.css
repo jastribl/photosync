@@ -143,8 +143,6 @@ button.primary:hover:not(:disabled) { background: var(--accent-hover); }
 
 .date-btn:hover { color: var(--text); }
 
-.row { cursor: pointer; }
-
 /* Lightbox: dark overlay, photo centred, arrows on the sides. */
 .lightbox {
   position: fixed;
@@ -181,6 +179,23 @@ button.primary:hover:not(:disabled) { background: var(--accent-hover); }
   background: #111;
 }
 .lightbox-caption { color: #e5e7eb; font-size: 13px; margin: 10px 0 0; text-align: center; }
+.lightbox-status {
+  color: #e5e7eb;
+  font-size: 14px;
+  text-align: center;
+  margin-bottom: 10px;
+}
+.lightbox-status button {
+  background: transparent;
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 8px;
+  padding: 6px 10px;
+  margin-left: 8px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.lightbox-status button:hover { border-color: #fff; }
 .lightbox-close {
   position: absolute;
   top: -44px;
@@ -236,8 +251,8 @@ button.primary:hover:not(:disabled) { background: var(--accent-hover); }
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--muted);
-  font-size: 12px;
+  position: relative;
+  cursor: pointer;
 }
 
 .thumb img {
@@ -245,6 +260,25 @@ button.primary:hover:not(:disabled) { background: var(--accent-hover); }
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+.thumb .video-badge {
+  position: absolute;
+  right: 5px;
+  bottom: 3px;
+  color: #fff;
+  font-size: 14px;
+  line-height: 1;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
+
+.row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  margin: 0;
+  cursor: pointer;
 }
 
 .meta { min-width: 0; }

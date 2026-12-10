@@ -102,13 +102,32 @@ function render() {
     $('excluded-note').textContent = state.excludedCount > 0
       ? `${state.excludedCount} picture${state.excludedCount === 1 ? '' : 's'} excluded from the comparison.`
       : '';
-    renderList($('missing'), state.missing, 'Nothing is missing — everything you picked is already in the album.');
+    renderList($('missing'), state.missing, 'Nothing is missing — everything you picked is already in the album.', true);
     $('present-summary').textContent = `Already in the album (${state.present.length})`;
-    renderList($('present'), state.present, '');
+    renderList($('present'), state.present, '', false);
+    updateSelectionUI();
   }
 }
 
-function renderList(el, items, emptyText) {
+// selected holds the diff keys (filename + taken) of the missing
+// photos the user ticked, so the checked set survives a re-render
+// (a refresh, an exclusion) — the key is stable across renders of
+// the same diff.
+const selected = new Set();
+
+function itemKey(item) {
+  return `${item.filename}|${item.taken}`;
+}
+
+function updateSelectionUI() {
+  const btn = $('copy-selected');
+  btn.disabled = selected.size === 0;
+  btn.textContent = selected.size === 0
+    ? 'Copy selected filenames'
+    : `Copy selected filenames (${selected.size})`;
+}
+
+function renderList(el, items, emptyText, selectable) {
   el.innerHTML = '';
   if (items.length === 0) {
     if (emptyText) el.innerHTML = `<p class="hint">${emptyText}</p>`;
@@ -117,18 +136,36 @@ function renderList(el, items, emptyText) {
   items.forEach((item, i) => {
     const row = document.createElement('div');
     row.className = 'row';
-    row.addEventListener('click', () => openLightbox(items, i));
+    if (selectable) {
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.setAttribute('aria-label', `Select ${item.filename}`);
+      box.checked = selected.has(itemKey(item));
+      box.addEventListener('change', () => {
+        if (box.checked) selected.add(itemKey(item));
+        else selected.delete(itemKey(item));
+        updateSelectionUI();
+      });
+      row.appendChild(box);
+    }
     const thumb = document.createElement('div');
     thumb.className = 'thumb';
-    if (item.isVideo) {
-      thumb.textContent = '▶ Video';
-    } else if (item.thumb) {
+    // Only the thumbnail opens the lightbox: the filename stays
+    // plain selectable text, so a name can be copied by hand.
+    thumb.addEventListener('click', () => openLightbox(items, i));
+    if (item.thumb) {
       const img = document.createElement('img');
       img.src = item.thumb;
       img.alt = '';
       img.loading = 'lazy';
       img.onerror = () => img.remove();
       thumb.appendChild(img);
+    }
+    if (item.isVideo) {
+      const badge = document.createElement('span');
+      badge.className = 'video-badge';
+      badge.textContent = '▶';
+      thumb.appendChild(badge);
     }
     const meta = document.createElement('div');
     meta.className = 'meta';
@@ -200,11 +237,32 @@ function showLightboxItem() {
   const media = $('lightbox-media');
   media.innerHTML = '';
   if (item.isVideo && item.video) {
+    // A video can take a few seconds to start — Google transcodes it
+    // on demand — so the wait is shown instead of a black 0:00
+    // player, and a failed load says so with a retry. The retry
+    // cache-busts the URL so the browser makes a fresh request.
+    const status = document.createElement('div');
+    status.className = 'lightbox-status';
+    status.textContent = 'Loading video…';
+    media.appendChild(status);
     const video = document.createElement('video');
     video.src = item.video;
     video.controls = true;
     video.autoplay = true;
     video.playsInline = true;
+    video.addEventListener('loadedmetadata', () => status.remove());
+    video.addEventListener('error', () => {
+      status.textContent = 'Couldn’t load this video. ';
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.textContent = 'Try again';
+      retry.addEventListener('click', () => {
+        status.textContent = 'Loading video…';
+        video.src = item.video + '&t=' + Date.now();
+        video.load();
+      });
+      status.appendChild(retry);
+    });
     media.appendChild(video);
   } else if (item.full) {
     const img = document.createElement('img');
@@ -356,6 +414,27 @@ async function copyMissing() {
   setTimeout(() => { $('copied').hidden = true; }, 3000);
 }
 
+async function copySelected() {
+  if (!state || selected.size === 0) return;
+  const names = state.missing
+    .filter((m) => selected.has(itemKey(m)))
+    .map((m) => m.filename);
+  await navigator.clipboard.writeText(names.join('\n'));
+  $('copied').hidden = false;
+  setTimeout(() => { $('copied').hidden = true; }, 3000);
+}
+
+function selectAll() {
+  if (!state) return;
+  for (const m of state.missing) selected.add(itemKey(m));
+  loadState();
+}
+
+function selectNone() {
+  selected.clear();
+  loadState();
+}
+
 async function reset() {
   stopPolling();
   await fetch('/api/reset', { method: 'POST' });
@@ -371,6 +450,9 @@ $('refresh-album').addEventListener('click', refreshAlbum);
 $('exclude-apply').addEventListener('click', applyExclude);
 $('exclude-clear').addEventListener('click', clearExclude);
 $('copy').addEventListener('click', copyMissing);
+$('copy-selected').addEventListener('click', copySelected);
+$('select-all').addEventListener('click', selectAll);
+$('select-none').addEventListener('click', selectNone);
 $('reset').addEventListener('click', reset);
 
 // The calendar buttons open the date picker's own calendar — typing

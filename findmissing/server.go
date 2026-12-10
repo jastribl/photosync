@@ -203,13 +203,16 @@ type stateJSON struct {
 }
 
 // thumbURL is the thumbnail URL for a picked item: the same-origin
-// proxy, which fetches the sized JPEG with the user's token. Videos
-// get no thumbnail — their base URL is a video, not an image — so the
-// page shows a video tile instead. An item with no base URL gets none
-// either.
+// proxy, which fetches the sized JPEG with the user's token. A
+// video's base URL serves a thumbnail frame with the image
+// parameters; -no drops the play-button overlay Google bakes into
+// video thumbnails. An item with no base URL gets none.
 func thumbURL(item *photos.MediaItem) string {
-	if item.BaseURL == "" || strings.HasPrefix(item.MimeType, "video/") {
+	if item.BaseURL == "" {
 		return ""
+	}
+	if strings.HasPrefix(item.MimeType, "video/") {
+		return "/api/thumb?item=" + url.QueryEscape(item.ID) + "&w=400&h=300&no=1"
 	}
 	return "/api/thumb?item=" + url.QueryEscape(item.ID)
 }
@@ -284,14 +287,33 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, st)
 }
 
+// thumbSuffix builds the size suffix for a base URL from the w, h
+// and no query parameters: "=w400" for a photo, "=w400-h300-no" for
+// a video thumbnail frame (the -no drops the play-button overlay).
+// Widths and heights are clamped to [100, 4000].
+func thumbSuffix(w, h, no string) string {
+	width := 400
+	if n, err := strconv.Atoi(w); err == nil {
+		width = min(max(n, 100), 4000)
+	}
+	suffix := fmt.Sprintf("=w%d", width)
+	if n, err := strconv.Atoi(h); err == nil && n >= 100 && n <= 4000 {
+		suffix += fmt.Sprintf("-h%d", n)
+	}
+	if no == "1" {
+		suffix += "-no"
+	}
+	return suffix
+}
+
 // handleThumb serves one thumbnail through the server: it fetches the
-// picked item's base URL (sized to the w parameter, 400px by default,
-// which also converts HEIC to JPEG) with the user's token and streams
-// it to the page. A plain <img> to the base URL cannot send the
-// Authorization header, so the browser gets a 403 and the thumbnail
-// breaks — that is why this proxy exists. Base URLs live about 60
-// minutes, so a stale page's thumbnails fail here with a 502 and the
-// page drops the image.
+// picked item's base URL (sized per the w/h/no parameters, 400px wide
+// by default, which also converts HEIC to JPEG) with the user's token
+// and streams it to the page. A plain <img> to the base URL cannot
+// send the Authorization header, so the browser gets a 403 and the
+// thumbnail breaks — that is why this proxy exists. Base URLs live
+// about 60 minutes, so a stale page's thumbnails fail here with a 502
+// and the page drops the image.
 func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("item")
 	if id == "" {
@@ -305,24 +327,21 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown thumbnail", http.StatusNotFound)
 		return
 	}
-	width := 400
-	if q := r.URL.Query().Get("w"); q != "" {
-		if n, err := strconv.Atoi(q); err == nil {
-			width = min(max(n, 100), 4000)
-		}
-	}
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, ref.baseURL+fmt.Sprintf("=w%d", width), nil)
+	q := r.URL.Query()
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, ref.baseURL+thumbSuffix(q.Get("w"), q.Get("h"), q.Get("no")), nil)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("could not build the thumbnail request: %v", err), http.StatusInternalServerError)
 		return
 	}
 	resp, err := s.fetchMedia(req)
 	if err != nil {
+		log.Printf("findmissing: thumbnail %s: fetch failed: %v", id, err)
 		http.Error(w, fmt.Sprintf("could not fetch the thumbnail: %v", err), http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		log.Printf("findmissing: thumbnail %s: upstream %d", id, resp.StatusCode)
 		http.Error(w, "could not fetch the thumbnail", http.StatusBadGateway)
 		return
 	}
@@ -333,6 +352,29 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 	if _, err := io.Copy(w, resp.Body); err != nil {
 		log.Printf("could not stream thumbnail %s: %v", id, err)
 	}
+}
+
+// fetchWithRetry fetches req, retrying once after 2s on a transport
+// error or a 5xx — Google's video transcode can fail the first time a
+// video is requested. A 4xx is permanent (an expired base URL, a
+// video that has not finished processing) and is not retried.
+func (s *Server) fetchWithRetry(req *http.Request) (*http.Response, error) {
+	var resp *http.Response
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			time.Sleep(2 * time.Second)
+		}
+		resp, err = s.fetchMedia(req)
+		if err != nil {
+			continue
+		}
+		if resp.StatusCode < 500 {
+			return resp, nil
+		}
+		resp.Body.Close()
+	}
+	return resp, err
 }
 
 // handleVideo serves one picked video through the server: it fetches
@@ -361,16 +403,20 @@ func (s *Server) handleVideo(w http.ResponseWriter, r *http.Request) {
 	if rng := r.Header.Get("Range"); rng != "" {
 		req.Header.Set("Range", rng)
 	}
-	resp, err := s.fetchMedia(req)
+	start := time.Now()
+	resp, err := s.fetchWithRetry(req)
 	if err != nil {
+		log.Printf("findmissing: video %s: fetch failed: %v", id, err)
 		http.Error(w, fmt.Sprintf("could not fetch the video: %v", err), http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+		log.Printf("findmissing: video %s: upstream %d after %s", id, resp.StatusCode, time.Since(start).Round(time.Millisecond))
 		http.Error(w, "could not fetch the video", http.StatusBadGateway)
 		return
 	}
+	log.Printf("findmissing: video %s: upstream %d %s (%s) in %s", id, resp.StatusCode, resp.Header.Get("Content-Type"), resp.Header.Get("Content-Length"), time.Since(start).Round(time.Millisecond))
 	for _, h := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"} {
 		if v := resp.Header.Get(h); v != "" {
 			w.Header().Set(h, v)
