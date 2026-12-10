@@ -117,9 +117,9 @@ instead:
 go run cmd/suggestnames/main.go --web [--stub] /path/to/date/folders
 ```
 
-It starts a local server on 127.0.0.1 with an OS-assigned port (never
-8080 — the Photos OAuth callback uses that), prints the URL, and opens
-it in the browser on macOS. The page lists the folders with progress;
+It starts a local server on 127.0.0.1:8765 by default (--port to
+change it; never 8080 — the Photos OAuth callback uses that), prints
+the URL, and opens it in the browser on macOS. The page lists the folders with progress;
 per folder it shows each cluster's photos as thumbnails next to the
 candidate shortlist (name, type, distance, address — the type is shown
 so a cafe, a restaurant, and a trailhead are easy to tell apart).
@@ -141,8 +141,8 @@ Confirming a rename moves to the next folder, scrolled back to the
 top. Places is only called for folders you actually open, one call per
 cluster, and `--dry-run` / `--yes` do not apply with `--web`. The
 header shows Places API usage for the month against the 5,000-call
-free tier, with today's count and a "counting since" note, updating
-live as stops are searched and re-searched.
+free tier in one compact row, with today's count and a "since" note,
+updating live as stops are searched and re-searched.
 
 A folder's identity is its `YYYY-MM-DD` date prefix, not its full
 name: renames only ever change the description after the date. The

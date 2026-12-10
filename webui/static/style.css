@@ -40,15 +40,17 @@ header h1 { font-size: 19px; margin: 0 0 2px; letter-spacing: -0.01em; }
 header p { margin: 0; color: var(--muted); font-size: 13px; }
 header #refresh { margin-top: 8px; padding: 5px 11px; font-size: 13px; }
 
-/* Usage tally: calls this month against the 5,000-call free tier,
-   with a thin progress bar. The bar and text turn amber at 80% of
-   the tier, so a month that is nearly used up is hard to miss. */
-.usage { margin-top: 8px; font-size: 13px; color: var(--muted); max-width: 460px; }
-.usage-bar { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; margin: 4px 0 2px; }
-.usage-bar #usage-fill { height: 100%; width: 0%; background: var(--accent); border-radius: 3px; }
+/* Usage tally: calls this month against the 5,000-call free tier.
+   One compact row in the header — text, a short bar, and the
+   since-note inline — so it stays out of the way. The bar and text
+   turn amber at 80% of the tier, so a month that is nearly used up is
+   hard to miss. */
+.usage { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--muted); }
+.usage-bar { flex: 0 0 110px; height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
+.usage-bar #usage-fill { height: 100%; width: 0%; background: var(--accent); border-radius: 2px; }
 .usage.warn #usage-fill { background: #d97706; }
 .usage.warn #usage-text { color: #92400e; font-weight: 600; }
-.usage-since { font-size: 12px; }
+.usage-since { font-size: 11px; white-space: nowrap; }
 
 #layout { display: flex; align-items: flex-start; max-width: 1240px; margin: 0 auto; }
 

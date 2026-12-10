@@ -48,11 +48,11 @@
     var fill = document.getElementById("usage-fill");
     var since = document.getElementById("usage-since");
     var freeTier = u.freeTier || 5000;
-    text.textContent = "Places API: " + u.month.toLocaleString() + " / " + freeTier.toLocaleString() + " this month · " + u.today.toLocaleString() + " today" +
+    text.textContent = "Places API: " + u.month.toLocaleString() + " / " + freeTier.toLocaleString() + " · " + u.today.toLocaleString() + " today" +
       (u.counted ? "" : " (offline stub — not counted)");
     fill.style.width = Math.min(100, (u.month / freeTier) * 100) + "%";
     box.classList.toggle("warn", !!u.warning);
-    since.textContent = u.sinceDisplay ? "Counting since " + u.sinceDisplay : "";
+    since.textContent = u.sinceDisplay ? "since " + u.sinceDisplay : "";
   }
 
   function loadState() {
@@ -537,13 +537,19 @@
       // (trimmed) values. If the user is still typing in a text
       // field, keep their text as-is — otherwise a trailing space
       // they just typed is eaten mid-word when the round-trip comes
-      // back. Trimming happens on blur, not mid-typing.
+      // back. Trimming happens on blur, not mid-typing. Keep the
+      // caret where it was, too: rebuilding the field and dropping
+      // the caret at the end mid-edit is jarring when editing the
+      // middle of a name.
       var active = document.activeElement;
       var activeId = null;
       var activeValue = null;
+      var activeStart = null;
+      var activeEnd = null;
       if (active && active.tagName === "INPUT" && active.type === "text") {
         activeId = active.id;
         activeValue = active.value;
+        try { activeStart = active.selectionStart; activeEnd = active.selectionEnd; } catch (e) {}
       }
       currentDetail = detail;
       renderDetail(detail);
@@ -557,7 +563,14 @@
       if (t) {
         t.focus();
         if (t.setSelectionRange) {
-          try { t.setSelectionRange(t.value.length, t.value.length); } catch (e) {}
+          try {
+            // The field being typed in keeps its caret position
+            // (clamped to the value length); a field just given
+            // focus starts at the end, as before.
+            var pos = activeStart === null ? t.value.length : Math.min(activeStart, t.value.length);
+            var end = activeEnd === null ? pos : Math.min(activeEnd, t.value.length);
+            t.setSelectionRange(pos, end);
+          } catch (e) {}
         }
       }
     }).catch(function (err) {
