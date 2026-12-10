@@ -9,26 +9,27 @@
 <body>
 <header>
   <h1>Find photos missing from an album</h1>
-  <p>Pick the album, then pick the pictures to compare. The photos in your pick that are not in the album are the ones still to add.</p>
 </header>
 <main>
   <section id="step-album" class="card">
     <h2>1. Pick the album</h2>
     <label>Album name (just a label for this page)
-      <input id="album-name" type="text" placeholder="e.g. Turkey + Bologna — parents" autocomplete="off">
+      <input id="album-name" type="text" placeholder="e.g. Album name" autocomplete="off">
     </label>
-    <p class="hint">In the Picker, search for the album title — or open it under Collections — then select all its photos and tap Done. Albums are not listed directly, so search is how you get to one.</p>
     <button id="album-start" class="primary" type="button">Pick the album</button>
+    <button id="refresh-album" type="button" hidden>Refresh the album</button>
     <p id="album-status" class="status" aria-live="polite"></p>
-    <p id="album-picker" hidden><a id="album-link" href="#" target="_blank" rel="noopener">Open the Picker ↗</a> <span class="hint">The tab closes itself after you pick.</span></p>
+    <p id="album-picker" hidden><a id="album-link" href="#" target="_blank" rel="noopener">Open the Picker ↗</a></p>
+    <p id="refresh-status" class="status" aria-live="polite"></p>
+    <p id="refresh-picker" hidden><a id="refresh-link" href="#" target="_blank" rel="noopener">Open the Picker to re-pick the album ↗</a></p>
   </section>
 
   <section id="step-pictures" class="card" hidden>
     <h2>2. Pick the pictures to compare</h2>
-    <p class="hint">Select the pictures to check — a date range, a trip, or whatever you want to compare against the album. Each pick holds up to 2,000 items, so for a bigger range pick, then pick again: the picks add up, and a photo picked twice is counted once.</p>
     <button id="pictures-start" class="primary" type="button">Pick the pictures</button>
+    <button id="pictures-reselect" type="button" hidden>Reselect the pictures</button>
     <p id="pictures-status" class="status" aria-live="polite"></p>
-    <p id="pictures-picker" hidden><a id="pictures-link" href="#" target="_blank" rel="noopener">Open the Picker ↗</a> <span class="hint">The tab closes itself after you pick.</span></p>
+    <p id="pictures-picker" hidden><a id="pictures-link" href="#" target="_blank" rel="noopener">Open the Picker ↗</a></p>
     <div id="pictures-more" hidden>
       <button id="pictures-add" type="button">Add more pictures</button>
       <button id="pictures-finish" class="primary" type="button">Show the diff</button>
@@ -43,15 +44,9 @@
       <button id="copy" type="button">Copy missing filenames</button>
       <button id="copy-selected" type="button" disabled>Copy selected filenames</button>
       <button id="open-selected" type="button" disabled>Open selected in new tabs</button>
-      <button id="select-all" type="button">Select all</button>
-      <button id="select-none" type="button">Clear</button>
       <span id="copied" class="hint" hidden>Copied.</span>
       <span id="tabs-blocked" class="hint" hidden></span>
-      <button id="refresh-album" type="button">Refresh album</button>
-      <button id="reset" type="button">Start over</button>
     </div>
-    <p id="refresh-status" class="status" aria-live="polite"></p>
-    <p id="refresh-picker" hidden><a id="refresh-link" href="#" target="_blank" rel="noopener">Open the Picker to re-pick the album ↗</a> <span class="hint">Your pictures stay as they are — only the album is re-fetched.</span></p>
     <div class="exclude">
       <span>Exclude taken dates</span>
       <span class="date-wrap">
@@ -66,6 +61,9 @@
       <button id="exclude-apply" type="button">Apply</button>
       <button id="exclude-clear" type="button">Clear</button>
       <span id="excluded-note" class="hint"></span>
+    </div>
+    <div class="select-row">
+      <label><input id="select-all-check" type="checkbox"> Select all</label>
     </div>
     <div id="diff-list"></div>
     <details id="present-wrap">

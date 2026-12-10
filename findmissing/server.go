@@ -147,10 +147,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/album/refresh-status", s.handleAlbumRefreshStatus)
 	s.mux.HandleFunc("POST /api/pictures/start", s.handlePicturesStart)
 	s.mux.HandleFunc("GET /api/pictures/status", s.handlePicturesStatus)
+	s.mux.HandleFunc("POST /api/pictures/reselect", s.handlePicturesReselect)
 	s.mux.HandleFunc("POST /api/pictures/finish", s.handlePicturesFinish)
 	s.mux.HandleFunc("POST /api/pictures/exclude", s.handlePicturesExclude)
 	s.mux.HandleFunc("POST /api/pictures/exclude-clear", s.handlePicturesExcludeClear)
-	s.mux.HandleFunc("POST /api/reset", s.handleReset)
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -484,6 +484,26 @@ func (s *Server) handlePicturesStart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"pickerUri": session.PickerURI + "/autoclose"})
 }
 
+// handlePicturesReselect drops the picked pictures and starts a fresh
+// pictures pick: the album stays, the date exclusion is cleared (it
+// belonged to the old pictures), and the step goes back to pictures
+// until the new pick is finished. The in-flight fetch guard in
+// pollStep drops a fetch for the old session, so a reselect mid-poll
+// is safe.
+func (s *Server) handlePicturesReselect(w http.ResponseWriter, r *http.Request) {
+	session, err := s.client.NewPickerSession()
+	if err != nil {
+		http.Error(w, fmt.Sprintf("could not create a Picker session: %v", err), http.StatusInternalServerError)
+		return
+	}
+	s.mu.Lock()
+	s.pictures = pickState{sessionID: session.ID, pickerURI: session.PickerURI + "/autoclose", appendMode: true}
+	s.picturesFinished = false
+	s.excludeFrom, s.excludeTo = "", ""
+	s.mu.Unlock()
+	writeJSON(w, map[string]string{"pickerUri": session.PickerURI + "/autoclose"})
+}
+
 func (s *Server) handlePicturesFinish(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.picturesFinished = true
@@ -655,18 +675,6 @@ func (s *Server) handlePicturesStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"done": done, "count": count, "phase": phase})
-}
-
-func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	s.albumName = ""
-	s.album = pickState{}
-	s.albumRefresh = pickState{}
-	s.pictures = pickState{appendMode: true}
-	s.picturesFinished = false
-	s.excludeFrom, s.excludeTo = "", ""
-	s.mu.Unlock()
-	writeJSON(w, map[string]bool{"ok": true})
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

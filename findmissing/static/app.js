@@ -104,6 +104,16 @@ function render() {
   $('album-picker').hidden = !state.albumPicker || state.albumDone;
   if (state.albumPicker) $('album-link').href = state.albumPicker;
   if (state.albumDone) setInputValue($('album-name'), state.albumName || '');
+  // Refresh lives in the album section, beside Pick the album: it is
+  // only there once an album exists, and it is disabled while a
+  // refresh is running. Its status line is cleared when idle so a
+  // finished poll does not leave a stale "Fetching…" behind.
+  $('refresh-album').hidden = !state.albumDone;
+  $('refresh-album').disabled = state.albumRefreshing;
+  if (!state.albumRefreshing) {
+    $('refresh-picker').hidden = true;
+    $('refresh-status').textContent = '';
+  }
 
   // The pictures step has three states: nothing picked yet (start
   // button), a pick in progress (polling owns the status line), and a
@@ -113,6 +123,11 @@ function render() {
   $('pictures-picker').hidden = !state.picturesPicker || state.picturesPickDone;
   if (state.picturesPicker) $('pictures-link').href = state.picturesPicker;
   $('pictures-more').hidden = !state.picturesPickDone || state.step === 'done';
+  // Reselect is how the pictures get swapped without starting over:
+  // it is there whenever pictures exist, and disabled while a pick
+  // is open.
+  $('pictures-reselect').hidden = state.picturesCount === 0;
+  $('pictures-reselect').disabled = !!state.picturesPicker && !state.picturesPickDone;
   if (state.picturesPickDone && state.step === 'pictures') {
     $('pictures-status').textContent =
       `${state.picturesCount} photo${state.picturesCount === 1 ? '' : 's'} picked so far — add more, or show the diff.`;
@@ -128,17 +143,11 @@ function render() {
     if (state.excludedCount > 0) summary += ` (${state.excludedCount} excluded)`;
     summary += ` · ${state.present.length} already in it · ${state.missing.length} missing.`;
     $('summary').textContent = summary;
-    if (!state.albumRefreshing) {
-      $('refresh-status').textContent = `Album: ${state.albumCount} photo${state.albumCount === 1 ? '' : 's'}.`;
-      $('refresh-album').disabled = false;
-      $('refresh-picker').hidden = true;
-    }
     setInputValue($('exclude-from'), state.excludeFrom || '');
     setInputValue($('exclude-to'), state.excludeTo || '');
     $('excluded-note').textContent = state.excludedCount > 0
       ? `${state.excludedCount} picture${state.excludedCount === 1 ? '' : 's'} excluded from the comparison.`
       : '';
-    $('copy').textContent = 'Copy missing filenames';
     const mainItems = mainList();
     const emptyText = 'Nothing is missing — everything you picked is already in the album.';
     renderList($('diff-list'), mainItems, emptyText, true);
@@ -183,6 +192,16 @@ function updateSelectionUI() {
   openBtn.textContent = selected.size === 0
     ? 'Open selected in new tabs'
     : `Open selected in new tabs (${selected.size})`;
+  // The master checkbox above the list mirrors the missing list only:
+  // checked when every missing photo is ticked, indeterminate when
+  // some are, disabled when there is nothing to tick. It never
+  // touches the "Already in the album" list below.
+  const box = $('select-all-check');
+  const total = mainList().length;
+  const checked = mainList().filter((m) => selected.has(itemKey(m))).length;
+  box.disabled = total === 0;
+  box.checked = total > 0 && checked === total;
+  box.indeterminate = checked > 0 && checked < total;
 }
 
 function renderList(el, items, emptyText, selectable) {
@@ -421,7 +440,7 @@ async function startAlbum() {
   }
   const data = await res.json();
   navigatePickerTab(tab, data.pickerUri, $('album-link'), $('album-picker'));
-  startPolling(pollAlbum, $('album-status'), 'Picker open — search for the album, select its photos, then tap Done.', 'Your pick is ready — fetching the album photos…');
+  startPolling(pollAlbum, $('album-status'), 'Picker open…', 'Your pick is ready — fetching the album photos…');
 }
 
 async function pollAlbum() {
@@ -450,7 +469,7 @@ async function startPictures() {
   const data = await res.json();
   navigatePickerTab(tab, data.pickerUri, $('pictures-link'), $('pictures-picker'));
   $('pictures-more').hidden = true;
-  startPolling(pollPictures, $('pictures-status'), 'Picker open — select the pictures to compare, then tap Done.', 'Your pick is ready — fetching the pictures…');
+  startPolling(pollPictures, $('pictures-status'), 'Picker open…', 'Your pick is ready — fetching the pictures…');
 }
 
 async function pollPictures() {
@@ -462,6 +481,28 @@ async function pollPictures() {
     return true;
   }
   return { phase: data.phase || 'waiting' };
+}
+
+// reselectPictures drops the picked pictures and starts a fresh
+// pictures pick, keeping the album: the step goes back to pictures
+// until the new pick is finished. The ticked set is not cleared —
+// it is keyed by filename + taken, so ticks carry over when the same
+// photos are re-picked and drop when they are not.
+async function reselectPictures() {
+  stopPolling();
+  const tab = openPickerTab();
+  $('pictures-reselect').disabled = true;
+  const res = await fetch('/api/pictures/reselect', { method: 'POST' });
+  $('pictures-reselect').disabled = false;
+  if (!res.ok) {
+    if (tab) tab.close();
+    setStatus($('pictures-status'), 'Could not start the Picker: ' + (await res.text()), false);
+    return;
+  }
+  const data = await res.json();
+  navigatePickerTab(tab, data.pickerUri, $('pictures-link'), $('pictures-picker'));
+  $('pictures-more').hidden = true;
+  startPolling(pollPictures, $('pictures-status'), 'Picker open…', 'Your pick is ready — fetching the pictures…');
 }
 
 async function finishPictures() {
@@ -481,7 +522,7 @@ async function refreshAlbum() {
   }
   const data = await res.json();
   navigatePickerTab(tab, data.pickerUri, $('refresh-link'), $('refresh-picker'));
-  startPolling(pollRefresh, $('refresh-status'), 'Picker open — re-pick the album, then tap Done. Your pictures stay as they are.', 'Your pick is ready — fetching the album photos…');
+  startPolling(pollRefresh, $('refresh-status'), 'Picker open…', 'Your pick is ready — fetching the album photos…');
 }
 
 async function pollRefresh() {
@@ -559,26 +600,23 @@ function openSelected() {
   }
 }
 
-function selectAll() {
-  if (!state) return;
-  for (const m of mainList()) selected.add(itemKey(m));
-  loadState();
-}
-
-function selectNone() {
-  selected.clear();
-  loadState();
-}
-
-async function reset() {
-  stopPolling();
-  await fetch('/api/reset', { method: 'POST' });
-  $('album-name').value = '';
+// toggleSelectAll is the master checkbox above the missing list:
+// checking it ticks every missing photo, unchecking it clears the
+// set. The ticked set is keyed by filename + taken, so ticks survive
+// a re-render and carry over when the same photos are re-picked.
+function toggleSelectAll() {
+  const box = $('select-all-check');
+  if (box.checked) {
+    for (const m of mainList()) selected.add(itemKey(m));
+  } else {
+    selected.clear();
+  }
   loadState();
 }
 
 $('album-start').addEventListener('click', startAlbum);
 $('pictures-start').addEventListener('click', startPictures);
+$('pictures-reselect').addEventListener('click', reselectPictures);
 $('pictures-add').addEventListener('click', startPictures);
 $('pictures-finish').addEventListener('click', finishPictures);
 $('refresh-album').addEventListener('click', refreshAlbum);
@@ -587,9 +625,7 @@ $('exclude-clear').addEventListener('click', clearExclude);
 $('copy').addEventListener('click', copyMissing);
 $('copy-selected').addEventListener('click', copySelected);
 $('open-selected').addEventListener('click', openSelected);
-$('select-all').addEventListener('click', selectAll);
-$('select-none').addEventListener('click', selectNone);
-$('reset').addEventListener('click', reset);
+$('select-all-check').addEventListener('change', toggleSelectAll);
 
 // The calendar buttons open the date picker's own calendar — typing
 // in the field still works too. showPicker is missing in older
