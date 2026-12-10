@@ -98,7 +98,8 @@ header #refresh { margin-top: 8px; padding: 5px 11px; font-size: 13px; }
   margin-bottom: 18px;
   box-shadow: var(--shadow);
 }
-.cluster h3 { margin: 0 0 12px; font-size: 15px; font-weight: 650; }
+.cluster-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.cluster-head h3 { margin: 0; font-size: 15px; font-weight: 650; }
 
 .photos { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
 .photos figure { margin: 0; width: 160px; }

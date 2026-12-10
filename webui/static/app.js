@@ -299,7 +299,23 @@
     var title = "Stop " + (cluster.index + 1) + " of " + d.clusters.length + " — " +
       photos.length + " photo" + (photos.length === 1 ? "" : "s") + ", " +
       fmtTime(start) + "–" + fmtTime(end);
-    div.appendChild(el("h3", null, title));
+    var head = el("div", "cluster-head");
+    head.appendChild(el("h3", null, title));
+    if (cluster.centerLat && cluster.centerLong) {
+      // A link to the stop's center on Google Maps, so the spot can
+      // be looked at by hand. The search URL takes the coordinates
+      // as the query and drops a pin at them — the same documented
+      // search form the candidate links use.
+      var mapLink = document.createElement("a");
+      mapLink.href = "https://www.google.com/maps/search/?api=1&query=" + cluster.centerLat + "," + cluster.centerLong;
+      mapLink.target = "_blank";
+      mapLink.rel = "noopener";
+      mapLink.className = "maps-link";
+      mapLink.textContent = "Map ↗";
+      mapLink.title = "Open this stop's location in Google Maps";
+      head.appendChild(mapLink);
+    }
+    div.appendChild(head);
 
     var strip = el("div", "photos");
     photos.forEach(function (photo, i) {

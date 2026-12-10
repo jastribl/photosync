@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -517,6 +518,32 @@ func TestReopenSkippedFolder(t *testing.T) {
 	}
 }
 
+func TestClustersCarryCenter(t *testing.T) {
+	root, places := fixtureRoot(t)
+	s := newTestServer(t, root, places)
+	status, body := getJSON(t, s, "/api/folders/2026-11-27")
+	if status != http.StatusOK {
+		t.Fatalf("folder status = %d: %v", status, body)
+	}
+	clusters := body["clusters"].([]any)
+	if len(clusters) != 2 {
+		t.Fatalf("clusters = %d, want 2", len(clusters))
+	}
+	// The fixture's 2026-11-27 photos are all at 41.0082, 28.9784
+	// (Sultanahmet, Istanbul), so both clusters center there — the
+	// point the page links to Google Maps. Compared with a small
+	// tolerance: the centroid arithmetic leaves the last bits of
+	// the longitude inexact (28.978399999999997).
+	for i, c := range clusters {
+		cl := c.(map[string]any)
+		lat, _ := cl["centerLat"].(float64)
+		lng, _ := cl["centerLong"].(float64)
+		if math.Abs(lat-41.0082) > 1e-6 || math.Abs(lng-28.9784) > 1e-6 {
+			t.Errorf("cluster %d center = %v, %v, want 41.0082, 28.9784", i, lat, lng)
+		}
+	}
+}
+
 func TestNoGPSFolder(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
@@ -778,13 +805,18 @@ func TestVideoWithoutFFmpegDegrades(t *testing.T) {
 	if clip["video"] != nil && clip["video"] != "" {
 		t.Errorf("video URL = %v, want empty without ffmpeg", clip["video"])
 	}
-	// The thumb degrades to a placeholder tile, not an error.
-	status, ct, _ := getRaw(t, s, "/api/thumb/2026-11-27/clip.mov")
+	// The thumb degrades to a placeholder tile, not an error — and
+	// the tile names the fix, instead of the old "unavailable on
+	// this machine" that left the cause a mystery.
+	status, ct, thumbBody := getRaw(t, s, "/api/thumb/2026-11-27/clip.mov")
 	if status != http.StatusOK {
 		t.Fatalf("thumb status = %d, want 200 with a placeholder", status)
 	}
 	if !strings.Contains(ct, "svg") {
 		t.Errorf("thumb content-type = %q, want an SVG placeholder", ct)
+	}
+	if !strings.Contains(string(thumbBody), "brew install ffmpeg") {
+		t.Errorf("placeholder tile = %q, want it to name the fix (brew install ffmpeg)", string(thumbBody))
 	}
 	status, _, _ = getRaw(t, s, "/api/video/2026-11-27/clip.mov")
 	if status == http.StatusOK {

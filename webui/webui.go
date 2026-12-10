@@ -29,6 +29,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
+	"log"
 	"math"
 	"net/http"
 	"net/url"
@@ -144,8 +146,12 @@ type clusterView struct {
 	ResultCount int         `json:"resultCount"`
 	LookupErr   string      `json:"lookupErr,omitempty"`
 
-	centerLat  float64
-	centerLong float64
+	// CenterLat/CenterLong is the cluster's center: the median
+	// centroid of its photos' GPS points, the same point the
+	// Places search ran from. The page links it to Google Maps so
+	// the spot can be looked at by hand.
+	CenterLat  float64 `json:"centerLat"`
+	CenterLong float64 `json:"centerLong"`
 }
 
 type photoView struct {
@@ -631,8 +637,8 @@ func (s *Server) loadFolderLocked(f *folderState) {
 			// third having zero Nearby Search results).
 			Photos:     []photoView{},
 			Candidates: []placeView{},
-			centerLat:  cluster.CenterLat,
-			centerLong: cluster.CenterLong,
+			CenterLat:  cluster.CenterLat,
+			CenterLong: cluster.CenterLong,
 		}
 		for _, p := range cluster.Photos {
 			pv := photoView{
@@ -724,7 +730,7 @@ func folderDescription(name string) string {
 // first, so a failed or empty search still leaves the cluster
 // renderable.
 func (s *Server) searchClusterLocked(view *clusterView, count int) {
-	places, err := s.cfg.Places.SearchNearby(context.Background(), view.centerLat, view.centerLong, s.cfg.RadiusM, count)
+	places, err := s.cfg.Places.SearchNearby(context.Background(), view.CenterLat, view.CenterLong, s.cfg.RadiusM, count)
 	view.Candidates = []placeView{}
 	view.LookupErr = ""
 	if err != nil {
@@ -747,7 +753,7 @@ func (s *Server) searchClusterLocked(view *clusterView, count int) {
 			ID:        place.ID,
 			Name:      place.Name,
 			Type:      kind,
-			DistanceM: int(haversineM(view.centerLat, view.centerLong, place.Lat, place.Long) + 0.5),
+			DistanceM: int(haversineM(view.CenterLat, view.CenterLong, place.Lat, place.Long) + 0.5),
 			Address:   place.Address,
 		})
 	}
@@ -1217,14 +1223,22 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 		s.servePlaceholder(w, "HEIC preview unavailable on this machine")
 	case ".mov", ".mp4":
 		// Videos show a poster frame from ffmpeg; without it, a
-		// clear placeholder tile — never an error.
+		// clear placeholder tile — never an error. The tile names
+		// the fix (brew install ffmpeg): "unavailable" on its own
+		// left the cause a mystery, and the tile is where a
+		// missing ffmpeg is first noticed.
 		if s.hasFFmpeg {
 			if poster, ok := s.convertedPoster(path, info); ok {
 				http.ServeFile(w, r, poster)
 				return
 			}
+			// ffmpeg is installed but the poster failed (the
+			// error is logged by convertedPoster): say so,
+			// instead of blaming a missing ffmpeg.
+			s.servePlaceholder(w, "Video preview failed\nSee the server log for the ffmpeg error")
+			return
 		}
-		s.servePlaceholder(w, "Video preview unavailable on this machine")
+		s.servePlaceholder(w, "Video preview needs ffmpeg\nInstall it with: brew install ffmpeg")
 	default:
 		s.servePlaceholder(w, "No preview for this file")
 	}
@@ -1265,6 +1279,10 @@ func (s *Server) convertedPoster(path string, info os.FileInfo) (string, bool) {
 		return poster, true
 	}
 	if err := s.convertPoster(path, poster); err != nil {
+		// Log the cause: the thumb handler can only say the
+		// preview failed, and without this the ffmpeg error
+		// would be swallowed silently.
+		log.Printf("poster for %s: %v", path, err)
 		return "", false
 	}
 	return poster, true
@@ -1310,7 +1328,7 @@ func (s *Server) handleVideo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.hasFFmpeg {
-		http.Error(w, "video playback needs ffmpeg", http.StatusNotFound)
+		http.Error(w, "video playback needs ffmpeg — install it with: brew install ffmpeg", http.StatusNotFound)
 		return
 	}
 	ext := strings.ToLower(filepath.Ext(name))
@@ -1364,8 +1382,22 @@ func convertVideoWithFFmpeg(src, dst string) error {
 }
 
 // servePlaceholder renders a small tile explaining why there is no
-// photo preview, so the cluster still lays out correctly.
+// photo preview, so the cluster still lays out correctly. The
+// message may span lines, separated by "\n" — the tile is 400px
+// wide, so a one-liner naming both the cause and the fix would
+// not fit.
 func (s *Server) servePlaceholder(w http.ResponseWriter, message string) {
 	w.Header().Set("Content-Type", "image/svg+xml")
-	fmt.Fprintf(w, `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="#e8e8e8"/><text x="200" y="150" font-family="sans-serif" font-size="16" fill="#666" text-anchor="middle">%s</text></svg>`, message)
+	lines := strings.Split(message, "\n")
+	// Center the block vertically: the first line sits above the
+	// middle by half the block height, lines 24px apart.
+	y := 150 - (len(lines)-1)*12
+	var b strings.Builder
+	b.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="#e8e8e8"/>`)
+	for _, line := range lines {
+		fmt.Fprintf(&b, `<text x="200" y="%d" font-family="sans-serif" font-size="16" fill="#666" text-anchor="middle">%s</text>`, y, html.EscapeString(line))
+		y += 24
+	}
+	b.WriteString(`</svg>`)
+	fmt.Fprint(w, b.String())
 }

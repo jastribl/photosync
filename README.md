@@ -125,7 +125,10 @@ candidate shortlist (name, type, distance — the type is shown
 so a cafe, a restaurant, and a trailhead are easy to tell apart;
 the address is hidden, and a Maps link beside each candidate opens
 its Google listing in a new tab, built from the place ID the search
-already returned, so it costs no extra call).
+already returned, so it costs no extra call). Each stop's heading
+has a Map link too, opening Google Maps at the stop's center — the
+average of its photos' GPS points — in a new tab, so the spot
+itself can be checked by hand.
 Click a thumbnail to see it larger in a lightbox (prev/next inside the
 same stop, Esc or a click outside closes it). Picking is simple: click
 a candidate to select it, click it again to undo; or just type a name
@@ -186,8 +189,8 @@ so a clip taken at lunch sits with the lunch photos. The grid shows a
 poster frame with a play badge, and the lightbox plays the clip from a
 stream-copy MP4 remux — fast, no re-encode. That needs `ffmpeg`
 (`brew install ffmpeg` on a Mac); without it, videos still cluster
-correctly but show a placeholder tile and no player, and the server
-says so once at startup. H.264 plays everywhere; HEVC remuxes to MP4
+correctly but show a placeholder tile and no player — the tile
+names the fix, and the server says so once at startup. H.264 plays everywhere; HEVC remuxes to MP4
 and plays in Safari and recent Chrome on Mac. An H.264 `.mp4` is
 served as-is. Converted files live in the same per-run temp dir as
 thumbnails and are cleaned up on exit.
