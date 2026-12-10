@@ -10,6 +10,7 @@
   --accent-soft: #eaf1fe;
   --accent-hover: #1d4ed8;
   --ok: #15803d;
+  --danger: #dc2626;
   --radius: 10px;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.08);
 }
@@ -25,6 +26,7 @@
     --accent-soft: #1e3a5f;
     --accent-hover: #93c5fd;
     --ok: #4ade80;
+    --danger: #f87171;
   }
 }
 
@@ -82,6 +84,7 @@ input[type="text"] {
 }
 
 .hint { color: var(--muted); font-size: 13px; }
+.hint.error { color: var(--danger); }
 
 /* Spinner beside a status line while the page is waiting on the
    Picker or the server. It is created once per status element and

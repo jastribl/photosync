@@ -142,9 +142,9 @@ function render() {
     $('summary').textContent = summary;
     setInputValue($('exclude-from'), state.excludeFrom || '');
     setInputValue($('exclude-to'), state.excludeTo || '');
-    $('excluded-note').textContent = state.excludedCount > 0
+    setExcludeNote(state.excludedCount > 0
       ? `${state.excludedCount} picture${state.excludedCount === 1 ? '' : 's'} excluded from the comparison.`
-      : '';
+      : '', false);
     const mainItems = mainList();
     const emptyText = 'Nothing is missing — everything you picked is already in the album.';
     renderList($('diff-list'), mainItems, emptyText, true);
@@ -165,6 +165,14 @@ function mainList() {
 // (a refresh, an exclusion) — the key is stable across renders of
 // the same diff.
 const selected = new Set();
+
+// lastClickedKey is the anchor for shift-click range selection: a
+// plain click sets it, and a shift-click ticks (or unticks) every row
+// between the anchor and the clicked row. Each shift-click only
+// touches its own range, so several ranges with gaps between them can
+// be built up one at a time. The anchor is the item's key, not its
+// index, so it survives a re-render of the list.
+let lastClickedKey = null;
 
 function itemKey(item) {
   return `${item.filename}|${item.taken}`;
@@ -215,9 +223,38 @@ function renderList(el, items, emptyText, selectable) {
       box.type = 'checkbox';
       box.setAttribute('aria-label', `Select ${item.filename}`);
       box.checked = selected.has(itemKey(item));
-      box.addEventListener('change', () => {
-        if (box.checked) selected.add(itemKey(item));
-        else selected.delete(itemKey(item));
+      // A click (not change) carries the shift key, which is what
+      // range selection needs. The click already toggled this box, so
+      // box.checked is its new state; the range takes that state.
+      box.addEventListener('click', (e) => {
+        const key = itemKey(item);
+        if (e.shiftKey && lastClickedKey !== null) {
+          const anchorIdx = items.findIndex((m) => itemKey(m) === lastClickedKey);
+          const clickedIdx = items.findIndex((m) => itemKey(m) === key);
+          if (anchorIdx !== -1 && clickedIdx !== -1) {
+            const lo = Math.min(anchorIdx, clickedIdx);
+            const hi = Math.max(anchorIdx, clickedIdx);
+            // The rows are in the same order as the items, so the
+            // checkboxes line up with them. Setting .checked directly
+            // does not fire an event, so there is no recursion.
+            const boxes = el.querySelectorAll('.row input[type="checkbox"]');
+            for (let j = lo; j <= hi; j++) {
+              const k = itemKey(items[j]);
+              if (box.checked) selected.add(k);
+              else selected.delete(k);
+              boxes[j].checked = box.checked;
+            }
+          } else {
+            // The anchor is gone (the list changed since the last
+            // click): fall back to a plain click.
+            if (box.checked) selected.add(key);
+            else selected.delete(key);
+          }
+        } else {
+          if (box.checked) selected.add(key);
+          else selected.delete(key);
+        }
+        lastClickedKey = key;
         updateSelectionUI();
       });
       row.appendChild(box);
@@ -505,6 +542,35 @@ async function reselectPictures() {
   startPolling(pollPictures, $('pictures-status'), 'Picker open…', 'Your pick is ready — fetching the pictures…');
 }
 
+// setExcludeNote writes the note to the right of the date range: the
+// excluded count, or an error. The error is transient — the next
+// render (after an apply or a clear) replaces it with the count.
+function setExcludeNote(text, isError) {
+  const note = $('excluded-note');
+  note.textContent = text;
+  note.classList.toggle('error', !!isError);
+}
+
+// onExcludeChange is the date range applying itself: as soon as both
+// dates are set the exclusion goes in, with no Apply button to press.
+// One date alone is an incomplete range, so it shows an error instead
+// of applying; clearing both clears the exclusion.
+function onExcludeChange() {
+  const from = $('exclude-from').value;
+  const to = $('exclude-to').value;
+  if (from && to) {
+    if (from > to) {
+      setExcludeNote('The from date is after the to date.', true);
+      return;
+    }
+    applyExclude();
+  } else if (from || to) {
+    setExcludeNote('Pick both dates to exclude a range.', true);
+  } else if (state && (state.excludeFrom || state.excludeTo)) {
+    clearExclude();
+  }
+}
+
 async function applyExclude() {
   const res = await fetch('/api/pictures/exclude', {
     method: 'POST',
@@ -512,7 +578,7 @@ async function applyExclude() {
     body: JSON.stringify({ from: $('exclude-from').value, to: $('exclude-to').value }),
   });
   if (!res.ok) {
-    $('excluded-note').textContent = await res.text();
+    setExcludeNote(await res.text(), true);
     return;
   }
   loadState();
@@ -582,7 +648,8 @@ $('album-start').addEventListener('click', startAlbum);
 $('pictures-start').addEventListener('click', startPictures);
 $('pictures-reselect').addEventListener('click', reselectPictures);
 $('pictures-add').addEventListener('click', startPictures);
-$('exclude-apply').addEventListener('click', applyExclude);
+$('exclude-from').addEventListener('change', onExcludeChange);
+$('exclude-to').addEventListener('change', onExcludeChange);
 $('exclude-clear').addEventListener('click', clearExclude);
 $('copy').addEventListener('click', copyMissing);
 $('copy-selected').addEventListener('click', copySelected);
