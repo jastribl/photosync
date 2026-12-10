@@ -48,7 +48,7 @@
     var fill = document.getElementById("usage-fill");
     var since = document.getElementById("usage-since");
     var freeTier = u.freeTier || 5000;
-    text.textContent = "Places API: " + u.month + " / " + freeTier.toLocaleString() + " this month · " + u.today + " today" +
+    text.textContent = "Places API: " + u.month.toLocaleString() + " / " + freeTier.toLocaleString() + " this month · " + u.today.toLocaleString() + " today" +
       (u.counted ? "" : " (offline stub — not counted)");
     fill.style.width = Math.min(100, (u.month / freeTier) * 100) + "%";
     box.classList.toggle("warn", !!u.warning);
