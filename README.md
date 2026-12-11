@@ -5,7 +5,8 @@ A set of small Go CLIs (see `AGENTS.md` for a tool-by-tool overview). The
 most-used ones are `labelphotos` (adds folder-name labels inside an album),
 `createalbum`, and `sortlocal` (sorts local photos into date folders).
 `suggestnames` proposes names for those date folders from the places near
-where each day's photos were taken.
+where each day's photos were taken, and `labelui` is the web UI that
+names folders and then labels albums from the same page.
 There is no database — local state is just
 `config/config.json` + `config/token.json` and the `cache/` folder.
 
@@ -21,7 +22,7 @@ listing the app's albums); if your token predates that scope, delete
 
 ## Build
 ```
-make build_all   # builds all 5 tools into bin/
+make build_all   # builds all 6 tools into bin/
 go vet ./...     # vet everything
 ```
 
@@ -41,6 +42,9 @@ go run cmd/createalbum/main.go "Album name"
 
 // Find which pictures are missing from an album:
 go run cmd/findmissing/main.go
+
+// Name folders, then label albums, in one web app:
+go run cmd/labelui/main.go /path/to/date/folders
 ```
 
 `labelphotos` is a dry run unless `--create` is passed. It opens a Picker
@@ -194,3 +198,66 @@ names the fix, and the server says so once at startup. H.264 plays everywhere; H
 and plays in Safari and recent Chrome on Mac. An H.264 `.mp4` is
 served as-is. Converted files live in the same per-run temp dir as
 thumbnails and are cleaned up on exit.
+## Label albums
+`labelui` is the web UI for the labelling step: one local web app
+that covers naming (`/`, the suggestnames flow) and then labelling
+(`/label`) for the same root dir of date folders. It is the same
+labelling as the `labelphotos` CLI, as a page instead of a command.
+
+```
+./bin/labelui /path/to/date/folders
+```
+
+(or `go run cmd/labelui/main.go /path/to/date/folders`). The page is
+served at http://127.0.0.1:8767 by default (`--port` to change it;
+never 8080 — the Photos OAuth callback uses that). It needs a Photos
+client and a Places API key at startup (the naming page needs Places),
+so both are required — a missing Places key is a fatal error, like
+suggestnames.
+
+The flow, per album:
+
+1. Tick the albums to label. Only albums created by this app appear
+   here — the Library API cannot list any others — so run
+   `createalbum` first for an album made in the Photos UI.
+2. Pick the album's photos in the Picker. That pick is the album's
+   known contents: the plan is built from what is actually in the
+   album, not from anchor probing. "Add more" accumulates another
+   pick (an album over the 2,000-item per-session cap is built in
+   batches). A pick can be saved under a name and loaded again later,
+   from the same saved list findmissing uses
+   (`cache/saved-picker-sessions.json`), so a batch labelled into
+   several albums is not re-picked every time.
+3. Choose which folders to label into each album in the folder ×
+   album matrix — all checked by default. Your choices are remembered
+   between runs in `cache/label-selections.json`, keyed by root dir
+   and album, so the same folders and albums come back as you left
+   them; a folder added later starts checked.
+4. Read the plan before writing anything: each label, the photo it
+   goes after (with how many fallbacks follow if that photo is
+   missing), or "at the front" for the last folder's label. A checked
+   folder with no photos in the album is shown as skipped, not
+   silently dropped.
+5. Run it: one label at a time, in plan order, with per-label results
+   and the same log lines the CLI prints. Stop finishes the current
+   label, then stops — the labels already added stay.
+
+The placement rules are exactly the CLI's: a label goes after the
+next folder's photos (oldest first), the last folder's label goes at
+the front, a label with no working anchor is left out rather than
+put at the front, and a folder whose picked photos are all proven
+missing is skipped. Re-running after a partial run duplicates the
+labels that already landed (addEnrichment is not idempotent and the
+app cannot list existing labels for phone-uploaded photos), so check
+the album before re-running.
+
+Cost: the header shows Library API calls made today against the
+10,000/day limit, counted in `cache/photos-usage.json` (gitignored,
+a daily count — the Library quota resets daily). Only requests to
+`photoslibrary.googleapis.com` count; Picker calls and token
+refreshes go elsewhere and do not count. The `labelphotos` CLI
+counts into the same file, so today's total is honest across tools.
+A corrupt tally file restarts at zero. There is no local cap — the
+console quota is the hard stop — and a quota failure reads as
+"daily quota reached" instead of the raw error. Pacing (a minimum
+interval between Library calls) is still parked.
