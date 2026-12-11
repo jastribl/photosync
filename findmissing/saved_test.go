@@ -300,6 +300,52 @@ func TestSavedLoadEmptySelection(t *testing.T) {
 	}
 }
 
+func TestSavedRename(t *testing.T) {
+	s := testSavedServer(t)
+	s.album = pickState{items: testSavedItems(2), done: true}
+	if rec := postJSON(t, s, "/api/saved", `{"name":"Old name","side":"album"}`); rec.Code != 200 {
+		t.Fatalf("save should be 200, got %d", rec.Code)
+	}
+	before := getState(t, s).Saved[0]
+	if rec := postJSON(t, s, "/api/saved/rename", fmt.Sprintf(`{"id":%q,"name":"New name"}`, before.ID)); rec.Code != 200 {
+		t.Fatalf("rename should be 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	after := getState(t, s).Saved[0]
+	if after.Name != "New name" {
+		t.Errorf("rename should change the name, got %q", after.Name)
+	}
+	if !after.SavedAt.Equal(before.SavedAt) || after.Count != before.Count {
+		t.Errorf("rename should not change when it was saved or how many items it has, got %+v", after)
+	}
+	if rec := postJSON(t, s, "/api/saved/rename", fmt.Sprintf(`{"id":%q,"name":"  "}`, before.ID)); rec.Code != 400 {
+		t.Errorf("a blank name should be 400, got %d", rec.Code)
+	}
+	if rec := postJSON(t, s, "/api/saved/rename", `{"id":"nope","name":"X"}`); rec.Code != 404 {
+		t.Errorf("an unknown id should be 404, got %d", rec.Code)
+	}
+	if got := getState(t, s).Saved[0].Name; got != "New name" {
+		t.Errorf("a failed rename should not change the name, got %q", got)
+	}
+}
+
+func TestSavedMaxFive(t *testing.T) {
+	s := testSavedServer(t)
+	s.album = pickState{items: testSavedItems(1), done: true}
+	for i := 1; i <= 5; i++ {
+		if rec := postJSON(t, s, "/api/saved", fmt.Sprintf(`{"name":"Batch %d","side":"album"}`, i)); rec.Code != 200 {
+			t.Fatalf("save %d should be 200, got %d", i, rec.Code)
+		}
+	}
+	if rec := postJSON(t, s, "/api/saved", `{"name":"Batch 6","side":"album"}`); rec.Code != 400 {
+		t.Errorf("a sixth save should be 400, got %d", rec.Code)
+	} else if !strings.Contains(rec.Body.String(), "already have 5") {
+		t.Errorf("the error should say the list is full, got %q", rec.Body.String())
+	}
+	if len(getState(t, s).Saved) != 5 {
+		t.Errorf("the list should still hold 5, got %d", len(getState(t, s).Saved))
+	}
+}
+
 func TestSavedDelete(t *testing.T) {
 	s := testSavedServer(t)
 	s.album = pickState{sessionID: "sess-album", items: testSavedItems(1), done: true}

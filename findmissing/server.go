@@ -178,6 +178,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/saved", s.handleSavedSave)
 	s.mux.HandleFunc("POST /api/saved/load", s.handleSavedLoad)
 	s.mux.HandleFunc("POST /api/saved/delete", s.handleSavedDelete)
+	s.mux.HandleFunc("POST /api/saved/rename", s.handleSavedRename)
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {

@@ -31,6 +31,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/jastribl/photosync/photos"
@@ -39,6 +40,12 @@ import (
 // savedSelectionsFile is where the named selections live. It is a
 // cache file, not a document — gitignored with the rest of cache/.
 const savedSelectionsFile = "cache/saved-picker-sessions.json"
+
+// maxSavedSelections caps the list at five: enough for the batches
+// he reuses, and the saved card stays a short, scrollable box
+// instead of growing without bound. Saving a sixth is refused
+// until one is removed.
+const maxSavedSelections = 5
 
 // savedSelection is one named pick: the items as they were picked,
 // and the Picker session they came from (for a fresh re-fetch while
@@ -190,6 +197,10 @@ func (s *Server) handleSavedSave(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the saved selections file is unreadable — remove or fix "+s.savedPath+" to save again", http.StatusInternalServerError)
 		return
 	}
+	if len(s.saved) >= maxSavedSelections {
+		http.Error(w, "you already have 5 saved selections — remove one to save another", http.StatusBadRequest)
+		return
+	}
 	var items []*photos.MediaItem
 	var sessionID string
 	var sessionExpires time.Time
@@ -318,6 +329,50 @@ func (s *Server) handleSavedLoad(w http.ResponseWriter, r *http.Request) {
 
 type deleteSelectionRequest struct {
 	ID string `json:"id"`
+}
+
+type renameSelectionRequest struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// handleSavedRename renames a saved selection. Only the name
+// changes — when it was saved, and the items in it, stay as they are.
+func (s *Server) handleSavedRename(w http.ResponseWriter, r *http.Request) {
+	var req renameSelectionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "could not read the rename request", http.StatusBadRequest)
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		http.Error(w, "name cannot be empty", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureSavedLocked()
+	if s.savedCorrupt {
+		http.Error(w, "the saved selections file is unreadable — remove or fix "+s.savedPath+" to rename again", http.StatusInternalServerError)
+		return
+	}
+	found := false
+	for i := range s.saved {
+		if s.saved[i].ID == req.ID {
+			s.saved[i].Name = name
+			found = true
+			break
+		}
+	}
+	if !found {
+		http.Error(w, "no saved selection with that id", http.StatusNotFound)
+		return
+	}
+	if err := writeSavedFile(s.savedPath, s.saved); err != nil {
+		http.Error(w, fmt.Sprintf("could not rename the selection: %v", err), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
 }
 
 // handleSavedDelete removes a saved selection from the list, so old

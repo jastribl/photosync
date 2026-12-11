@@ -209,43 +209,99 @@ function formatSavedAt(iso) {
   return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
+// savedLoading is the selection being loaded right now (its id and
+// which side it is loading as), or null. A load re-lists the Picker
+// session, which can take a while, so the row shows Loading… and its
+// buttons are disabled until it lands — and a second click while one
+// is in flight is ignored.
+let savedLoading = null;
+
+// renamingId is the selection being renamed, and renamingDraft is
+// what has been typed so far. The draft lives outside the DOM
+// because the list is rebuilt on every render, and a poll during a
+// rename would otherwise wipe what was typed.
+let renamingId = null;
+let renamingDraft = null;
+
 // renderSaved rebuilds the saved-selections list: name, size and when
-// it was saved, with Load as album, Load as pictures and Remove for
-// each. Names are user-typed, so they go in as text, never HTML.
+// it was saved, with Load as album, Load as pictures, Rename and
+// Remove for each. Names are user-typed, so they go in as text, never
+// HTML.
 function renderSaved() {
   const saved = state.saved || [];
   $('saved-empty').hidden = saved.length > 0;
   $('saved-error').textContent = '';
   const list = $('saved-list');
+  // The list is rebuilt on every render: if the rename field had
+  // focus, put it back afterwards so a poll mid-rename does not drop
+  // the caret.
+  const renameFocused = document.activeElement && document.activeElement.classList.contains('rename-input');
   list.textContent = '';
   for (const s of saved) {
     const row = document.createElement('div');
     row.className = 'saved-row';
     const meta = document.createElement('div');
     meta.className = 'saved-meta';
-    const name = document.createElement('span');
-    name.className = 'saved-name';
-    name.textContent = s.name;
-    const sub = document.createElement('span');
-    sub.className = 'saved-sub hint';
-    let subText = `${s.count} photo${s.count === 1 ? '' : 's'} · saved ${formatSavedAt(s.savedAt)}`;
-    // An expired session still loads from the stored items, so the
-    // entry stays usable — but say so before it is picked.
-    if (s.sessionExpired) subText += ' · session expired';
-    sub.textContent = subText;
-    meta.append(name, sub);
+    if (s.id === renamingId) {
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'rename-input';
+      input.value = renamingDraft !== null ? renamingDraft : s.name;
+      input.setAttribute('aria-label', `Rename ${s.name}`);
+      meta.appendChild(input);
+    } else {
+      const name = document.createElement('span');
+      name.className = 'saved-name';
+      name.textContent = s.name;
+      const sub = document.createElement('span');
+      sub.className = 'saved-sub hint';
+      let subText = `${s.count} photo${s.count === 1 ? '' : 's'} · saved ${formatSavedAt(s.savedAt)}`;
+      // An expired session still loads from the stored items, so the
+      // entry stays usable — but say so before it is picked.
+      if (s.sessionExpired) subText += ' · session expired';
+      sub.textContent = subText;
+      meta.append(name, sub);
+    }
     const actions = document.createElement('div');
     actions.className = 'saved-actions';
-    for (const [action, label] of [['load-album', 'Load as album'], ['load-pictures', 'Load as pictures'], ['remove', 'Remove']]) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.dataset.action = action;
-      btn.dataset.id = s.id;
-      btn.textContent = label;
-      actions.appendChild(btn);
+    if (s.id === renamingId) {
+      for (const [action, label] of [['rename-save', 'Save'], ['rename-cancel', 'Cancel']]) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.action = action;
+        btn.dataset.id = s.id;
+        btn.textContent = label;
+        actions.appendChild(btn);
+      }
+    } else {
+      const loading = savedLoading !== null && savedLoading.id === s.id;
+      const loadingSide = loading ? savedLoading.side : null;
+      for (const [action, label] of [['load-album', 'Load as album'], ['load-pictures', 'Load as pictures'], ['rename', 'Rename'], ['remove', 'Remove']]) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.action = action;
+        btn.dataset.id = s.id;
+        btn.disabled = loading;
+        const isLoadingBtn = (action === 'load-album' && loadingSide === 'album') || (action === 'load-pictures' && loadingSide === 'pictures');
+        if (isLoadingBtn) {
+          const spin = document.createElement('span');
+          spin.className = 'spinner';
+          btn.append(spin, document.createTextNode('Loading…'));
+        } else {
+          btn.textContent = label;
+        }
+        actions.appendChild(btn);
+      }
     }
     row.append(meta, actions);
     list.appendChild(row);
+  }
+  if (renamingId !== null && renameFocused) {
+    const input = list.querySelector('.rename-input');
+    if (input) {
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
   }
 }
 
@@ -652,17 +708,52 @@ async function saveSelection(side) {
 }
 
 // loadSaved loads a saved selection into a side: as the album, or as
-// the pictures to compare.
+// the pictures to compare. The load re-lists the Picker session,
+// which can take a while, so the row shows Loading… until it lands.
 async function loadSaved(id, side) {
-  const res = await fetch('/api/saved/load', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id, side }),
-  });
-  if (!res.ok) {
-    $('saved-error').textContent = 'Could not load: ' + (await res.text());
+  if (savedLoading) return;
+  savedLoading = { id, side };
+  renderSaved();
+  let err = null;
+  try {
+    const res = await fetch('/api/saved/load', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, side }),
+    });
+    if (!res.ok) err = await res.text();
+  } catch (e) {
+    err = 'the server could not be reached';
+  }
+  savedLoading = null;
+  if (err) {
+    renderSaved();
+    $('saved-error').textContent = 'Could not load: ' + err;
     return;
   }
+  loadState();
+}
+
+// confirmRename saves the typed name for the selection being
+// renamed. On success the edit closes and the list reloads; on
+// failure the edit stays open with the error shown.
+async function confirmRename(id) {
+  const name = (renamingDraft !== null ? renamingDraft : '').trim();
+  if (!name) {
+    $('saved-error').textContent = 'Could not rename: name cannot be empty';
+    return;
+  }
+  const res = await fetch('/api/saved/rename', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id, name }),
+  });
+  if (!res.ok) {
+    $('saved-error').textContent = 'Could not rename: ' + (await res.text());
+    return;
+  }
+  renamingId = null;
+  renamingDraft = null;
   loadState();
 }
 
@@ -808,6 +899,39 @@ $('saved-list').addEventListener('click', (e) => {
   if (btn.dataset.action === 'load-album') loadSaved(btn.dataset.id, 'album');
   else if (btn.dataset.action === 'load-pictures') loadSaved(btn.dataset.id, 'pictures');
   else if (btn.dataset.action === 'remove') deleteSaved(btn.dataset.id);
+  else if (btn.dataset.action === 'rename') {
+    const s = (state.saved || []).find((x) => x.id === btn.dataset.id);
+    renamingId = btn.dataset.id;
+    renamingDraft = s ? s.name : '';
+    renderSaved();
+    const input = $('saved-list').querySelector('.rename-input');
+    if (input) {
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
+  }
+  else if (btn.dataset.action === 'rename-save') confirmRename(btn.dataset.id);
+  else if (btn.dataset.action === 'rename-cancel') {
+    renamingId = null;
+    renamingDraft = null;
+    renderSaved();
+  }
+});
+// Typing in the rename field keeps the draft outside the DOM, so a
+// re-render mid-rename does not lose it; Enter saves, Esc cancels.
+$('saved-list').addEventListener('input', (e) => {
+  if (e.target.classList.contains('rename-input')) renamingDraft = e.target.value;
+});
+$('saved-list').addEventListener('keydown', (e) => {
+  if (!e.target.classList.contains('rename-input')) return;
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    confirmRename(renamingId);
+  } else if (e.key === 'Escape') {
+    renamingId = null;
+    renamingDraft = null;
+    renderSaved();
+  }
 });
 $('exclude-from').addEventListener('change', onExcludeChange);
 $('exclude-to').addEventListener('change', onExcludeChange);
