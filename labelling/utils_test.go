@@ -92,3 +92,42 @@ func TestGetTopLevelFolderInfoIncludesAllFolders(t *testing.T) {
 		t.Errorf("Trip A NumMediaItems = %d, want 1", folders[2].NumMediaItems)
 	}
 }
+
+func TestFolderInfosForDirsSubset(t *testing.T) {
+	root := t.TempDir()
+	for _, relPath := range []string{
+		"2026-11-20/IMG_001.jpg",
+		"2026-11-21/IMG_002.jpg",
+		"2026-11-22/IMG_003.jpg",
+	} {
+		fullPath := filepath.Join(root, relPath)
+		if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fullPath, []byte("x"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mediaItems := []*photos.MediaItem{
+		{ID: "1", Filename: "IMG_001.jpg", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-20T10:00:00Z"}},
+		{ID: "2", Filename: "IMG_002.jpg", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-21T10:00:00Z"}},
+	}
+	// Only the first two folders are asked for: the third comes back
+	// only when it is in the list, so the web UI can build folder
+	// info for its date folders without re-reading the root.
+	dirs := []string{filepath.Join(root, "2026-11-20") + "/", filepath.Join(root, "2026-11-21") + "/"}
+	folders := FolderInfosForDirs(dirs, mediaItems)
+	if len(folders) != 2 {
+		t.Fatalf("FolderInfosForDirs returned %d folders, want 2", len(folders))
+	}
+	if folders[0].NumMediaItems != 1 || folders[1].NumMediaItems != 1 {
+		t.Errorf("each folder should hold its one picked photo, got %+v", folders)
+	}
+	// A folder with no picked photos still comes back, with zero
+	// items — BuildLabelPlan skips its label, and the plan preview
+	// can say so.
+	folders = FolderInfosForDirs([]string{filepath.Join(root, "2026-11-22") + "/"}, mediaItems)
+	if len(folders) != 1 || folders[0].NumMediaItems != 0 {
+		t.Errorf("a folder with no picked photos should come back empty, got %+v", folders)
+	}
+}

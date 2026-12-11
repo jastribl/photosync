@@ -24,6 +24,38 @@ func GetTopLevelFolderInfo(
 	client *photos.Client,
 	allMediaItems []*photos.MediaItem,
 ) []*FolderInfo {
+	// Find all top level files and assert they are all topLevelDirs
+	topLevelDirs, err := os.ReadDir(rootDir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	dirs := []string{}
+	for _, topLevelDir := range topLevelDirs {
+		if topLevelDir.Name() == ".DS_Store" {
+			continue
+		}
+		if !topLevelDir.IsDir() {
+			log.Fatalf("Found non-dir in top level of given root dir - must be  dir: %s", topLevelDir.Name())
+		}
+		dirs = append(dirs, rootDir+topLevelDir.Name()+"/")
+	}
+	return FolderInfosForDirs(dirs, allMediaItems)
+}
+
+// FolderInfosForDirs is GetTopLevelFolderInfo's core: per-folder info
+// for the given folder dirs (full paths, each ending in "/"),
+// matching the picked items to local files by lowercase filename.
+// The CLI lists the root's top-level dirs and calls this; the web UI
+// calls it with the date folders it already lists, so a stray
+// non-directory file at the top level cannot kill the server the way
+// the CLI's log.Fatal would.
+//
+// A folder's picked photos come back oldest first, so MediaItems[0]
+// is the folder's oldest photo — the one a label anchors after, and
+// the one BuildLabelPlan uses as the folder's anchor candidates. A
+// picked photo can match more than one local file with the same name,
+// so it is deduped by media item ID.
+func FolderInfosForDirs(dirs []string, allMediaItems []*photos.MediaItem) []*FolderInfo {
 	sort.Slice(allMediaItems, func(i, j int) bool {
 		return allMediaItems[i].MediaMetadata.CreationTime > allMediaItems[j].MediaMetadata.CreationTime
 	})
@@ -37,22 +69,8 @@ func GetTopLevelFolderInfo(
 		indexByID[item.ID] = i
 	}
 
-	// Find all top level files and assert they are all topLevelDirs
-	topLevelDirs, err := os.ReadDir(rootDir)
-	if err != nil {
-		log.Fatal(err)
-	}
 	listOfFolderInfo := []*FolderInfo{}
-	for _, topLevelDir := range topLevelDirs {
-		if topLevelDir.Name() == ".DS_Store" {
-			continue
-		}
-		if !topLevelDir.IsDir() {
-			log.Fatalf("Found non-dir in top level of given root dir - must be  dir: %s", topLevelDir.Name())
-		}
-
-		fullPathWithRoot := rootDir + topLevelDir.Name() + "/"
-
+	for _, fullPathWithRoot := range dirs {
 		lowercaseFileNamesInDir := files.GetAllLowercaseFilenamesInDir(fullPathWithRoot)
 
 		// Collect the folder's picked photos, oldest first. The picked
