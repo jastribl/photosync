@@ -172,7 +172,7 @@ button.primary:hover:not(:disabled) { background: var(--accent-hover); }
 
 .saved-row {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 8px;
   align-items: center;
   justify-content: space-between;
@@ -182,11 +182,41 @@ button.primary:hover:not(:disabled) { background: var(--accent-hover); }
 
 .saved-row:first-child { border-top: none; }
 
-.saved-meta { display: flex; flex-direction: column; gap: 2px; }
+.saved-meta { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
 
-.saved-name { font-weight: 600; }
+/* The name and the rename pencil share one line: the name truncates
+   with … when it is too long (the full name shows on hover), and the
+   pencil stays beside it. The min-widths are what let the name
+   shrink instead of pushing the buttons off the line. */
+.saved-name-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 
-.saved-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.saved-name {
+  font-weight: 600;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.saved-actions { display: flex; gap: 6px; flex-wrap: nowrap; flex-shrink: 0; }
+
+/* Icon-only buttons in the saved rows: the rename pencil is a ghost
+   icon beside the name, and the remove trash keeps the normal button
+   chrome with tighter padding. */
+.icon-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: none;
+  background: none;
+  color: var(--muted);
+  border-radius: 6px;
+}
+.icon-btn:hover:not(:disabled) { color: var(--text); border-color: transparent; }
+.icon-btn svg { display: block; }
+button.icon-only { padding: 8px 10px; }
 
 /* The box shows about five rows and scrolls past that, so the card
    stays compact no matter how many selections are saved. */

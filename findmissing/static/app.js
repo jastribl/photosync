@@ -242,6 +242,11 @@ let renamingDraft = null;
 // it was saved, with Load as album, Load as pictures, Rename and
 // Remove for each. Names are user-typed, so they go in as text, never
 // HTML.
+// Small inline icons for the saved rows (static markup, no user
+// data): a pencil for rename, a trash can for remove.
+const ICON_PENCIL = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg>';
+const ICON_TRASH = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>';
+
 function renderSaved() {
   // Newest first, so the selection just saved is at the top — the
   // list is sorted here as well as on the server, so the order holds
@@ -260,6 +265,8 @@ function renderSaved() {
     row.className = 'saved-row';
     const meta = document.createElement('div');
     meta.className = 'saved-meta';
+    const loadingAlbum = savedLoading.album === s.id;
+    const loadingPictures = savedLoading.pictures === s.id;
     if (s.id === renamingId) {
       const input = document.createElement('input');
       input.type = 'text';
@@ -268,9 +275,25 @@ function renderSaved() {
       input.setAttribute('aria-label', `Rename ${s.name}`);
       meta.appendChild(input);
     } else {
+      // The name and the rename pencil share one line: the name
+      // truncates with … when it is too long (the full name shows on
+      // hover), and the pencil stays beside it.
+      const nameRow = document.createElement('div');
+      nameRow.className = 'saved-name-row';
       const name = document.createElement('span');
       name.className = 'saved-name';
       name.textContent = s.name;
+      name.title = s.name;
+      const renameBtn = document.createElement('button');
+      renameBtn.type = 'button';
+      renameBtn.className = 'icon-btn';
+      renameBtn.dataset.action = 'rename';
+      renameBtn.dataset.id = s.id;
+      renameBtn.title = 'Rename';
+      renameBtn.setAttribute('aria-label', `Rename ${s.name}`);
+      renameBtn.innerHTML = ICON_PENCIL;
+      renameBtn.disabled = loadingAlbum || loadingPictures;
+      nameRow.append(name, renameBtn);
       const sub = document.createElement('span');
       sub.className = 'saved-sub hint';
       let subText = `${s.count} photo${s.count === 1 ? '' : 's'} · saved ${formatSavedAt(s.savedAt)}`;
@@ -278,7 +301,7 @@ function renderSaved() {
       // entry stays usable — but say so before it is picked.
       if (s.sessionExpired) subText += ' · session expired';
       sub.textContent = subText;
-      meta.append(name, sub);
+      meta.append(nameRow, sub);
     }
     const actions = document.createElement('div');
     actions.className = 'saved-actions';
@@ -292,19 +315,16 @@ function renderSaved() {
         actions.appendChild(btn);
       }
     } else {
-      const loadingAlbum = savedLoading.album === s.id;
-      const loadingPictures = savedLoading.pictures === s.id;
-      for (const [action, label] of [['load-album', 'Load as album'], ['load-pictures', 'Load as pictures'], ['rename', 'Rename'], ['remove', 'Remove']]) {
+      // Only the side being loaded is disabled on this row — the
+      // other side can still load the same selection at the same
+      // time.
+      for (const [action, label] of [['load-album', 'Load as album'], ['load-pictures', 'Load as pictures']]) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.dataset.action = action;
         btn.dataset.id = s.id;
-        // Only the side being loaded is disabled on this row — the
-        // other side can still load the same selection at the same
-        // time. Rename and Remove wait while either side is loading
-        // this row.
         const isLoadingBtn = (action === 'load-album' && loadingAlbum) || (action === 'load-pictures' && loadingPictures);
-        btn.disabled = isLoadingBtn || ((action === 'rename' || action === 'remove') && (loadingAlbum || loadingPictures));
+        btn.disabled = isLoadingBtn;
         if (isLoadingBtn) {
           const spin = document.createElement('span');
           spin.className = 'spinner';
@@ -314,6 +334,18 @@ function renderSaved() {
         }
         actions.appendChild(btn);
       }
+      // Remove is a trash icon in a button, not the word — it saves
+      // room and reads at a glance. It waits while either side loads.
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'icon-only';
+      removeBtn.dataset.action = 'remove';
+      removeBtn.dataset.id = s.id;
+      removeBtn.title = 'Remove';
+      removeBtn.setAttribute('aria-label', `Remove ${s.name}`);
+      removeBtn.innerHTML = ICON_TRASH;
+      removeBtn.disabled = loadingAlbum || loadingPictures;
+      actions.appendChild(removeBtn);
     }
     row.append(meta, actions);
     list.appendChild(row);
