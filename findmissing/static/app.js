@@ -119,8 +119,14 @@ function render() {
   }
   // Once an album is picked the button is for picking another one.
   $('album-start').textContent = state.albumDone ? 'Re-pick the album' : 'Pick the album';
+  $('album-start').disabled = !!state.albumPicker && !state.albumDone;
   $('album-picker').hidden = !state.albumPicker || state.albumDone;
   if (state.albumPicker) $('album-link').href = state.albumPicker;
+  // Add more to the album is how an album bigger than the 2,000-item
+  // per-session cap is built: it is there whenever an album is
+  // picked, and disabled while a pick is open.
+  $('album-add').hidden = !state.albumDone;
+  $('album-add').disabled = !!state.albumPicker && !state.albumDone;
 
   // The pictures step has three states: nothing picked yet (start
   // button), a pick in progress (polling owns the status line), and
@@ -153,10 +159,18 @@ function render() {
 
   // Save rows are there whenever there is something to save, with a
   // suggested name as the placeholder — a blank name saves under it.
+  // At the five-selection cap the Save buttons are disabled and the
+  // saved card says so, instead of letting a save fail with an error.
   $('album-save-row').hidden = !state.albumDone;
   $('album-save-name').placeholder = `Album · ${state.albumCount} photo${state.albumCount === 1 ? '' : 's'}`;
   $('pictures-save-row').hidden = state.picturesCount === 0;
   $('pictures-save-name').placeholder = `Pictures · ${state.picturesCount} photo${state.picturesCount === 1 ? '' : 's'}`;
+  const savedFull = (state.saved || []).length >= MAX_SAVED;
+  $('album-save').disabled = savedFull;
+  $('pictures-save').disabled = savedFull;
+  const fullTitle = savedFull ? '5 of 5 saved — remove one to save another' : '';
+  $('album-save').title = fullTitle;
+  $('pictures-save').title = fullTitle;
   renderSaved();
 
   // A side loaded from a saved selection whose session is gone keeps
@@ -209,12 +223,24 @@ function formatSavedAt(iso) {
   return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
-// savedLoading is the selection being loaded right now (its id and
-// which side it is loading as), or null. A load re-lists the Picker
-// session, which can take a while, so the row shows Loading… and its
-// buttons are disabled until it lands — and a second click while one
-// is in flight is ignored.
-let savedLoading = null;
+// savedLoading is the selection being loaded into each side right
+// now (its id, or null). A load re-lists the Picker session, which
+// can take a while, so the row shows Loading… on that side's button
+// until it lands — and a second click for the same side while one is
+// in flight is ignored. The two sides load independently, so the
+// album and the pictures can be loaded at the same time.
+let savedLoading = { album: null, pictures: null };
+
+// savedError is the saved list's error, kept outside the DOM so it
+// survives re-renders (a poll completing would otherwise wipe it
+// before it is read). It is cleared by the next successful saved
+// action.
+let savedError = '';
+
+// MAX_SAVED caps the saved list — it matches the server's
+// maxSavedSelections. At the cap the Save buttons are disabled and
+// the card says so, instead of letting a save fail with an error.
+const MAX_SAVED = 5;
 
 // renamingId is the selection being renamed, and renamingDraft is
 // what has been typed so far. The draft lives outside the DOM
@@ -228,9 +254,13 @@ let renamingDraft = null;
 // Remove for each. Names are user-typed, so they go in as text, never
 // HTML.
 function renderSaved() {
-  const saved = state.saved || [];
+  // Newest first, so the selection just saved is at the top — the
+  // list is sorted here as well as on the server, so the order holds
+  // whatever order the state arrived in.
+  const saved = [...(state.saved || [])].sort((a, b) => new Date(b.savedAt) - new Date(a.savedAt));
   $('saved-empty').hidden = saved.length > 0;
-  $('saved-error').textContent = '';
+  $('saved-full').hidden = saved.length < MAX_SAVED;
+  $('saved-error').textContent = savedError;
   const list = $('saved-list');
   // The list is rebuilt on every render: if the rename field had
   // focus, put it back afterwards so a poll mid-rename does not drop
@@ -274,15 +304,19 @@ function renderSaved() {
         actions.appendChild(btn);
       }
     } else {
-      const loading = savedLoading !== null && savedLoading.id === s.id;
-      const loadingSide = loading ? savedLoading.side : null;
+      const loadingAlbum = savedLoading.album === s.id;
+      const loadingPictures = savedLoading.pictures === s.id;
       for (const [action, label] of [['load-album', 'Load as album'], ['load-pictures', 'Load as pictures'], ['rename', 'Rename'], ['remove', 'Remove']]) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.dataset.action = action;
         btn.dataset.id = s.id;
-        btn.disabled = loading;
-        const isLoadingBtn = (action === 'load-album' && loadingSide === 'album') || (action === 'load-pictures' && loadingSide === 'pictures');
+        // Only the side being loaded is disabled on this row — the
+        // other side can still load the same selection at the same
+        // time. Rename and Remove wait while either side is loading
+        // this row.
+        const isLoadingBtn = (action === 'load-album' && loadingAlbum) || (action === 'load-pictures' && loadingPictures);
+        btn.disabled = isLoadingBtn || ((action === 'rename' || action === 'remove') && (loadingAlbum || loadingPictures));
         if (isLoadingBtn) {
           const spin = document.createElement('span');
           spin.className = 'spinner';
@@ -608,11 +642,11 @@ function navigatePickerTab(tab, pickerUri, linkEl, pickerEl) {
   }
 }
 
-async function startAlbum() {
+async function startAlbum(endpoint, buttonEl) {
   const tab = openPickerTab();
-  $('album-start').disabled = true;
-  const res = await fetch('/api/album/start', { method: 'POST' });
-  $('album-start').disabled = false;
+  buttonEl.disabled = true;
+  const res = await fetch(endpoint, { method: 'POST' });
+  buttonEl.disabled = false;
   if (!res.ok) {
     if (tab) tab.close();
     setStatus($('album-status'), 'Could not start the Picker: ' + (await res.text()), false);
@@ -621,6 +655,22 @@ async function startAlbum() {
   const data = await res.json();
   navigatePickerTab(tab, data.pickerUri, $('album-link'), $('album-picker'));
   startPolling('album', pollAlbum, $('album-status'), 'Picker open…', 'Your pick is ready — fetching the album photos…');
+}
+
+// startOver clears the current comparison — album, pictures, date
+// exclusion and ticked rows — and puts the page back at the start.
+// The saved selections stay: they are how he gets back to where he
+// was. No confirmation: the saved list is the safety net.
+async function startOver() {
+  stopPolling('album');
+  stopPolling('pictures');
+  selected.clear();
+  const res = await fetch('/api/reset', { method: 'POST' });
+  if (!res.ok) {
+    setStatus($('album-status'), 'Could not start over: ' + (await res.text()), false);
+    return;
+  }
+  loadState();
 }
 
 async function pollAlbum() {
@@ -690,29 +740,34 @@ async function reselectPictures() {
 
 // saveSelection saves the side's current pick under the typed name
 // (or the suggested one when the field is blank). The name field is
-// cleared on success so the next save starts fresh.
+// cleared on success so the next save starts fresh. A failure shows
+// in the saved card, where the list is — not in the step's status
+// line, which the next render would overwrite.
 async function saveSelection(side) {
   const input = side === 'album' ? $('album-save-name') : $('pictures-save-name');
-  const statusEl = side === 'album' ? $('album-status') : $('pictures-status');
   const res = await fetch('/api/saved', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: input.value.trim(), side }),
   });
   if (!res.ok) {
-    setStatus(statusEl, 'Could not save: ' + (await res.text()), false);
+    savedError = 'Could not save: ' + (await res.text());
+    renderSaved();
     return;
   }
+  savedError = '';
   input.value = '';
   loadState();
 }
 
 // loadSaved loads a saved selection into a side: as the album, or as
 // the pictures to compare. The load re-lists the Picker session,
-// which can take a while, so the row shows Loading… until it lands.
+// which can take a while, so the row shows Loading… on that side's
+// button until it lands. The sides load independently — loading the
+// album does not block loading the pictures, or the other way round.
 async function loadSaved(id, side) {
-  if (savedLoading) return;
-  savedLoading = { id, side };
+  if (savedLoading[side]) return;
+  savedLoading[side] = id;
   renderSaved();
   let err = null;
   try {
@@ -725,12 +780,13 @@ async function loadSaved(id, side) {
   } catch (e) {
     err = 'the server could not be reached';
   }
-  savedLoading = null;
+  savedLoading[side] = null;
   if (err) {
+    savedError = 'Could not load: ' + err;
     renderSaved();
-    $('saved-error').textContent = 'Could not load: ' + err;
     return;
   }
+  savedError = '';
   loadState();
 }
 
@@ -740,7 +796,8 @@ async function loadSaved(id, side) {
 async function confirmRename(id) {
   const name = (renamingDraft !== null ? renamingDraft : '').trim();
   if (!name) {
-    $('saved-error').textContent = 'Could not rename: name cannot be empty';
+    savedError = 'Could not rename: name cannot be empty';
+    renderSaved();
     return;
   }
   const res = await fetch('/api/saved/rename', {
@@ -749,9 +806,11 @@ async function confirmRename(id) {
     body: JSON.stringify({ id, name }),
   });
   if (!res.ok) {
-    $('saved-error').textContent = 'Could not rename: ' + (await res.text());
+    savedError = 'Could not rename: ' + (await res.text());
+    renderSaved();
     return;
   }
+  savedError = '';
   renamingId = null;
   renamingDraft = null;
   loadState();
@@ -765,9 +824,11 @@ async function deleteSaved(id) {
     body: JSON.stringify({ id }),
   });
   if (!res.ok) {
-    $('saved-error').textContent = 'Could not remove: ' + (await res.text());
+    savedError = 'Could not remove: ' + (await res.text());
+    renderSaved();
     return;
   }
+  savedError = '';
   loadState();
 }
 
@@ -882,7 +943,8 @@ function toggleSelectAll() {
   loadState();
 }
 
-$('album-start').addEventListener('click', startAlbum);
+$('album-start').addEventListener('click', () => startAlbum('/api/album/start', $('album-start')));
+$('album-add').addEventListener('click', () => startAlbum('/api/album/add', $('album-add')));
 $('pictures-start').addEventListener('click', startPictures);
 $('pictures-reselect').addEventListener('click', reselectPictures);
 $('pictures-add').addEventListener('click', startPictures);
@@ -939,6 +1001,7 @@ $('exclude-clear').addEventListener('click', clearExclude);
 $('copy').addEventListener('click', copyMissing);
 $('copy-selected').addEventListener('click', copySelected);
 $('open-selected').addEventListener('click', openSelected);
+$('start-over').addEventListener('click', startOver);
 $('select-all-check').addEventListener('change', toggleSelectAll);
 
 loadState();

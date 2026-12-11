@@ -253,7 +253,8 @@ func TestSavedMetaShowsExpired(t *testing.T) {
 		t.Fatalf("save should be 200, got %d", rec.Code)
 	}
 	saved := getState(t, s).Saved
-	if len(saved) != 2 || !saved[0].SessionExpired || saved[1].SessionExpired {
+	// Newest first: the live one saved second is on top.
+	if len(saved) != 2 || saved[0].SessionExpired || !saved[1].SessionExpired {
 		t.Errorf("meta should flag only the expired session, got %+v", saved)
 	}
 }
@@ -343,6 +344,94 @@ func TestSavedMaxFive(t *testing.T) {
 	}
 	if len(getState(t, s).Saved) != 5 {
 		t.Errorf("the list should still hold 5, got %d", len(getState(t, s).Saved))
+	}
+}
+
+func TestRefreshSavedItems(t *testing.T) {
+	item := func(filename, baseURL string) *photos.MediaItem {
+		return &photos.MediaItem{
+			ID:       filename,
+			Filename: filename,
+			BaseURL:  baseURL,
+			MimeType: "image/jpeg",
+			MediaMetadata: photos.MediaMetadata{
+				CreationTime: "2026-11-27T10:00:00Z",
+			},
+		}
+	}
+	stored := []*photos.MediaItem{item("IMG_2001.HEIC", "https://example.com/old-1"), item("IMG_2002.HEIC", "https://example.com/old-2")}
+	fresh := []*photos.MediaItem{item("IMG_2002.HEIC", "https://example.com/new-2"), item("IMG_2003.HEIC", "https://example.com/new-3")}
+	got := refreshSavedItems(stored, fresh)
+	if len(got) != 3 {
+		t.Fatalf("refresh should keep all three items, got %d", len(got))
+	}
+	if got[0].Filename != "IMG_2001.HEIC" || got[0].BaseURL != "https://example.com/old-1" {
+		t.Errorf("an item the session did not return should be kept as stored, got %+v", got[0])
+	}
+	if got[1].Filename != "IMG_2002.HEIC" || got[1].BaseURL != "https://example.com/new-2" {
+		t.Errorf("a shared item should take the fresh base URL, got %+v", got[1])
+	}
+	if got[2].Filename != "IMG_2003.HEIC" {
+		t.Errorf("a fresh-only item should be appended, got %+v", got[2])
+	}
+}
+
+func TestSavedLoadMergesMultiBatch(t *testing.T) {
+	s := testSavedServer(t)
+	// The pictures were picked in two batches (two Picker sessions):
+	// the saved selection holds the union, but only the latest
+	// session ID — that session knows just its own batch.
+	batch1 := testSavedItems(2)
+	batch2 := []*photos.MediaItem{{
+		ID:       "picker-3",
+		Filename: "IMG_2003.HEIC",
+		BaseURL:  "https://example.com/photo-3",
+		MimeType: "image/jpeg",
+		MediaMetadata: photos.MediaMetadata{
+			CreationTime: "2026-11-27T10:00:00Z",
+		},
+	}}
+	s.pictures = pickState{sessionID: "sess-2", items: append(append([]*photos.MediaItem{}, batch1...), batch2...), done: true, sessionExpires: time.Now().Add(time.Hour)}
+	if rec := postJSON(t, s, "/api/saved", `{"name":"Two batches","side":"pictures"}`); rec.Code != 200 {
+		t.Fatalf("save should be 200, got %d", rec.Code)
+	}
+	id := getState(t, s).Saved[0].ID
+
+	// The live session returns only its own batch, with a fresh URL.
+	s.fetchSessionItems = func(sessionID string) ([]*photos.MediaItem, error) {
+		if sessionID != "sess-2" {
+			t.Errorf("load should re-list the stored session, got %q", sessionID)
+		}
+		fresh := *batch2[0]
+		fresh.BaseURL = "https://example.com/photo-3-fresh"
+		return []*photos.MediaItem{&fresh}, nil
+	}
+	s.pictures = pickState{}
+	if rec := postJSON(t, s, "/api/saved/load", fmt.Sprintf(`{"id":%q,"side":"pictures"}`, id)); rec.Code != 200 {
+		t.Fatalf("load should be 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(s.pictures.items) != 3 {
+		t.Fatalf("loading a multi-batch selection should bring back all three items, got %d", len(s.pictures.items))
+	}
+	if s.pictures.items[2].BaseURL != "https://example.com/photo-3-fresh" {
+		t.Errorf("the re-listed batch should have the fresh base URL, got %q", s.pictures.items[2].BaseURL)
+	}
+	if got := getState(t, s).Saved[0].Count; got != 3 {
+		t.Errorf("the stored copy should stay whole too, got count %d", got)
+	}
+}
+
+func TestSavedMetasNewestFirst(t *testing.T) {
+	s := testSavedServer(t)
+	if err := writeSavedFile(s.savedPath, []savedSelection{
+		{ID: "old", Name: "Older", SavedAt: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC), Items: testSavedItems(1)},
+		{ID: "new", Name: "Newer", SavedAt: time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC), Items: testSavedItems(1)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	saved := getState(t, s).Saved
+	if len(saved) != 2 || saved[0].ID != "new" || saved[1].ID != "old" {
+		t.Errorf("the list should be newest first, got %+v", saved)
 	}
 }
 

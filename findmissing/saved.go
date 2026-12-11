@@ -31,6 +31,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -170,6 +171,11 @@ func (s *Server) savedMetasLocked() []savedMeta {
 			SessionExpired: !sel.SessionExpires.IsZero() && time.Now().After(sel.SessionExpires),
 		})
 	}
+	// Newest first, so the selection just saved is at the top of the
+	// list instead of the bottom.
+	sort.SliceStable(metas, func(i, j int) bool {
+		return metas[i].SavedAt.After(metas[j].SavedAt)
+	})
 	return metas
 }
 
@@ -239,7 +245,37 @@ type loadSelectionRequest struct {
 	Side string `json:"side"`
 }
 
-// handleSavedLoad loads a saved selection into a side. It tries the
+// refreshSavedItems merges a fresh re-list into the stored items:
+// the fresh items replace the stored ones with the same key (so
+// their base URLs are fresh), and stored items the session did not
+// return — earlier batches picked through other sessions — are kept.
+// That is what makes a saved selection built from several picks load
+// back whole: the stored session only knows its own batch, so
+// replacing the stored set with the fresh one would silently drop
+// the earlier batches.
+func refreshSavedItems(stored, fresh []*photos.MediaItem) []*photos.MediaItem {
+	freshByKey := make(map[string]*photos.MediaItem, len(fresh))
+	for _, item := range fresh {
+		freshByKey[diffKey(item)] = item
+	}
+	out := make([]*photos.MediaItem, 0, len(stored)+len(fresh))
+	seen := make(map[string]bool, len(fresh))
+	for _, item := range stored {
+		if f, ok := freshByKey[diffKey(item)]; ok {
+			out = append(out, f)
+			seen[diffKey(item)] = true
+		} else {
+			out = append(out, item)
+		}
+	}
+	for _, item := range fresh {
+		if !seen[diffKey(item)] {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
 // stored Picker session first, so the items come back with fresh base
 // URLs while the session is still alive; if the session has expired
 // (by its stored expiry, so no call is wasted on it) or the re-list
@@ -285,15 +321,19 @@ func (s *Server) handleSavedLoad(w http.ResponseWriter, r *http.Request) {
 		stale = "expired"
 	} else if sessionID != "" && s.fetchSessionItems != nil {
 		if fresh, err := s.fetchSessionItems(sessionID); err == nil && len(fresh) > 0 {
-			items = fresh
-			// Keep the stored copy fresh too, so the next load
-			// starts from the new base URLs. If the write fails
-			// the load still goes ahead — the in-memory items
-			// are what this load uses.
+			// Merge, do not replace: the stored set may hold
+			// earlier batches picked through other sessions, which
+			// this session never saw. The fresh items win on the
+			// keys they share (fresh base URLs), the rest are kept.
+			items = refreshSavedItems(stored, fresh)
+			// Keep the stored copy whole too, so the next load
+			// starts from the full set. If the write fails the
+			// load still goes ahead — the in-memory items are
+			// what this load uses.
 			s.mu.Lock()
 			for i := range s.saved {
 				if s.saved[i].ID == req.ID {
-					s.saved[i].Items = fresh
+					s.saved[i].Items = items
 					break
 				}
 			}

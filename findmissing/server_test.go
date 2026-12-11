@@ -234,3 +234,42 @@ func TestPollStepPhases(t *testing.T) {
 		t.Errorf("a step with no session should report phase waiting, got %q, err %v", phase, err)
 	}
 }
+
+func TestAlbumAdd(t *testing.T) {
+	s := NewServer(nil)
+	s.newPickerSession = func() (*photos.PickerSession, error) {
+		return &photos.PickerSession{ID: "sess-add", PickerURI: "https://photos.google.com/picker/add"}, nil
+	}
+	s.album = pickState{sessionID: "sess-1", items: testSavedItems(2), done: true}
+	rec := postJSON(t, s, "/api/album/add", `{}`)
+	if rec.Code != 200 {
+		t.Fatalf("album add should be 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(s.album.items) != 2 {
+		t.Errorf("adding to the album should keep the picked items, got %d", len(s.album.items))
+	}
+	if !s.album.appendMode || s.album.sessionID != "sess-add" || s.album.done {
+		t.Errorf("adding should start an accumulating pick on the new session, got %+v", s.album)
+	}
+}
+
+func TestReset(t *testing.T) {
+	s := testSavedServer(t)
+	s.album = pickState{sessionID: "sess-album", items: testSavedItems(2), done: true}
+	s.pictures = pickState{sessionID: "sess-pics", items: testSavedItems(1), done: true}
+	s.excludeFrom, s.excludeTo = "2026-11-27", "2026-11-28"
+	if rec := postJSON(t, s, "/api/saved", `{"name":"Keep me","side":"album"}`); rec.Code != 200 {
+		t.Fatalf("save should be 200, got %d", rec.Code)
+	}
+	rec := postJSON(t, s, "/api/reset", `{}`)
+	if rec.Code != 200 {
+		t.Fatalf("reset should be 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	st := getState(t, s)
+	if st.Step != "album" || st.AlbumCount != 0 || st.PicturesCount != 0 || st.ExcludeFrom != "" || st.ExcludeTo != "" {
+		t.Errorf("reset should clear the comparison, got %+v", st)
+	}
+	if len(st.Saved) != 1 || st.Saved[0].Name != "Keep me" {
+		t.Errorf("reset should keep the saved selections, got %+v", st.Saved)
+	}
+}

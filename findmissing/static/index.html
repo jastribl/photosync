@@ -14,6 +14,7 @@
   <section id="step-album" class="card">
     <h2>1. Pick the album</h2>
     <button id="album-start" class="primary" type="button">Pick the album</button>
+    <button id="album-add" type="button" hidden>Add more to the album</button>
     <p id="album-status" class="status" aria-live="polite"></p>
     <p id="album-stale" class="hint" hidden></p>
     <p id="album-picker" hidden><a id="album-link" href="#" target="_blank" rel="noopener">Open the Picker ↗</a></p>
@@ -42,6 +43,7 @@
   <section id="saved" class="card">
     <h2>Saved selections</h2>
     <p id="saved-empty" class="status">No saved selections yet — pick something, then save it with a name.</p>
+    <p id="saved-full" class="hint" hidden>5 of 5 saved — remove one to save another.</p>
     <p id="saved-corrupt" class="hint error" hidden>The saved selections file could not be read — it may be corrupt. Delete cache/saved-picker-sessions.json to start fresh.</p>
     <div id="saved-list"></div>
     <span id="saved-error" class="hint error"></span>
@@ -54,6 +56,7 @@
       <button id="copy" type="button">Copy missing filenames</button>
       <button id="copy-selected" type="button" disabled>Copy selected filenames</button>
       <button id="open-selected" type="button" disabled>Open selected in new tabs</button>
+      <button id="start-over" type="button">Start over</button>
       <span id="copied" class="hint" hidden>Copied.</span>
       <span id="tabs-blocked" class="hint" hidden></span>
     </div>

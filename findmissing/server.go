@@ -139,6 +139,9 @@ type Server struct {
 	// field so tests can stub it; in production it is the client's
 	// authenticated call.
 	fetchSessionItems func(sessionID string) ([]*photos.MediaItem, error)
+	// newPickerSession creates a Picker session. It is a field so
+	// tests can stub it; in production it is the client's call.
+	newPickerSession func() (*photos.PickerSession, error)
 }
 
 // NewServer builds the web UI around an already-authenticated Photos
@@ -153,6 +156,12 @@ func NewServer(client *photos.Client) *Server {
 			return nil, fmt.Errorf("no Photos client")
 		}
 		return s.client.GetAllMediaItemsForSessionID(sessionID)
+	}
+	s.newPickerSession = func() (*photos.PickerSession, error) {
+		if s.client == nil {
+			return nil, fmt.Errorf("no Photos client")
+		}
+		return s.client.NewPickerSession()
 	}
 	s.routes()
 	return s
@@ -169,7 +178,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/thumb", s.handleThumb)
 	s.mux.HandleFunc("GET /api/video", s.handleVideo)
 	s.mux.HandleFunc("POST /api/album/start", s.handleAlbumStart)
+	s.mux.HandleFunc("POST /api/album/add", s.handleAlbumAdd)
 	s.mux.HandleFunc("GET /api/album/status", s.handleAlbumStatus)
+	s.mux.HandleFunc("POST /api/reset", s.handleReset)
 	s.mux.HandleFunc("POST /api/pictures/start", s.handlePicturesStart)
 	s.mux.HandleFunc("GET /api/pictures/status", s.handlePicturesStatus)
 	s.mux.HandleFunc("POST /api/pictures/reselect", s.handlePicturesReselect)
@@ -467,7 +478,7 @@ func (s *Server) handleVideo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAlbumStart(w http.ResponseWriter, r *http.Request) {
-	session, err := s.client.NewPickerSession()
+	session, err := s.newPickerSession()
 	if err != nil {
 		http.Error(w, fmt.Sprintf("could not create a Picker session: %v", err), http.StatusInternalServerError)
 		return
@@ -483,8 +494,46 @@ func (s *Server) handleAlbumStart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"pickerUri": session.PickerURI + "/autoclose"})
 }
 
+// handleAlbumAdd picks another batch into the album on top of what is
+// already there, instead of replacing it — the mirror of adding more
+// pictures. That is how an album bigger than the 2,000-item
+// per-session cap is built: pick, pick again, and the sets merge
+// (MergeItems dedupes by filename + creation time, so a photo picked
+// in both batches is counted once). The pictures and the date
+// exclusion are untouched.
+func (s *Server) handleAlbumAdd(w http.ResponseWriter, r *http.Request) {
+	session, err := s.newPickerSession()
+	if err != nil {
+		http.Error(w, fmt.Sprintf("could not create a Picker session: %v", err), http.StatusInternalServerError)
+		return
+	}
+	s.mu.Lock()
+	s.album.sessionID = session.ID
+	s.album.pickerURI = session.PickerURI + "/autoclose"
+	s.album.sessionExpires = session.ExpireTime
+	s.album.fetching = false
+	s.album.done = false
+	s.album.appendMode = true
+	s.mu.Unlock()
+	writeJSON(w, map[string]string{"pickerUri": session.PickerURI + "/autoclose"})
+}
+
+// handleReset clears the current comparison — the album, the
+// pictures, the date exclusion and the thumbnail cache — and puts the
+// page back at the start. The saved selections are untouched: they
+// are how he gets back to where he was.
+func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	s.album = pickState{}
+	s.pictures = pickState{}
+	s.excludeFrom, s.excludeTo = "", ""
+	s.media = map[string]mediaRef{}
+	s.mu.Unlock()
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
 func (s *Server) handlePicturesStart(w http.ResponseWriter, r *http.Request) {
-	session, err := s.client.NewPickerSession()
+	session, err := s.newPickerSession()
 	if err != nil {
 		http.Error(w, fmt.Sprintf("could not create a Picker session: %v", err), http.StatusInternalServerError)
 		return
@@ -511,7 +560,7 @@ func (s *Server) handlePicturesStart(w http.ResponseWriter, r *http.Request) {
 // items. The in-flight fetch guard in pollStep drops a fetch for the
 // old session, so a reselect mid-poll is safe.
 func (s *Server) handlePicturesReselect(w http.ResponseWriter, r *http.Request) {
-	session, err := s.client.NewPickerSession()
+	session, err := s.newPickerSession()
 	if err != nil {
 		http.Error(w, fmt.Sprintf("could not create a Picker session: %v", err), http.StatusInternalServerError)
 		return
