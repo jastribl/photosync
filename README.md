@@ -21,7 +21,7 @@ listing the app's albums); if your token predates that scope, delete
 
 ## Build
 ```
-make build_all   # builds all 4 tools into bin/
+make build_all   # builds all 5 tools into bin/
 go vet ./...     # vet everything
 ```
 
@@ -38,6 +38,9 @@ go run cmd/sortlocal/main.go /Users/justinstribling/Desktop/To\ sort/
 
 // Create an album:
 go run cmd/createalbum/main.go "Album name"
+
+// Find which pictures are missing from an album:
+go run cmd/findmissing/main.go
 ```
 
 `labelphotos` is a dry run unless `--create` is passed. It opens a Picker

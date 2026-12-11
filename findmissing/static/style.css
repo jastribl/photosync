@@ -1,0 +1,400 @@
+/* Findmissing web UI: plain CSS, no dependencies. Light, roomy,
+   one accent colour; the photos in the diff are the focus. */
+:root {
+  --bg: #f7f7f5;
+  --surface: #ffffff;
+  --text: #1f2937;
+  --muted: #6b7280;
+  --border: #e3e3e0;
+  --accent: #2563eb;
+  --accent-soft: #eaf1fe;
+  --accent-hover: #1d4ed8;
+  --ok: #15803d;
+  --danger: #dc2626;
+  --radius: 10px;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.08);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111827;
+    --surface: #1f2937;
+    --text: #f3f4f6;
+    --muted: #9ca3af;
+    --border: #374151;
+    --accent: #60a5fa;
+    --accent-soft: #1e3a5f;
+    --accent-hover: #93c5fd;
+    --ok: #4ade80;
+    --danger: #f87171;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  margin: 0;
+  color: var(--text);
+  background: var(--bg);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+header {
+  padding: 20px 24px 8px;
+  max-width: 860px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+header h1 { margin: 0; font-size: 22px; }
+header p { margin: 0; color: var(--muted); }
+
+main {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 12px 24px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 16px 18px;
+}
+
+.card h2 { margin: 0 0 8px; font-size: 17px; }
+
+label { display: block; font-weight: 600; margin-bottom: 8px; }
+
+input[type="text"] {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 8px 10px;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.hint { color: var(--muted); font-size: 13px; }
+.hint.error { color: var(--danger); }
+
+/* Spinner beside a status line while the page is waiting on the
+   Picker or the server. It is created once per status element and
+   only the text beside it changes, so the rotation never restarts. */
+.spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  vertical-align: -1px;
+  margin-right: 6px;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+.status { color: var(--muted); font-size: 13px; min-height: 1.2em; }
+
+button {
+  font: inherit;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: 0.5; cursor: default; }
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+
+.actions { display: flex; align-items: center; gap: 10px; margin: 8px 0 12px; }
+
+.select-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 10px;
+  font-size: 14px;
+}
+.select-row label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.select-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
+
+.exclude {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0 12px;
+  font-size: 14px;
+}
+
+.exclude input[type="date"] {
+  padding: 6px 8px;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+/* Save rows under each pick step, and the saved-selections list. */
+.save-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.save-row input { flex: 1; min-width: 160px; }
+
+.saved-row {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.saved-row:first-child { border-top: none; }
+
+.saved-meta { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
+
+/* The name and the rename pencil share one line: the name truncates
+   with … when it is too long (the full name shows on hover), and the
+   pencil stays beside it. The min-widths are what let the name
+   shrink instead of pushing the buttons off the line. */
+.saved-name-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+
+.saved-name {
+  font-weight: 600;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.saved-actions { display: flex; gap: 6px; flex-wrap: nowrap; flex-shrink: 0; }
+
+/* Icon-only buttons in the saved rows: the rename pencil is a ghost
+   icon beside the name, and the remove trash keeps the normal button
+   chrome with tighter padding. */
+.icon-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: none;
+  background: none;
+  color: var(--muted);
+  border-radius: 6px;
+}
+.icon-btn:hover:not(:disabled) { color: var(--text); border-color: transparent; }
+.icon-btn svg { display: block; }
+button.icon-only { padding: 8px 10px; }
+
+/* The box shows about five rows and scrolls past that, so the card
+   stays compact no matter how many selections are saved. */
+#saved-list {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+/* Lightbox: dark overlay, photo centred, arrows on the sides. */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(15, 23, 42, 0.88);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: zoom-out;
+}
+.lightbox-content {
+  position: relative;
+  max-width: 92vw;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: default;
+}
+.lightbox-content img {
+  max-width: 92vw;
+  max-height: 84vh;
+  object-fit: contain;
+  border-radius: 8px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+  background: #111;
+}
+.lightbox-content video {
+  max-width: 92vw;
+  max-height: 84vh;
+  border-radius: 8px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+  background: #111;
+}
+.lightbox-caption { color: #e5e7eb; font-size: 13px; margin: 10px 0 0; text-align: center; }
+.lightbox-status {
+  color: #e5e7eb;
+  font-size: 14px;
+  text-align: center;
+  margin-bottom: 10px;
+}
+.lightbox-status button {
+  background: transparent;
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 8px;
+  padding: 6px 10px;
+  margin-left: 8px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.lightbox-status button:hover { border-color: #fff; }
+.lightbox-close {
+  position: absolute;
+  top: -44px;
+  right: 0;
+  background: transparent;
+  border: none;
+  color: #fff;
+  font-size: 30px;
+  line-height: 1;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.lightbox-close:hover { background: transparent; color: #cbd5e1; }
+.lightbox-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 26px;
+  line-height: 1;
+  padding: 0 0 3px;
+  cursor: pointer;
+}
+.lightbox-nav:hover { background: rgba(255, 255, 255, 0.32); }
+.lightbox-nav.prev { left: -56px; }
+.lightbox-nav.next { right: -56px; }
+
+@media (max-width: 760px) {
+  .lightbox-nav.prev { left: 4px; }
+  .lightbox-nav.next { right: 4px; }
+}
+
+.row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.thumb {
+  flex: 0 0 72px;
+  width: 72px;
+  height: 72px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  cursor: pointer;
+}
+
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.thumb .video-badge {
+  position: absolute;
+  right: 5px;
+  bottom: 3px;
+  color: #fff;
+  font-size: 14px;
+  line-height: 1;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
+
+.row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  margin: 0;
+  cursor: pointer;
+}
+
+.meta { min-width: 0; }
+.meta-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.meta-top .filename { min-width: 0; }
+.filename { font-weight: 600; overflow-wrap: anywhere; }
+.taken { color: var(--muted); font-size: 13px; }
+
+.photos-link {
+  flex: 0 0 auto;
+  font-size: 13px;
+  color: var(--accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.photos-link:hover { text-decoration: underline; }
+
+.lightbox-photos-link {
+  display: block;
+  color: #e5e7eb;
+  font-size: 13px;
+  text-align: center;
+  margin-top: 8px;
+  text-decoration: none;
+}
+.lightbox-photos-link:hover { text-decoration: underline; }
+
+/* The diff-direction toggle: two buttons, the active one filled. */
+
+details { margin-top: 16px; }
+details summary { cursor: pointer; font-weight: 600; }
