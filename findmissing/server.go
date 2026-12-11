@@ -58,6 +58,7 @@ import (
 	"time"
 
 	"github.com/jastribl/photosync/photos"
+	"github.com/jastribl/photosync/savedselections"
 )
 
 //go:embed static/index.html
@@ -131,7 +132,7 @@ type Server struct {
 	// point it at a temp file. savedCorrupt means the file exists
 	// but could not be read — the list is empty and saves refuse to
 	// overwrite it, so a possibly recoverable file is not destroyed.
-	saved        []savedSelection
+	saved        []savedselections.Selection
 	savedLoaded  bool
 	savedCorrupt bool
 	savedPath    string
@@ -147,7 +148,7 @@ type Server struct {
 // NewServer builds the web UI around an already-authenticated Photos
 // client.
 func NewServer(client *photos.Client) *Server {
-	s := &Server{client: client, mux: http.NewServeMux(), media: map[string]mediaRef{}, savedPath: savedSelectionsFile}
+	s := &Server{client: client, mux: http.NewServeMux(), media: map[string]mediaRef{}, savedPath: savedselections.DefaultPath}
 	s.fetchMedia = func(req *http.Request) (*http.Response, error) {
 		return client.DoWithAuth(req)
 	}
@@ -224,22 +225,22 @@ type stateJSON struct {
 	// Step is album (pick the album), pictures (pick the pictures to
 	// compare), or done (both picked, diff shown). It is derived from
 	// what has been picked, not stored, so it cannot go stale.
-	Step             string      `json:"step"`
-	AlbumPicker      string      `json:"albumPicker"`
-	AlbumDone        bool        `json:"albumDone"`
-	AlbumCount       int         `json:"albumCount"`
-	PicturesPicker   string      `json:"picturesPicker"`
-	PicturesPickDone bool        `json:"picturesPickDone"`
-	PicturesCount    int         `json:"picturesCount"`
-	ExcludedCount    int         `json:"excludedCount"`
-	ExcludeFrom      string      `json:"excludeFrom"`
-	ExcludeTo        string      `json:"excludeTo"`
-	Saved            []savedMeta `json:"saved,omitempty"`
-	SavedCorrupt     bool        `json:"savedCorrupt,omitempty"`
-	AlbumStale       string      `json:"albumStale,omitempty"`
-	PicturesStale    string      `json:"picturesStale,omitempty"`
-	Missing          []itemJSON  `json:"missing,omitempty"`
-	Present          []itemJSON  `json:"present,omitempty"`
+	Step             string                 `json:"step"`
+	AlbumPicker      string                 `json:"albumPicker"`
+	AlbumDone        bool                   `json:"albumDone"`
+	AlbumCount       int                    `json:"albumCount"`
+	PicturesPicker   string                 `json:"picturesPicker"`
+	PicturesPickDone bool                   `json:"picturesPickDone"`
+	PicturesCount    int                    `json:"picturesCount"`
+	ExcludedCount    int                    `json:"excludedCount"`
+	ExcludeFrom      string                 `json:"excludeFrom"`
+	ExcludeTo        string                 `json:"excludeTo"`
+	Saved            []savedselections.Meta `json:"saved,omitempty"`
+	SavedCorrupt     bool                   `json:"savedCorrupt,omitempty"`
+	AlbumStale       string                 `json:"albumStale,omitempty"`
+	PicturesStale    string                 `json:"picturesStale,omitempty"`
+	Missing          []itemJSON             `json:"missing,omitempty"`
+	Present          []itemJSON             `json:"present,omitempty"`
 }
 
 // thumbURL is the thumbnail URL for a picked item: the same-origin

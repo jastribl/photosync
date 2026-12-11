@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jastribl/photosync/photos"
+	"github.com/jastribl/photosync/savedselections"
 )
 
 func testSavedServer(t *testing.T) *Server {
@@ -75,7 +76,7 @@ func TestSavedSaveAndList(t *testing.T) {
 	if st.Saved[0].Name != "My album" || st.Saved[0].Count != 2 {
 		t.Errorf("saved meta should be My album with 2 photos, got %+v", st.Saved[0])
 	}
-	onDisk, err := readSavedFile(s.savedPath)
+	onDisk, err := savedselections.Read(s.savedPath)
 	if err != nil {
 		t.Fatalf("saved file should exist: %v", err)
 	}
@@ -170,7 +171,7 @@ func TestSavedLoadRefreshesFromLiveSession(t *testing.T) {
 	if s.album.items[0].BaseURL != "https://example.com/photo-1-fresh" {
 		t.Errorf("load should use the fresh items from the live session, got %q", s.album.items[0].BaseURL)
 	}
-	onDisk, _ := readSavedFile(s.savedPath)
+	onDisk, _ := savedselections.Read(s.savedPath)
 	if onDisk[0].Items[0].BaseURL != "https://example.com/photo-1-fresh" {
 		t.Errorf("stored copy should be refreshed too, got %q", onDisk[0].Items[0].BaseURL)
 	}
@@ -289,7 +290,7 @@ func TestSavedCorruptFile(t *testing.T) {
 
 func TestSavedLoadEmptySelection(t *testing.T) {
 	s := testSavedServer(t)
-	if err := writeSavedFile(s.savedPath, []savedSelection{{ID: "empty-1", Name: "Empty", SavedAt: time.Now()}}); err != nil {
+	if err := savedselections.Write(s.savedPath, []savedselections.Selection{{ID: "empty-1", Name: "Empty", SavedAt: time.Now()}}); err != nil {
 		t.Fatal(err)
 	}
 	rec := postJSON(t, s, "/api/saved/load", `{"id":"empty-1","side":"album"}`)
@@ -346,35 +347,6 @@ func TestSavedNoLimit(t *testing.T) {
 	}
 }
 
-func TestRefreshSavedItems(t *testing.T) {
-	item := func(filename, baseURL string) *photos.MediaItem {
-		return &photos.MediaItem{
-			ID:       filename,
-			Filename: filename,
-			BaseURL:  baseURL,
-			MimeType: "image/jpeg",
-			MediaMetadata: photos.MediaMetadata{
-				CreationTime: "2026-11-27T10:00:00Z",
-			},
-		}
-	}
-	stored := []*photos.MediaItem{item("IMG_2001.HEIC", "https://example.com/old-1"), item("IMG_2002.HEIC", "https://example.com/old-2")}
-	fresh := []*photos.MediaItem{item("IMG_2002.HEIC", "https://example.com/new-2"), item("IMG_2003.HEIC", "https://example.com/new-3")}
-	got := refreshSavedItems(stored, fresh)
-	if len(got) != 3 {
-		t.Fatalf("refresh should keep all three items, got %d", len(got))
-	}
-	if got[0].Filename != "IMG_2001.HEIC" || got[0].BaseURL != "https://example.com/old-1" {
-		t.Errorf("an item the session did not return should be kept as stored, got %+v", got[0])
-	}
-	if got[1].Filename != "IMG_2002.HEIC" || got[1].BaseURL != "https://example.com/new-2" {
-		t.Errorf("a shared item should take the fresh base URL, got %+v", got[1])
-	}
-	if got[2].Filename != "IMG_2003.HEIC" {
-		t.Errorf("a fresh-only item should be appended, got %+v", got[2])
-	}
-}
-
 func TestSavedLoadMergesMultiBatch(t *testing.T) {
 	s := testSavedServer(t)
 	// The pictures were picked in two batches (two Picker sessions):
@@ -422,7 +394,7 @@ func TestSavedLoadMergesMultiBatch(t *testing.T) {
 
 func TestSavedMetasNewestFirst(t *testing.T) {
 	s := testSavedServer(t)
-	if err := writeSavedFile(s.savedPath, []savedSelection{
+	if err := savedselections.Write(s.savedPath, []savedselections.Selection{
 		{ID: "old", Name: "Older", SavedAt: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC), Items: testSavedItems(1)},
 		{ID: "new", Name: "Newer", SavedAt: time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC), Items: testSavedItems(1)},
 	}); err != nil {
@@ -448,7 +420,7 @@ func TestSavedDelete(t *testing.T) {
 	if got := getState(t, s).Saved; len(got) != 0 {
 		t.Errorf("list should be empty after delete, got %d", len(got))
 	}
-	onDisk, _ := readSavedFile(s.savedPath)
+	onDisk, _ := savedselections.Read(s.savedPath)
 	if len(onDisk) != 0 {
 		t.Errorf("file should be empty after delete, got %d", len(onDisk))
 	}
