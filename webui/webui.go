@@ -44,6 +44,15 @@ var appJS []byte
 //go:embed static/style.css
 var styleCSS []byte
 
+//go:embed static/label.html
+var labelHTML []byte
+
+//go:embed static/label.js
+var labelJS []byte
+
+//go:embed static/label.css
+var labelCSS []byte
+
 const (
 	statusPending   = "pending"   // not looked at yet
 	statusRenamed   = "renamed"   // renamed via the UI
@@ -88,6 +97,12 @@ type Server struct {
 	// replace them with stubs.
 	convertVideo  func(src, dst string) error
 	convertPoster func(src, dst string) error
+
+	// photos is the Photos client for the labelling UI (label.go).
+	// Nil on the naming server alone — the labelling handlers refuse
+	// then, and label is nil too.
+	photos PhotosClient
+	label  *labelState
 }
 
 type folderState struct {
@@ -393,6 +408,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/folders/{id}/skip", s.handleSkip)
 	s.mux.HandleFunc("GET /api/thumb/{id}/{file}", s.handleThumb)
 	s.mux.HandleFunc("GET /api/video/{id}/{file}", s.handleVideo)
+	s.labelRoutes()
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {

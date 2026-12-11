@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"syscall"
 
+	"github.com/jastribl/photosync/photos"
+	"github.com/jastribl/photosync/savedselections"
 	"github.com/jastribl/photosync/suggest"
 )
 
@@ -26,15 +28,38 @@ func Serve(cfg suggest.Config, port int) error {
 	if err != nil {
 		return err
 	}
+	return serve(s, port, "Suggestnames web UI")
+}
+
+// ServeLabel starts the same web UI with the labelling page attached
+// (the /label page, with a Photos client), on 127.0.0.1:port — 8767
+// by default, so the three web UIs sit on adjacent ports (8765
+// suggestnames, 8766 findmissing, 8767 labelui) — and blocks until
+// the user stops it with Ctrl-C. The naming page is still there at
+// /, so one server covers naming then labelling for a root dir.
+func ServeLabel(cfg suggest.Config, photosClient PhotosClient, port int) error {
+	s, err := NewServer(cfg)
+	if err != nil {
+		return err
+	}
+	s.photos = photosClient
+	s.label = newLabelState(savedselections.DefaultPath, DefaultLabelSelectionsPath, photos.DefaultUsagePath)
+	return serve(s, port, "Labelui web UI")
+}
+
+func serve(s *Server, port int, name string) error {
 	// Thumbnails live in a per-run temp dir; delete it on every exit,
 	// including an interrupted run.
 	defer s.Cleanup()
 	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
-		return fmt.Errorf("cannot listen on 127.0.0.1:%d (is another suggestnames web UI already running? use --port to pick another): %w", port, err)
+		return fmt.Errorf("cannot listen on 127.0.0.1:%d (is another web UI already running? use --port to pick another): %w", port, err)
 	}
 	url := "http://" + listener.Addr().String()
-	fmt.Printf("Suggestnames web UI running at %s\n", url)
+	fmt.Printf("%s running at %s\n", name, url)
+	if name == "Labelui web UI" {
+		fmt.Printf("Label albums at %s/label\n", url)
+	}
 	if !s.hasFFmpeg {
 		log.Println("ffmpeg not found: video previews are disabled; install it with: brew install ffmpeg")
 	}

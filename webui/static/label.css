@@ -1,0 +1,172 @@
+/* Label albums web UI: same palette and spacing as the naming UI
+   (style.css), so the two pages read as one app. */
+:root {
+  --bg: #f7f7f5;
+  --surface: #ffffff;
+  --text: #1f2937;
+  --muted: #6b7280;
+  --border: #e3e3e0;
+  --accent: #2563eb;
+  --accent-soft: #eaf1fe;
+  --accent-hover: #1d4ed8;
+  --ok: #15803d;
+  --ok-soft: #e8f5ec;
+  --danger: #b91c1c;
+  --danger-soft: #fdf2f2;
+  --radius: 10px;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.08);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  margin: 0;
+  color: var(--text);
+  background: var(--bg);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding: 14px 24px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+header h1 { font-size: 19px; margin: 0 0 2px; letter-spacing: -0.01em; }
+header p { margin: 0; color: var(--muted); font-size: 13px; }
+
+.header-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-top: 2px; }
+.usage { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.usage-bar { flex: 0 0 110px; height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
+.usage-bar #usage-fill { height: 100%; width: 0%; background: var(--accent); border-radius: 2px; }
+.usage.warn #usage-fill { background: #d97706; }
+.usage.warn #usage-text { color: #92400e; font-weight: 600; }
+.usage-since { font-size: 11px; white-space: nowrap; }
+
+.nav-link { display: inline-block; margin-top: 8px; font-size: 13px; color: var(--accent); text-decoration: none; }
+.nav-link:hover { text-decoration: underline; }
+
+.hint { color: var(--muted); font-size: 13px; margin: 12px 24px; max-width: 900px; }
+.error { color: var(--danger); background: var(--danger-soft); border: 1px solid #f3c2c2; border-radius: var(--radius); padding: 8px 12px; margin: 12px 24px; font-size: 13px; }
+.error-inline { color: var(--danger); font-size: 13px; }
+
+section { max-width: 1100px; margin: 0 auto; padding: 8px 24px; }
+section h2 { font-size: 16px; margin: 16px 0 6px; }
+section h3 { font-size: 14px; margin: 12px 0 4px; }
+
+button {
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+button:disabled { opacity: 0.5; cursor: default; }
+input[type="text"], select {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 13px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+/* Albums: one card per album, with its pick status and actions. */
+.album-list { list-style: none; margin: 0; padding: 0; }
+.album {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+.album-select { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
+.album-title { overflow-wrap: anywhere; }
+.album-status { margin: 6px 0 8px 24px; font-size: 13px; color: var(--muted); }
+.pick-done { color: var(--ok); font-weight: 600; }
+.pick-waiting { color: var(--muted); }
+.stale { color: #92400e; }
+.album-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: 24px; }
+.save-name { width: 220px; }
+
+/* Saved picks: a short scrollable box, like findmissing's. */
+.saved-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.saved-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: nowrap;
+}
+.saved-row:last-child { border-bottom: none; }
+.saved-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.saved-meta { flex-shrink: 0; color: var(--muted); font-size: 12px; }
+
+/* Matrix: folders down the side, albums across the top. The table
+   scrolls horizontally when there are many albums, so the page
+   never grows wider than the viewport. */
+.matrix-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.matrix { border-collapse: collapse; width: 100%; font-size: 13px; }
+.matrix th, .matrix td { padding: 6px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+.matrix th { background: var(--accent-soft); font-weight: 600; }
+.matrix tr:last-child td { border-bottom: none; }
+.matrix-col { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.folder-name { overflow-wrap: anywhere; white-space: normal; }
+
+/* Plans: one card per selected album. */
+.plan {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+.plan-list { list-style: none; margin: 0 0 10px; padding: 0; font-size: 13px; }
+.plan-list li { padding: 4px 0; border-bottom: 1px solid var(--border); }
+.plan-list li:last-child { border-bottom: none; }
+.plan-text { font-weight: 600; }
+.plan-note { color: var(--muted); }
+.plan-skipped .plan-text { color: var(--muted); font-weight: 400; }
+
+/* Run: per-label results, then the log. */
+.run-status { font-weight: 600; }
+.run-list { list-style: none; margin: 0 0 10px; padding: 0; font-size: 13px; }
+.run-list li { padding: 4px 0; border-bottom: 1px solid var(--border); }
+.run-list li:last-child { border-bottom: none; }
+.run-text { font-weight: 600; }
+.run-note { color: var(--muted); }
+.run-added .run-note { color: var(--ok); }
+.run-failed .run-note { color: var(--danger); }
+.run-log {
+  background: #111827;
+  color: #e5e7eb;
+  border-radius: var(--radius);
+  padding: 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  max-height: 320px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Label albums</title>
+<link rel="stylesheet" href="/label.css">
+</head>
+<body>
+<header>
+  <h1>Label albums</h1>
+  <div class="header-row">
+    <p id="progress"></p>
+    <div id="usage" class="usage" aria-live="polite">
+      <span id="usage-text"></span>
+      <div class="usage-bar" aria-hidden="true"><div id="usage-fill"></div></div>
+      <span id="usage-since" class="usage-since"></span>
+    </div>
+  </div>
+  <a class="nav-link" href="/">← Name folders</a>
+</header>
+<p class="hint">Pick an album's photos in the Picker — that pick is the album's known contents, so the plan is built from what is actually in the album. Only albums created by this app appear here (the Library API cannot list any others); use <code>createalbum</code> first.</p>
+<p id="error" class="error" hidden></p>
+<section id="albums" aria-label="Albums"></section>
+<section id="saved" aria-label="Saved selections"></section>
+<section id="matrix" aria-label="Folders by album"></section>
+<section id="plans" aria-label="Label plans"></section>
+<section id="run" aria-label="Label run"></section>
+<script src="/label.js"></script>
+</body>
+</html>
