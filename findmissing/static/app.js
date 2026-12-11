@@ -159,18 +159,12 @@ function render() {
 
   // Save rows are there whenever there is something to save, with a
   // suggested name as the placeholder — a blank name saves under it.
-  // At the five-selection cap the Save buttons are disabled and the
-  // saved card says so, instead of letting a save fail with an error.
+  // Save rows are there whenever there is something to save, with a
+  // suggested name as the placeholder — a blank name saves under it.
   $('album-save-row').hidden = !state.albumDone;
   $('album-save-name').placeholder = `Album · ${state.albumCount} photo${state.albumCount === 1 ? '' : 's'}`;
   $('pictures-save-row').hidden = state.picturesCount === 0;
   $('pictures-save-name').placeholder = `Pictures · ${state.picturesCount} photo${state.picturesCount === 1 ? '' : 's'}`;
-  const savedFull = (state.saved || []).length >= MAX_SAVED;
-  $('album-save').disabled = savedFull;
-  $('pictures-save').disabled = savedFull;
-  const fullTitle = savedFull ? '5 of 5 saved — remove one to save another' : '';
-  $('album-save').title = fullTitle;
-  $('pictures-save').title = fullTitle;
   renderSaved();
 
   // A side loaded from a saved selection whose session is gone keeps
@@ -237,11 +231,6 @@ let savedLoading = { album: null, pictures: null };
 // action.
 let savedError = '';
 
-// MAX_SAVED caps the saved list — it matches the server's
-// maxSavedSelections. At the cap the Save buttons are disabled and
-// the card says so, instead of letting a save fail with an error.
-const MAX_SAVED = 5;
-
 // renamingId is the selection being renamed, and renamingDraft is
 // what has been typed so far. The draft lives outside the DOM
 // because the list is rebuilt on every render, and a poll during a
@@ -259,7 +248,6 @@ function renderSaved() {
   // whatever order the state arrived in.
   const saved = [...(state.saved || [])].sort((a, b) => new Date(b.savedAt) - new Date(a.savedAt));
   $('saved-empty').hidden = saved.length > 0;
-  $('saved-full').hidden = saved.length < MAX_SAVED;
   $('saved-error').textContent = savedError;
   const list = $('saved-list');
   // The list is rebuilt on every render: if the rename field had

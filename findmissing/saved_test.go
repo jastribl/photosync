@@ -329,21 +329,20 @@ func TestSavedRename(t *testing.T) {
 	}
 }
 
-func TestSavedMaxFive(t *testing.T) {
+// The saved list has no hard limit: it can hold as many named
+// selections as he wants. The page only ever shows about five rows
+// of it — the box scrolls past that — so the page stays short no
+// matter how long the list grows.
+func TestSavedNoLimit(t *testing.T) {
 	s := testSavedServer(t)
 	s.album = pickState{items: testSavedItems(1), done: true}
-	for i := 1; i <= 5; i++ {
+	for i := 1; i <= 6; i++ {
 		if rec := postJSON(t, s, "/api/saved", fmt.Sprintf(`{"name":"Batch %d","side":"album"}`, i)); rec.Code != 200 {
 			t.Fatalf("save %d should be 200, got %d", i, rec.Code)
 		}
 	}
-	if rec := postJSON(t, s, "/api/saved", `{"name":"Batch 6","side":"album"}`); rec.Code != 400 {
-		t.Errorf("a sixth save should be 400, got %d", rec.Code)
-	} else if !strings.Contains(rec.Body.String(), "already have 5") {
-		t.Errorf("the error should say the list is full, got %q", rec.Body.String())
-	}
-	if len(getState(t, s).Saved) != 5 {
-		t.Errorf("the list should still hold 5, got %d", len(getState(t, s).Saved))
+	if len(getState(t, s).Saved) != 6 {
+		t.Errorf("the list should hold all six, got %d", len(getState(t, s).Saved))
 	}
 }
 

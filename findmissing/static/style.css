@@ -184,8 +184,8 @@ button.primary:hover:not(:disabled) { background: var(--accent-hover); }
 
 .saved-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 
-/* The list is capped at five entries; the box scrolls so the card
-   stays compact even with long names. */
+/* The box shows about five rows and scrolls past that, so the card
+   stays compact no matter how many selections are saved. */
 #saved-list {
   max-height: 320px;
   overflow-y: auto;

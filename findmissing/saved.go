@@ -42,11 +42,10 @@ import (
 // cache file, not a document — gitignored with the rest of cache/.
 const savedSelectionsFile = "cache/saved-picker-sessions.json"
 
-// maxSavedSelections caps the list at five: enough for the batches
-// he reuses, and the saved card stays a short, scrollable box
-// instead of growing without bound. Saving a sixth is refused
-// until one is removed.
-const maxSavedSelections = 5
+// The saved list has no hard limit: it can hold as many named
+// selections as he wants. The page only ever shows about five rows
+// of it — the box scrolls past that (see style.css) — so the page
+// stays short no matter how long the list grows.
 
 // savedSelection is one named pick: the items as they were picked,
 // and the Picker session they came from (for a fresh re-fetch while
@@ -201,10 +200,6 @@ func (s *Server) handleSavedSave(w http.ResponseWriter, r *http.Request) {
 	s.ensureSavedLocked()
 	if s.savedCorrupt {
 		http.Error(w, "the saved selections file is unreadable — remove or fix "+s.savedPath+" to save again", http.StatusInternalServerError)
-		return
-	}
-	if len(s.saved) >= maxSavedSelections {
-		http.Error(w, "you already have 5 saved selections — remove one to save another", http.StatusBadRequest)
 		return
 	}
 	var items []*photos.MediaItem
