@@ -27,6 +27,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// Count Library API calls against the persistent daily tally, so
+	// the labelling UI's usage display (and any later run) sees
+	// today's real total, not just this run's.
+	client.CountUsage(photos.DefaultUsagePath)
 
 	args := os.Args[1:]
 	rootPicturesDir := args[0]
