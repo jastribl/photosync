@@ -116,7 +116,7 @@ func main() {
 			skipped++
 			continue
 		}
-		if err := addLabelWithFallback(client, album.ID, placement, knownMissing); err != nil {
+		if err := labelling.AddLabelWithFallback(client, album.ID, placement, knownMissing, log.Printf); err != nil {
 			log.Printf("unable to add label '%s': %v", placement.Text, err)
 			failed++
 		}
@@ -144,51 +144,4 @@ func describePlacement(placement labelling.LabelPlacement) {
 		return
 	}
 	fmt.Printf("Would add '%s' at the beginning of the album\n", placement.Text)
-}
-
-// addLabelWithFallback tries each anchor candidate in order. A label with
-// no anchors is placed at the front of the album — that is its real
-// placement (the last folder has no later folder to anchor after), not a
-// fallback. A label with anchors that all fail is not added at all: putting
-// it at the front would attach a day's label to the wrong place, so the
-// error is reported and the caller moves on to the next label.
-//
-// Every anchor that fails with the not-in-album error is recorded in
-// knownMissing: that failure proves the photo is not in the album, and
-// the caller uses it to skip later labels whose whole folder is proven
-// missing. Any other error is inconclusive and records nothing.
-//
-// Logging: every anchor miss is logged, with its position in the
-// chain, so a run racing through an album that holds none of the
-// photos is obvious in the log and can be killed quickly — a whole
-// anchor chain can be hundreds of calls. A label that lands logs one
-// "Added label ..." line (or a fallback warning), and a label that
-// could not be added at all is reported once by the caller.
-func addLabelWithFallback(client *photos.Client, albumID string, placement labelling.LabelPlacement, knownMissing map[string]bool) error {
-	if len(placement.Anchors) == 0 {
-		_, err := client.AddTextEnrichmentToAlbum(albumID, nil, placement.Text)
-		if err != nil {
-			return err
-		}
-		log.Printf("Added label '%s' at the beginning of the album", placement.Text)
-		return nil
-	}
-	var lastErr error
-	for i, anchor := range placement.Anchors {
-		_, err := client.AddTextEnrichmentToAlbum(albumID, anchor, placement.Text)
-		if err == nil {
-			if i > 0 {
-				log.Printf("Label '%s' fell back to anchor '%s'", placement.Text, anchor.Filename)
-			} else {
-				log.Printf("Added label '%s' after '%s'", placement.Text, anchor.Filename)
-			}
-			return nil
-		}
-		if photos.IsInvalidMediaItemID(err) {
-			log.Printf("Not in album: '%s' (anchor %d of %d for label '%s')", anchor.Filename, i+1, len(placement.Anchors), placement.Text)
-			knownMissing[anchor.ID] = true
-		}
-		lastErr = err
-	}
-	return lastErr
 }
