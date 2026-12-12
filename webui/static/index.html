@@ -7,6 +7,9 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<div class="app-layout">
+<!--STEP_NAV-->
+<div class="app-main">
 <header>
   <h1>Suggest folder names</h1>
   <div class="header-row">
@@ -18,7 +21,6 @@
     </div>
   </div>
   <button id="refresh" type="button" title="Re-read the folders from disk — picks up folders renamed by hand, new folders, and deleted ones">↻ Refresh folders</button>
-  <!--STEP_NAV-->
 </header>
 <div id="layout">
   <nav id="folders" aria-label="Folders"></nav>
@@ -36,6 +38,8 @@
     <button id="done-dismiss" class="primary" type="button">Back to folders</button>
     <a id="done-continue" class="nav-link" href="/label">Continue to labelling →</a>
   </div>
+</div>
+</div>
 </div>
 <script src="/app.js"></script>
 </body>

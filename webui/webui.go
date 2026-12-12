@@ -494,20 +494,20 @@ func (s *Server) currentRoot() string {
 	return s.rootDir
 }
 
-// servePage writes a page with its step-navigation chrome filled in:
-// the static HTML carries a <!--STEP_NAV--> placeholder where the
-// nav goes, so the same page works in every mode (the backup tools
-// get Name/Label; the photosync app gets Sort/Name/Label plus the
-// current folder and a change-folder link).
+// servePage writes a page with its left-rail chrome filled in: the
+// static HTML carries a <!--STEP_NAV--> placeholder where the rail
+// goes (inside .app-layout, beside .app-main), so the same page
+// works in every mode (the backup tools get Name/Label; the
+// photosync app gets the folder block plus Sort/Name/Label).
 func (s *Server) servePage(w http.ResponseWriter, page []byte, current string) {
 	html := strings.Replace(string(page), "<!--STEP_NAV-->", s.stepNav(current), 1)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Write([]byte(html))
 }
 
-// stepNav renders the step navigation: links to each step, the
-// current one marked. In the photosync app it also shows the
-// current root folder and a way to change it.
+// stepNav renders the left rail: in the photosync app the current
+// folder and a change-folder link at the top, then the steps as a
+// vertical tab list, the current one marked.
 func (s *Server) stepNav(current string) string {
 	steps := []struct{ id, label, href string }{}
 	if s.endToEnd {
@@ -523,6 +523,13 @@ func (s *Server) stepNav(current string) string {
 		steps[1].label = "Label albums"
 	}
 	var b strings.Builder
+	b.WriteString(`<div class="rail">`)
+	if s.endToEnd {
+		if root := s.currentRoot(); root != "" {
+			fmt.Fprintf(&b, `<div class="rail-folder"><div class="rail-folder-label">Folder</div><div class="rail-root" title="%s">%s</div><a class="rail-change" href="/choose">Change folder</a></div>`,
+				html.EscapeString(root), html.EscapeString(root))
+		}
+	}
 	b.WriteString(`<nav class="step-nav" aria-label="Steps">`)
 	for _, step := range steps {
 		if step.id == current {
@@ -531,13 +538,7 @@ func (s *Server) stepNav(current string) string {
 			fmt.Fprintf(&b, `<a class="step" href="%s">%s</a>`, step.href, step.label)
 		}
 	}
-	if s.endToEnd {
-		if root := s.currentRoot(); root != "" {
-			fmt.Fprintf(&b, `<span class="step-root" title="%s">%s</span><a class="step" href="/choose">Change folder</a>`,
-				html.EscapeString(root), html.EscapeString(root))
-		}
-	}
-	b.WriteString(`</nav>`)
+	b.WriteString(`</nav></div>`)
 	return b.String()
 }
 

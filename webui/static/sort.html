@@ -7,9 +7,11 @@
 <link rel="stylesheet" href="/sort.css">
 </head>
 <body>
+<div class="app-layout">
+<!--STEP_NAV-->
+<div class="app-main">
 <header>
   <h1>Sort photos</h1>
-  <!--STEP_NAV-->
 </header>
 <p class="hint">Pictures sitting loose in the folder (not yet split into <code>YYYY-MM-DD</code> date folders) are listed below. Sort them with the Picker — pick the new photos in Google Photos, and each matching file moves into its date folder — or by dates, using each file's own date with no picking. Anything left over can be sorted by hand; hit Refresh afterwards. You can move on to naming either way.</p>
 <p id="error" class="error" hidden></p>
@@ -18,6 +20,8 @@
 <footer>
   <a class="continue" href="/name">Continue to naming →</a>
 </footer>
+</div>
+</div>
 <script src="/sort.js"></script>
 </body>
 </html>

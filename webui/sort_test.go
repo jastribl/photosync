@@ -354,6 +354,16 @@ func TestStepNavOnPages(t *testing.T) {
 		if !strings.Contains(body, root) || !strings.Contains(body, "Change folder") {
 			t.Errorf("GET %s: nav should show the root + change folder", path)
 		}
+		// The rail sits left of the main content, folder block
+		// above the vertical steps.
+		rail := strings.Index(body, `class="rail"`)
+		folder := strings.Index(body, `class="rail-folder"`)
+		steps := strings.Index(body, `class="step-nav"`)
+		main := strings.Index(body, `class="app-main"`)
+		if rail < 0 || folder < rail || steps < folder || main < steps {
+			t.Errorf("GET %s: want rail > folder block > steps, then app-main (rail %d, folder %d, steps %d, main %d)",
+				path, rail, folder, steps, main)
+		}
 	}
 	// Sort page offers both methods and the way onward.
 	_, _, body := getPage(t, s, "/sort")
