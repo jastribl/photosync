@@ -86,11 +86,18 @@ folder…" opens the native macOS folder dialog (the server opens it
 itself via `osascript`, because the browser cannot hand over a folder
 path — Chrome obfuscates it), pasting a path works too, and the
 last-used folder is remembered (`cache/photosync-last-folder.txt`) and
-offered for one-click reopening. The current folder shows in the page
-header, with a Change folder link; switching re-initializes every
-step for the new folder.
+offered for one-click reopening. Every page has a left rail: the
+current folder and a Change folder link at the top (switching
+re-initializes every step for the new folder), then the steps as a
+vertical tab list, with the main content to the right. Below the
+steps, **Album diff ↗** opens the findmissing diff tool in a new
+tab, hosted in this same app at `/findmissing/` and sharing the
+saved-selections list — it is not a step and works before a folder
+is chosen. (The standalone `findmissing` on 8766 remains as a
+manual backup; running both at once has the usual load-once caveat
+for the shared saved list.)
 
-The steps, with navigation between them at the top of every page:
+The steps:
 
 1. **Sort** (`/sort`) — only when pictures sit loose at the top level
    of the folder (not yet split into `YYYY-MM-DD` date folders);
@@ -273,40 +280,49 @@ suggestnames.
 
 The flow, per album:
 
-1. Tick the albums to label. Only albums created by this app appear
-   here — the Library API cannot list any others — so run
-   `createalbum` first for an album made in the Photos UI.
-2. Pick the album's photos in the Picker. That pick is the album's
-   known contents: the plan is built from what is actually in the
-   album, not from anchor probing. Once an album has picked photos,
-   "Add more" accumulates another pick (an album over the
-   2,000-item per-session cap is built in batches). A pick can be
-   saved under a name (the suggested name is
-   "<album title> - yyyy/mm/dd" with the current date) and loaded
-   again later from the **Load saved** dialog on each album, which
-   lists the same saved selections findmissing uses
+1. Pick an album's photos in the Picker — picking (or loading a
+   saved pick) is what puts an album in the labelling set; there
+   are no tick boxes, and **Clear** on a picked album's card
+   removes the pick and its plan. Only albums created by this app
+   appear here — the Library API cannot list any others — so run
+   `createalbum` first for an album made in the Photos UI. That
+   pick is the album's known contents: the plan is built from what
+   is actually in the album, not from anchor probing. Once an
+   album has picked photos, "Add more" accumulates another pick
+   (an album over the 2,000-item per-session cap is built in
+   batches). A pick can be saved under a name (the suggested name
+   is "<album title> - yyyy/mm/dd" with the current date) and
+   loaded again later from the **Load saved** dialog on each
+   album, which lists the same saved selections findmissing uses
    (`cache/saved-picker-sessions.json`) — so a batch labelled into
-   several albums is not re-picked every time. Stale saves are
-   removed with the trash control in that dialog; there is no saved
-   section on the page itself.
-3. Choose which folders to label into each album in the folder ×
-   album matrix — all checked by default. Your choices are remembered
-   between runs in `cache/label-selections.json`, keyed by root dir
-   and album, so the same folders and albums come back as you left
-   them; a folder added later starts checked.
-4. Read the plan before writing anything: each label, the photo it
-   goes after (with how many fallbacks follow if that photo is
-   missing), or "at the front" for the last folder's label. A checked
-   folder with no photos in the album is shown as skipped, not
-   silently dropped. Label text is editable per album in the plan —
+   several albums is not re-picked every time. Choosing one closes
+   the dialog right away and loads in the background (a spinner on
+   that album's card), so another album can be loaded in parallel
+   meanwhile; a failed load's message lands on the card. Stale
+   saves are removed with the trash control in that dialog; there
+   is no saved section on the page itself.
+2. Read the plan before writing anything: every folder is a row
+   with a checkbox. A folder with photos in the album starts
+   checked; unticking it greys the row ("not enabled for this
+   run") and leaves its label out, without shifting any other
+   label's anchor. A folder with no photos in the album is greyed
+   with its checkbox unchecked and locked ("no photos from this
+   folder are in the album"). Each row shows the photo its label
+   goes after (hover the filename to preview that photo; the count
+   of fallbacks follows if it is missing), or "at the front" for
+   the last folder's label. Label text is editable per album —
    one album's label for a folder can differ from another album's
    and from the local folder name; edited labels are marked, Reset
-   restores the folder name (empty text does too). Edits are
-   temporary browser state for the page session only, never cached:
-   they travel with the run request, and reloading the page (or
-   switching folders) forgets them. The preview always shows
-   exactly the text the run will write.
-5. Run it: one label at a time, in plan order, with per-label results
+   restores the folder name (empty text does too). Checkbox
+   choices and label edits alike are temporary browser state for
+   the page session only, never cached: they travel with the run
+   request, and reloading the page (or switching folders) forgets
+   them, back to the membership defaults. **View visualization**
+   opens a new tab showing the picked photos newest-first with
+   label banners at their planned positions (unchecked rows
+   ghosted), read-only. The preview always shows exactly the text
+   the run will write.
+3. Run it: one label at a time, in plan order, with per-label results
    and the same log lines the CLI prints. Stop finishes the current
    label, then stops — the labels already added stay.
 
@@ -322,12 +338,14 @@ synchronously and builds the cache, absorbing the old
 API with the corrupt file kept aside as `albums.json.corrupt`.
 
 Albums you don't label into can be hidden: **Hide** on an album keeps
-it out of the list, the matrix, and the plan (and deselects it), and
-the collapsed **Hidden albums (N)** section at the bottom of the list
-unhides it. The hidden flag lives in the album cache, globally, so
-it applies in both `photosync` and `labelui`, and the album's
-remembered folder choices are kept — unhiding restores it as you
-left it.
+it out of the list and the plan, and the collapsed **Hidden albums
+(N)** section at the bottom of the list unhides it. The hidden flag
+lives in the album cache, globally, so it applies in both
+`photosync` and `labelui`, and a pick already made is kept —
+unhiding restores the album with its plan. Hidden is keyed by the
+album ID + title pair: pre-created temp albums can be hidden under
+their temp titles, and renaming one (in Google Photos) unhides it
+on the next refresh; renaming it back does not re-hide it.
 
 The placement rules are exactly the CLI's: a label goes after the
 next folder's photos (oldest first), the last folder's label goes at
