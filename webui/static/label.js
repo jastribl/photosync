@@ -81,6 +81,14 @@ async function loadState() {
     }
     showError("");
     state = data.state;
+    if (window.photosyncUpdateStepGate) window.photosyncUpdateStepGate(state.gate);
+    // Gating is dynamic: loose pictures or a bare folder
+    // reappearing sends labelling back to the earliest
+    // incomplete step.
+    if (state.gate && state.gate.endToEnd && !state.gate.labelEnabled) {
+      window.location.href = state.gate.earliest || "/name";
+      return;
+    }
     // Session plan state belongs to one root: switching folders
     // drops it (checkbox choices, label edits, fetched plans), so
     // it never applies to another root's folders. Load errors are

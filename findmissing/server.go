@@ -204,9 +204,9 @@ func (s *Server) SetRailRenderer(render func() string) {
 func standaloneRail() string {
 	return `<div class="rail">` +
 		`<nav class="step-nav" aria-label="Steps">` +
-		`<a class="step" href="http://127.0.0.1:8768/sort">1 · Sort</a>` +
-		`<a class="step" href="http://127.0.0.1:8768/name">2 · Name folders</a>` +
-		`<a class="step" href="http://127.0.0.1:8768/label">3 · Label albums</a>` +
+		`<a class="step" data-step="sort" href="http://127.0.0.1:8768/sort">1 · Sort</a>` +
+		`<a class="step" data-step="name" href="http://127.0.0.1:8768/name">2 · Name folders</a>` +
+		`<a class="step" data-step="label" href="http://127.0.0.1:8768/label">3 · Label albums</a>` +
 		`</nav>` +
 		`<div class="rail-tools"><span class="rail-diff current" aria-current="page">Album diff tool</span></div>` +
 		`<div class="rail-theme"><button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false">☀ Light theme</button></div>` +

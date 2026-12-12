@@ -1,8 +1,9 @@
 // Sort step: loose pictures at the top level of the folder, two
 // ways to sort them into date folders (Picker pick, or each file's
 // own date), the leftovers listed for manual sorting, and Refresh
-// to re-scan after moving files by hand. Moving on to naming is
-// always available — leftovers never gate the flow.
+// to re-scan after moving files by hand. Naming is gated: it
+// unlocks only once no loose pictures remain (see gating.go), and
+// the rail tab and Continue link track that live.
 
 let state = null;
 let pickPoller = null;
@@ -53,6 +54,25 @@ async function loadState() {
 }
 
 function render() {
+  if (window.photosyncUpdateStepGate) window.photosyncUpdateStepGate(state.gate);
+  const gate = state.gate || {};
+  const cont = $("continue-naming");
+  const note = $("continue-note");
+  if (cont) {
+    const enabled = gate.nameEnabled !== false;
+    cont.classList.toggle("disabled", !enabled);
+    if (enabled) {
+      cont.setAttribute("href", "/name");
+      cont.removeAttribute("aria-disabled");
+      cont.removeAttribute("title");
+      if (note) note.textContent = "";
+    } else {
+      cont.removeAttribute("href");
+      cont.setAttribute("aria-disabled", "true");
+      cont.title = gate.nameReason || "";
+      if (note) note.textContent = gate.nameReason || "";
+    }
+  }
   const main = $("sort-main");
   const unsorted = state.unsorted || [];
   const waiting = state.pickPhase === "waiting" || state.pickPhase === "fetching";
@@ -71,7 +91,7 @@ function render() {
     }
     html += `<ul class="unsorted-list">` +
       unsorted.map((name) => `<li>${esc(name)}</li>`).join("") + `</ul>`;
-    html += `<p class="hint">Sort these by hand if you like, then hit Refresh. Or just continue to naming — leftovers don't block it.</p>`;
+    html += `<p class="hint">Sort these by hand if you like, then hit Refresh. Naming unlocks once nothing loose remains.</p>`;
   }
   if (unsorted.length === 0) {
     html += `<div class="sort-actions">

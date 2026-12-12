@@ -319,6 +319,7 @@ input[type="text"], select {
   color: var(--accent); text-decoration: none;
 }
 .step-nav a.step:hover { background: var(--accent-soft); }
+.step-nav .step.disabled { color: var(--muted); opacity: 0.55; cursor: not-allowed; }
 .step-nav .step.current {
   color: var(--text); font-weight: 600; background: var(--accent-soft);
   box-shadow: inset 3px 0 0 var(--accent);

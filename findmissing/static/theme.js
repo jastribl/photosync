@@ -28,9 +28,77 @@
       button.title = light ? "Switch to the dark theme" : "Switch to the light theme";
     });
   }
+  // Step gating (see webui/gating.go): pages feed each state
+  // response's gate here so the rail tabs enable/disable live as
+  // loose pictures are sorted and folders get named, without a
+  // reload. The server renders the same state into the rail and
+  // redirects direct navigation, so this is only the live update.
+  window.photosyncUpdateStepGate = function (gate) {
+    if (!gate || !gate.endToEnd) return;
+    var hrefs = { sort: "/sort", name: "/name", label: "/label" };
+    document.querySelectorAll(".step-nav .step[data-step]").forEach(function (el) {
+      var id = el.getAttribute("data-step");
+      if (el.classList.contains("current")) return;
+      var enabled = id === "sort" ? true : id === "name" ? gate.nameEnabled : gate.labelEnabled;
+      var reason = id === "name" ? gate.nameReason : gate.labelReason;
+      var wantTag = enabled ? "A" : "SPAN";
+      if (el.tagName !== wantTag) {
+        var next = document.createElement(wantTag.toLowerCase());
+        next.className = "step" + (enabled ? "" : " disabled");
+        next.setAttribute("data-step", id);
+        next.textContent = el.textContent;
+        el.replaceWith(next);
+        el = next;
+      }
+      el.classList.toggle("disabled", !enabled);
+      if (enabled) {
+        el.setAttribute("href", hrefs[id]);
+        el.removeAttribute("aria-disabled");
+        el.removeAttribute("title");
+      } else {
+        el.removeAttribute("href");
+        el.setAttribute("aria-disabled", "true");
+        if (reason) el.title = reason;
+      }
+    });
+  };
   applyTheme(storedTheme());
   document.addEventListener("DOMContentLoaded", function () {
-    applyTheme(storedTheme());
+    // Step gating (see webui/gating.go): pages feed each state
+  // response's gate here so the rail tabs enable/disable live as
+  // loose pictures are sorted and folders get named, without a
+  // reload. The server renders the same state into the rail and
+  // redirects direct navigation, so this is only the live update.
+  window.photosyncUpdateStepGate = function (gate) {
+    if (!gate || !gate.endToEnd) return;
+    var hrefs = { sort: "/sort", name: "/name", label: "/label" };
+    document.querySelectorAll(".step-nav .step[data-step]").forEach(function (el) {
+      var id = el.getAttribute("data-step");
+      if (el.classList.contains("current")) return;
+      var enabled = id === "sort" ? true : id === "name" ? gate.nameEnabled : gate.labelEnabled;
+      var reason = id === "name" ? gate.nameReason : gate.labelReason;
+      var wantTag = enabled ? "A" : "SPAN";
+      if (el.tagName !== wantTag) {
+        var next = document.createElement(wantTag.toLowerCase());
+        next.className = "step" + (enabled ? "" : " disabled");
+        next.setAttribute("data-step", id);
+        next.textContent = el.textContent;
+        el.replaceWith(next);
+        el = next;
+      }
+      el.classList.toggle("disabled", !enabled);
+      if (enabled) {
+        el.setAttribute("href", hrefs[id]);
+        el.removeAttribute("aria-disabled");
+        el.removeAttribute("title");
+      } else {
+        el.removeAttribute("href");
+        el.setAttribute("aria-disabled", "true");
+        if (reason) el.title = reason;
+      }
+    });
+  };
+  applyTheme(storedTheme());
     document.querySelectorAll("[data-theme-toggle]").forEach(function (button) {
       button.addEventListener("click", function () {
         var next = document.documentElement.dataset.theme === "light" ? "dark" : "light";

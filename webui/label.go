@@ -1059,6 +1059,7 @@ type labelStateView struct {
 	AlbumsNotice     string                 `json:"albumsNotice,omitempty"`
 	Saved            []savedselections.Meta `json:"saved,omitempty"`
 	SavedCorrupt     bool                   `json:"savedCorrupt,omitempty"`
+	Gate             stepGateView           `json:"gate"`
 	Usage            struct {
 		Today int    `json:"today"`
 		Limit int    `json:"limit"`
@@ -1119,6 +1120,7 @@ func (s *Server) labelStateViewLocked() labelStateView {
 	view.AlbumsNotice = s.label.albumsNotice
 	view.Saved = savedselections.Metas(s.label.saved)
 	view.SavedCorrupt = s.label.savedCorrupt
+	view.Gate = s.stepGateForRoot(view.Root)
 	today, limit := photos.UsageToday(s.label.usagePath)
 	view.Usage.Today = today
 	view.Usage.Limit = limit
@@ -1131,9 +1133,11 @@ func (s *Server) handleLabelIndex(w http.ResponseWriter, r *http.Request) {
 	if !s.requireLabel(w) {
 		return
 	}
-	if s.endToEnd && s.currentRoot() == "" {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
+	if s.endToEnd {
+		if gate := s.stepGate(); !gate.LabelEnabled {
+			http.Redirect(w, r, gate.Earliest, http.StatusSeeOther)
+			return
+		}
 	}
 	s.servePage(w, labelHTML, "label")
 }

@@ -79,6 +79,7 @@ header p { margin: 0; color: var(--muted); font-size: 13px; }
 header #refresh { margin-top: 8px; padding: 5px 11px; font-size: 13px; }
 .nav-link { display: inline-block; margin-top: 8px; margin-left: 12px; font-size: 13px; color: var(--accent); text-decoration: none; }
 .nav-link:hover { text-decoration: underline; }
+.nav-link.disabled { color: var(--muted); opacity: 0.55; cursor: not-allowed; text-decoration: none; }
 
 /* Usage tally: calls this month against the 5,000-call free tier.
    One compact row at the right of the progress line — text, a short
@@ -448,6 +449,7 @@ button:disabled { opacity: 0.5; cursor: default; }
   color: var(--accent); text-decoration: none;
 }
 .step-nav a.step:hover { background: var(--accent-soft); }
+.step-nav .step.disabled { color: var(--muted); opacity: 0.55; cursor: not-allowed; }
 .step-nav .step.current {
   color: var(--text); font-weight: 600; background: var(--accent-soft);
   box-shadow: inset 3px 0 0 var(--accent);

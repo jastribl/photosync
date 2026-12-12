@@ -98,13 +98,35 @@
 
   function loadState() {
     return api("/api/state").then(function (state) {
+      var gate = state.gate || {};
+      if (window.photosyncUpdateStepGate) window.photosyncUpdateStepGate(gate);
+      // Gating is dynamic: loose pictures reappearing in the root
+      // sends naming back to the sort step.
+      if (gate.endToEnd && !gate.nameEnabled) {
+        window.location.href = gate.earliest || "/sort";
+        return state;
+      }
       var folders = state.folders || [];
       renderFolders(folders);
       renderUsage(state.usage);
       var done = doneCount(folders);
       document.getElementById("progress").textContent =
         done + " of " + state.folders.length + " folders done";
-      if (state.folders.length > 0 && done === state.folders.length) {
+      var labelReady = !gate.endToEnd || gate.labelEnabled;
+      var cont = document.getElementById("done-continue");
+      if (cont) {
+        cont.classList.toggle("disabled", !labelReady);
+        if (labelReady) {
+          cont.setAttribute("href", "/label");
+          cont.removeAttribute("aria-disabled");
+          cont.removeAttribute("title");
+        } else {
+          cont.removeAttribute("href");
+          cont.setAttribute("aria-disabled", "true");
+          cont.title = gate.labelReason || "";
+        }
+      }
+      if (labelReady && state.folders.length > 0 && done === state.folders.length) {
         var renamed = state.folders.filter(function (f) { return f.status === "renamed"; }).length;
         var skipped = state.folders.filter(function (f) { return f.status === "skipped"; }).length;
         var noGps = state.folders.filter(function (f) { return f.status === "no-gps"; }).length;

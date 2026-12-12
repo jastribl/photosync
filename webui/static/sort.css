@@ -110,6 +110,7 @@ header p { margin: 0; color: var(--muted); font-size: 13px; }
   color: var(--accent); text-decoration: none;
 }
 .step-nav a.step:hover { background: var(--accent-soft); }
+.step-nav .step.disabled { color: var(--muted); opacity: 0.55; cursor: not-allowed; }
 .step-nav .step.current {
   color: var(--text); font-weight: 600; background: var(--accent-soft);
   box-shadow: inset 3px 0 0 var(--accent);
@@ -188,6 +189,7 @@ input[type="text"] {
 footer { max-width: 1100px; margin: 0 auto; padding: 16px 24px 32px; }
 .continue { font-size: 14px; font-weight: 600; color: var(--accent); text-decoration: none; }
 .continue:hover { text-decoration: underline; }
+.continue.disabled { color: var(--muted); opacity: 0.55; cursor: not-allowed; text-decoration: none; }
 
 /* Sort and folder-choice pages: the main column scrolls inside the shell, with the
    title bar sticky at its top; the page itself never scrolls. */

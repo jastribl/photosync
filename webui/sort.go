@@ -4,9 +4,9 @@
 // split into YYYY-MM-DD date folders) are shown, with two ways to
 // sort them — with the Picker (sortlocal's exact logic, via the
 // sorting package) or by each file's own date (no Picker). Whatever
-// is left over stays listed as unsortable: he sorts those by hand,
-// hits Refresh, and can move on to naming either way — leftovers
-// never gate the flow.
+// is left over stays listed as unsortable: he sorts those by hand
+// and hits Refresh. Leftovers gate the flow (see gating.go): naming
+// stays disabled until no loose pictures remain.
 //
 // Folder choice: the browser cannot hand the server an absolute
 // path (Chrome obfuscates it), so the server opens the native macOS
@@ -82,6 +82,7 @@ func (s *Server) refreshNamingFolders() {
 // refresh, and after a sort.
 type sortStateView struct {
 	Root       string           `json:"root"`
+	Gate       stepGateView     `json:"gate"`
 	Unsorted   []string         `json:"unsorted"`
 	PickPhase  string           `json:"pickPhase"` // "", "waiting", "fetching", "done"
 	PickerURI  string           `json:"pickerUri,omitempty"`
@@ -93,7 +94,7 @@ type sortStateView struct {
 
 func (s *Server) sortStateView() (sortStateView, error) {
 	root := s.currentRoot()
-	view := sortStateView{Root: root, Unsorted: []string{}}
+	view := sortStateView{Root: root, Gate: s.stepGateForRoot(root), Unsorted: []string{}}
 	if root == "" {
 		return view, nil
 	}

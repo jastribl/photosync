@@ -485,11 +485,10 @@ func (s *Server) routes() {
 }
 
 // handleIndex is the landing page. For the backup tools it is the
-// naming page, as always. For the photosync app it routes into the
-// flow: no folder chosen yet -> the folder-choice screen; unsorted
-// pictures at the top level -> the sort step; otherwise straight to
-// naming. The naming page itself lives at /name in that mode, so
-// "continue" from sort (even with leftovers) never bounces back.
+// naming page, as always. For the photosync app it routes to the
+// earliest incomplete step (see gating.go): no folder chosen yet ->
+// the folder-choice screen; loose pictures -> sort; bare date
+// folders -> naming; everything named -> labelling.
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
@@ -499,22 +498,19 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		s.servePage(w, indexHTML, "name")
 		return
 	}
-	root := s.currentRoot()
-	if root == "" {
+	if s.currentRoot() == "" {
 		s.servePage(w, chooseHTML, "")
 		return
 	}
-	if unsorted, err := unsortedNames(root); err == nil && len(unsorted) > 0 {
-		http.Redirect(w, r, "/sort", http.StatusSeeOther)
-		return
-	}
-	http.Redirect(w, r, "/name", http.StatusSeeOther)
+	http.Redirect(w, r, s.stepGate().Earliest, http.StatusSeeOther)
 }
 
 func (s *Server) handleNameIndex(w http.ResponseWriter, r *http.Request) {
-	if s.endToEnd && s.currentRoot() == "" {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
+	if s.endToEnd {
+		if gate := s.stepGate(); !gate.NameEnabled {
+			http.Redirect(w, r, gate.Earliest, http.StatusSeeOther)
+			return
+		}
 	}
 	s.servePage(w, indexHTML, "name")
 }
@@ -564,12 +560,23 @@ func (s *Server) stepNav(current string) string {
 				html.EscapeString(root), html.EscapeString(root))
 		}
 	}
+	gate := s.stepGate()
 	b.WriteString(`<nav class="step-nav" aria-label="Steps">`)
 	for _, step := range steps {
-		if step.id == current {
-			fmt.Fprintf(&b, `<span class="step current" aria-current="step">%s</span>`, step.label)
-		} else {
-			fmt.Fprintf(&b, `<a class="step" href="%s">%s</a>`, step.href, step.label)
+		disabled, reason := false, ""
+		if s.endToEnd && step.id == "name" && !gate.NameEnabled {
+			disabled, reason = true, gate.NameReason
+		}
+		if s.endToEnd && step.id == "label" && !gate.LabelEnabled {
+			disabled, reason = true, gate.LabelReason
+		}
+		switch {
+		case step.id == current:
+			fmt.Fprintf(&b, `<span class="step current" data-step="%s" aria-current="step">%s</span>`, step.id, step.label)
+		case disabled:
+			fmt.Fprintf(&b, `<span class="step disabled" data-step="%s" aria-disabled="true" title="%s">%s</span>`, step.id, html.EscapeString(reason), step.label)
+		default:
+			fmt.Fprintf(&b, `<a class="step" data-step="%s" href="%s">%s</a>`, step.id, step.href, step.label)
 		}
 	}
 	b.WriteString(`</nav>`)
@@ -660,7 +667,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	for _, f := range s.folders {
 		folders = append(folders, folderSummary{ID: f.id, Name: f.name, Date: f.date, Status: f.status})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"folders": folders, "usage": s.usageLocked()})
+	writeJSON(w, http.StatusOK, map[string]any{"folders": folders, "usage": s.usageLocked(), "gate": s.stepGateForRoot(s.rootDir)})
 }
 
 func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
@@ -674,7 +681,7 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	for _, f := range s.folders {
 		folders = append(folders, folderSummary{ID: f.id, Name: f.name, Date: f.date, Status: f.status})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"folders": folders, "usage": s.usageLocked()})
+	writeJSON(w, http.StatusOK, map[string]any{"folders": folders, "usage": s.usageLocked(), "gate": s.stepGateForRoot(s.rootDir)})
 }
 
 // folderDetail is the full view of one folder. Usage rides along so

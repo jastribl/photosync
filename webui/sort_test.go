@@ -339,7 +339,8 @@ func TestSetRootResetsPerRootState(t *testing.T) {
 }
 
 func TestStepNavOnPages(t *testing.T) {
-	root := sortRoot(t)
+	// All named and nothing loose, so gating leaves every step open.
+	root := gateRoot(t, []string{"2026-11-19 - Souvla"}, nil)
 	s, _ := newPhotosyncTestServer(t, root)
 	for path, current := range map[string]string{
 		"/sort":  "1 · Sort",
