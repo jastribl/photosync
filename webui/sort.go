@@ -370,14 +370,7 @@ func (s *Server) setRoot(root string) error {
 			s.label.mu.Unlock()
 			return errors.New("a label run is in progress — stop it before changing folder")
 		}
-		s.label.albums = nil
-		s.label.byID = map[string]*labelAlbumState{}
-		s.label.saved = nil
-		s.label.savedLoaded = false
-		s.label.savedCorrupt = false
-		s.label.selections = labelSelections{}
-		s.label.selectionsLoaded = false
-		s.label.run = nil
+		s.resetLabelForRootLocked()
 		s.label.mu.Unlock()
 	}
 	if s.sort != nil {

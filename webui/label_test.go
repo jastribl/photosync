@@ -20,6 +20,9 @@ import (
 type stubPhotosClient struct {
 	mu             sync.Mutex
 	albums         []*photos.Album
+	albumsErr      error
+	getAlbumsCalls int
+	albumsGate     chan struct{} // when set, GetAllAlbums blocks until it closes
 	sessionItems   []*photos.MediaItem
 	sessions       map[string][]*photos.MediaItem
 	enrichments    []enrichmentCall
@@ -32,7 +35,32 @@ type enrichmentCall struct {
 	text     string
 }
 
-func (c *stubPhotosClient) GetAllAlbums() ([]*photos.Album, error) { return c.albums, nil }
+func (c *stubPhotosClient) GetAllAlbums() ([]*photos.Album, error) {
+	c.mu.Lock()
+	c.getAlbumsCalls++
+	gate := c.albumsGate
+	c.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.albums, c.albumsErr
+}
+
+// setAlbums swaps the stub's album list, for refresh tests where a
+// background goroutine may be reading it.
+func (c *stubPhotosClient) setAlbums(albums []*photos.Album) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.albums = albums
+}
+
+func (c *stubPhotosClient) setAlbumsErr(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.albumsErr = err
+}
 
 func (c *stubPhotosClient) NewPickerSession() (*photos.PickerSession, error) {
 	c.mu.Lock()
@@ -119,6 +147,7 @@ func newLabelTestServer(t *testing.T) (*Server, *stubPhotosClient) {
 	s.label = newLabelState(
 		filepath.Join(dir, "saved-picker-sessions.json"),
 		filepath.Join(dir, "label-selections.json"),
+		filepath.Join(dir, "albums.json"),
 		filepath.Join(dir, "hidden-albums.json"),
 		filepath.Join(dir, "photos-usage.json"),
 	)
@@ -135,6 +164,21 @@ func getLabelState(t *testing.T, s *Server) map[string]any {
 		t.Fatalf("label state not ok: %v", body["error"])
 	}
 	return body["state"].(map[string]any)
+}
+
+// waitAlbumsRefreshed polls state until no background album refresh
+// is in flight, so refresh assertions are deterministic.
+func waitAlbumsRefreshed(t *testing.T, s *Server) map[string]any {
+	t.Helper()
+	for i := 0; i < 100; i++ {
+		state := getLabelState(t, s)
+		if state["albumsRefreshing"] != true {
+			return state
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("the background album refresh did not finish")
+	return nil
 }
 
 func labelAlbums(t *testing.T, s *Server) []any {
@@ -201,12 +245,14 @@ func TestLabelMatrixPersistsAcrossServers(t *testing.T) {
 	// same root dir and the same selections file reads it back.
 	selectionsPath := s.label.selectionsPath
 	savedPath := s.label.savedPath
+	albumsPath := s.label.albumsPath
 	hiddenPath := s.label.hiddenPath
 	usagePath := s.label.usagePath
 	root := s.rootDir
 	s2 := newTestServer(t, root, suggest.NewStubClient())
 	s2.photos = &stubPhotosClient{albums: []*photos.Album{{ID: "album-1", Title: "Trip A"}, {ID: "album-2", Title: "Trip B"}}, missingAnchors: map[string]bool{}}
-	s2.label = newLabelState(savedPath, selectionsPath, hiddenPath, usagePath)
+	s2.label = newLabelState(savedPath, selectionsPath, albumsPath, hiddenPath, usagePath)
+	waitAlbumsRefreshed(t, s2) // the cached list refreshes in the background
 	checked = getLabelState(t, s2)["checked"].(map[string]any)
 	if checked["album-1"].(map[string]any)["2026-11-20"] != false {
 		t.Error("the unchecked box should still be unchecked on a fresh server")

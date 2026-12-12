@@ -13,6 +13,7 @@ let lastStateKey = "";
 let plans = {}; // album ID -> plan items, or null while loading
 let planKey = {}; // album ID -> key the plan was fetched for
 let pickPollers = {}; // album ID -> interval id
+let refreshTimer = null; // quick state re-poll while albums refresh
 let runPoller = null;
 let runView = null;
 
@@ -63,6 +64,12 @@ async function loadState() {
       refreshPlans();
     }
     renderUsage();
+    // The album list is served from cache and refreshed in the
+    // background: poll again soon so the refreshed list appears
+    // without waiting for the regular 3 s poll.
+    if (state.albumsRefreshing && !refreshTimer) {
+      refreshTimer = setTimeout(() => { refreshTimer = null; loadState(); }, 800);
+    }
   } catch (e) {
     showError("Could not reach the server: " + e.message);
   }
@@ -97,8 +104,8 @@ function renderHiddenAlbums(hidden, open) {
     <ul class="hidden-list">`;
   for (const a of hidden) {
     html += `<li class="hidden-row" data-album="${esc(a.id)}">
-      <span class="hidden-title">${esc(a.title)}${a.listed ? "" : ` <span class="hidden-note">(not in the current album list)</span>`}</span>
-      <button type="button" data-action="unhide-album" ${state.hiddenCorrupt ? "disabled" : ""}>Unhide</button>
+      <span class="hidden-title">${esc(a.title)}</span>
+      <button type="button" data-action="unhide-album">Unhide</button>
     </li>`;
   }
   html += "</ul></details>";
@@ -111,20 +118,28 @@ function renderAlbums() {
   const hidden = state.hiddenAlbums || [];
   // Keep the hidden section open across re-renders once he opens it.
   const hiddenOpen = !!(el.querySelector(".hidden-albums") && el.querySelector(".hidden-albums").open);
-  const corrupt = state.hiddenCorrupt
-    ? `<p class="error-inline">The hidden albums file is corrupt — every album is shown and hide/unhide are refused, so nothing is overwritten. Fix or delete <code>cache/hidden-albums.json</code> and restart to hide albums again.</p>`
+  const warning = state.albumsWarning
+    ? `<p class="error-inline">${esc(state.albumsWarning)}</p>`
+    : "";
+  const notice = state.albumsNotice
+    ? `<p class="hint albums-notice">${esc(state.albumsNotice)}</p>`
+    : "";
+  const refreshing = state.albumsRefreshing
+    ? ` <span class="pick-waiting">Refreshing the album list…</span>`
     : "";
   if (albums.length === 0) {
     const hint = hidden.length
       ? "Every album is hidden. Unhide one below to label it."
-      : "No albums yet — create one with <code>createalbum</code>, then press Refresh.";
-    el.innerHTML = `<h2>Albums</h2>${corrupt}<p class="hint">${hint}</p>
-      <button type="button" data-action="refresh-albums">↻ Refresh albums</button>
+      : state.albumsRefreshing
+        ? "Loading albums…"
+        : "No albums yet — create one with <code>createalbum</code>, then press Refresh.";
+    el.innerHTML = `<h2>Albums</h2>${warning}${notice}<p class="hint">${hint}</p>
+      <button type="button" data-action="refresh-albums" ${state.albumsRefreshing ? "disabled" : ""}>↻ Refresh albums</button>${refreshing}
       ${renderHiddenAlbums(hidden, hiddenOpen)}`;
     return;
   }
-  let html = `<h2>Albums</h2>${corrupt}<p class="hint">Tick an album to label it. Pick its photos in the Picker — the pick is what the plan is built from. Hide keeps an album out of this list until you unhide it.</p>
-    <button type="button" data-action="refresh-albums">↻ Refresh albums</button><ul class="album-list">`;
+  let html = `<h2>Albums</h2>${warning}${notice}<p class="hint">Tick an album to label it. Pick its photos in the Picker — the pick is what the plan is built from. Hide keeps an album out of this list until you unhide it.</p>
+    <button type="button" data-action="refresh-albums" ${state.albumsRefreshing ? "disabled" : ""}>↻ Refresh albums</button>${refreshing}<ul class="album-list">`;
   for (const a of albums) {
     const phase = a.pickPhase || "";
     let status = "";
@@ -153,7 +168,7 @@ function renderAlbums() {
           ${state.saved.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} (${s.count})</option>`).join("")}
         </select>
         <button type="button" data-action="load-pick">Load</button>` : ""}
-        <button type="button" class="hide-album" data-action="hide-album" ${state.hiddenCorrupt ? "disabled" : ""} title="Keep ${esc(a.title)} out of this list until you unhide it">Hide</button>
+        <button type="button" class="hide-album" data-action="hide-album" title="Keep ${esc(a.title)} out of this list until you unhide it">Hide</button>
       </div>
     </li>`;
   }
@@ -394,6 +409,8 @@ document.addEventListener("click", async (e) => {
   const albumId = albumEl ? albumEl.dataset.album : null;
 
   if (action === "refresh-albums") {
+    // The refresh runs in the background; the state poll (sped up
+    // while albumsRefreshing) picks the new list up when it lands.
     const data = await postJSON("/api/label/albums/refresh");
     if (!data.ok) showError(data.error || "Could not refresh the albums.");
     await loadState();
