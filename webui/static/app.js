@@ -75,26 +75,6 @@
     if (e.key === "Escape") dismissDone();
   }
 
-  // Usage header: calls this month against the 5,000-call free tier,
-  // plus calls today. The bar turns amber at 80% of the tier. The
-  // "counting since" note says when the tally started — the seed date
-  // when it was seeded from the Cloud Console total. In --stub mode
-  // no real calls happen, so the total stays at zero and the note
-  // says so. Called from loadState and from every detail response,
-  // so the number bumps live as searches happen.
-  function renderUsage(u) {
-    if (!u) return;
-    var box = document.getElementById("usage");
-    var text = document.getElementById("usage-text");
-    var fill = document.getElementById("usage-fill");
-    var since = document.getElementById("usage-since");
-    var freeTier = u.freeTier || 5000;
-    text.textContent = "Places API: " + u.month.toLocaleString() + " / " + freeTier.toLocaleString() + " · " + u.today.toLocaleString() + " today" +
-      (u.counted ? "" : " (offline stub — not counted)");
-    fill.style.width = Math.min(100, (u.month / freeTier) * 100) + "%";
-    box.classList.toggle("warn", !!u.warning);
-    since.textContent = u.sinceDisplay ? "since " + u.sinceDisplay : "";
-  }
 
   function loadState() {
     return api("/api/state").then(function (state) {
@@ -108,7 +88,6 @@
       }
       var folders = state.folders || [];
       renderFolders(folders);
-      renderUsage(state.usage);
       var done = doneCount(folders);
       document.getElementById("progress").textContent =
         done + " of " + state.folders.length + " folders done";
@@ -229,7 +208,6 @@
     return api("/api/folders/" + id).then(function (detail) {
       currentDetail = detail;
       renderDetail(detail);
-      renderUsage(detail.usage);
       scrollMainToTop();
       return loadState();
     }).catch(function (err) {
@@ -646,7 +624,6 @@
       body: JSON.stringify(body)
     }).then(function (detail) {
       if (seq !== pickSeq) return; // superseded by a newer pick
-      renderUsage(detail.usage);
       // The re-render rebuilds every input from the server's stored
       // (trimmed) values. If the user is still typing in a text
       // field, keep their text as-is — otherwise a trailing space
@@ -700,7 +677,6 @@
     }).then(function (detail) {
       currentDetail = detail;
       renderDetail(detail);
-      renderUsage(detail.usage);
     }).catch(function (err) {
       showError(err.message);
     });

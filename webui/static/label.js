@@ -152,7 +152,6 @@ async function loadState() {
       render();
       refreshPlans();
     }
-    renderUsage();
     renderStockWarning();
     // A run already in flight (page reloaded mid-run) keeps its
     // progress polling; recordRunOutcome folds a finished run
@@ -172,14 +171,6 @@ async function loadState() {
   }
 }
 
-function renderUsage() {
-  if (!state) return;
-  const u = state.usage;
-  $("usage-text").textContent = `Library API today: ${u.today.toLocaleString()} / ${u.limit.toLocaleString()}`;
-  $("usage-fill").style.width = Math.min(100, (u.today / u.limit) * 100) + "%";
-  $("usage-fill").classList.toggle("warn", u.today >= u.limit * 0.8);
-  $("usage-since").textContent = u.since ? `counting since ${u.since}` : "";
-}
 
 // The rail's low-stock badge beside the Manage Albums link,
 // updated live from the state poll: a cache refresh that drops

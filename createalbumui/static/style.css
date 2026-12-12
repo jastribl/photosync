@@ -99,7 +99,8 @@ main {
   color: var(--text); font-weight: 600; background: var(--accent-soft);
   box-shadow: inset 3px 0 0 var(--accent);
 }
-.rail-tools { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 6px; }
+.rail-tools { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rail-tools .rail-quotas { flex: 1 1 100%; }
 .rail-tools .rail-diff { flex: 1; }
 .rail-stock-warning {
   flex-shrink: 0; padding: 3px 8px; border-radius: 999px;

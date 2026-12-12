@@ -283,8 +283,8 @@ func TestLabelStateListsAlbums(t *testing.T) {
 	if _, ok := state["folders"]; ok {
 		t.Errorf("state carries folders = %v, want no matrix folder list", state["folders"])
 	}
-	if state["usage"].(map[string]any)["limit"].(float64) != 10000 {
-		t.Errorf("usage limit = %v, want 10000", state["usage"])
+	if _, ok := state["usage"]; ok {
+		t.Errorf("label state still carries usage = %v, want header-only display", state["usage"])
 	}
 }
 

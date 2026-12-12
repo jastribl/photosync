@@ -196,3 +196,24 @@ input[type="text"], select {
 .saved-meta, .saved-sub { flex-shrink: 0; color: var(--muted); font-size: 12px; }
 .saved-kind { flex-shrink: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--badge-text); background: var(--badge-bg); border-radius: 999px; padding: 2px 7px; }
 .rename-input { flex: 1 1 auto; min-width: 0; }
+
+/* Shared quota header (webassets/quotas-header.js): both tracked
+   tallies with mini bars and the API quotas link, identical at
+   the top of every page. Warn styling at 80% of either limit,
+   matching the old per-page usage displays it replaced. */
+.quota-header {
+  flex-shrink: 0;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 6px 24px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px; color: var(--muted);
+}
+.quota-header-item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.quota-header-item.warn { color: var(--warn-text); font-weight: 600; }
+.quota-header-bar { display: inline-block; width: 70px; height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
+.quota-header-fill { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
+.quota-header-fill.warn { background: var(--warn); }
+.quota-header-sep { color: var(--border); }
+.quota-header-link { margin-left: auto; color: var(--accent); text-decoration: none; white-space: nowrap; }
+.quota-header-link:hover { text-decoration: underline; }

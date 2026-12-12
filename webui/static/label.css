@@ -4,12 +4,6 @@
 header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 
 .header-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-top: 2px; }
-.usage { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
-.usage-bar { flex: 0 0 110px; height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
-.usage-bar #usage-fill { height: 100%; width: 0%; background: var(--accent); border-radius: 2px; }
-.usage.warn #usage-fill { background: var(--warn); }
-.usage.warn #usage-text { color: var(--warn-text); font-weight: 600; }
-.usage-since { font-size: 11px; white-space: nowrap; }
 
 .nav-link { display: inline-block; margin-top: 8px; font-size: 13px; color: var(--accent); text-decoration: none; }
 .nav-link:hover { text-decoration: underline; }
@@ -184,7 +178,8 @@ section h3 { font-size: 14px; margin: 12px 0 4px; }
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
-.rail-tools { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 6px; }
+.rail-tools { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rail-tools .rail-quotas { flex: 1 1 100%; }
 .rail-tools .rail-diff { flex: 1; }
 .rail-stock-warning {
   flex-shrink: 0; padding: 3px 8px; border-radius: 999px;

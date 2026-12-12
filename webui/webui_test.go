@@ -1343,45 +1343,10 @@ func (quotaFailingClient) SearchNearby(ctx context.Context, lat, lng, radiusM fl
 	return nil, fmt.Errorf("places search nearby: %w (HTTP 429)", suggest.ErrQuotaExceeded)
 }
 
-func TestUsageEndpointShowsSeededCounts(t *testing.T) {
-	root, _ := fixtureRoot(t)
-	s := newTestServer(t, root, suggest.NewStubClient())
-	usagePath := filepath.Join(t.TempDir(), "usage.json")
-	s.usagePath = usagePath
-	// Seed from a Console total, as Justin does for real (154 for
-	// December 2026): the endpoint must show it, with the seed date
-	// as the "counting since" date.
-	if _, err := suggest.SeedUsage(usagePath, 154, time.Now()); err != nil {
-		t.Fatalf("SeedUsage: %v", err)
-	}
-	status, body := getJSON(t, s, "/api/usage")
-	if status != http.StatusOK {
-		t.Fatalf("usage status = %d", status)
-	}
-	if body["month"] != float64(154) {
-		t.Errorf("month = %v, want 154", body["month"])
-	}
-	if body["today"] != float64(0) {
-		t.Errorf("today = %v, want 0 (seed covers the month, not today)", body["today"])
-	}
-	if body["freeTier"] != float64(5000) {
-		t.Errorf("freeTier = %v, want 5000", body["freeTier"])
-	}
-	if body["counted"] != false {
-		t.Errorf("counted = %v, want false (stub makes no real calls)", body["counted"])
-	}
-	if body["since"] != time.Now().Format("2006-01-02") {
-		t.Errorf("since = %v, want today", body["since"])
-	}
-	if body["sinceDisplay"] != time.Now().Format("Jan 2, 2006") {
-		t.Errorf("sinceDisplay = %v, want today rendered", body["sinceDisplay"])
-	}
-	if body["warning"] != false {
-		t.Errorf("warning = %v, want false at 154/5000", body["warning"])
-	}
-}
-
-func TestStateIncludesUsage(t *testing.T) {
+// The shared quota header state replaces the old per-page usage
+// displays: seeded Places counts show there, with the seed date
+// as the "counting since" date.
+func TestQuotaStateShowsSeededCounts(t *testing.T) {
 	root, _ := fixtureRoot(t)
 	s := newTestServer(t, root, suggest.NewStubClient())
 	usagePath := filepath.Join(t.TempDir(), "usage.json")
@@ -1389,16 +1354,27 @@ func TestStateIncludesUsage(t *testing.T) {
 	if _, err := suggest.SeedUsage(usagePath, 154, time.Now()); err != nil {
 		t.Fatalf("SeedUsage: %v", err)
 	}
-	status, body := getJSON(t, s, "/api/state")
+	status, body := getJSON(t, s, "/api/quotas/state")
 	if status != http.StatusOK {
-		t.Fatalf("state status = %d", status)
+		t.Fatalf("quota state status = %d", status)
 	}
-	usage, ok := body["usage"].(map[string]any)
-	if !ok {
-		t.Fatalf("state has no usage object: %v", body)
+	places := quotaByID(t, body, "places")
+	if places["count"] != float64(154) {
+		t.Errorf("places count = %v, want 154", places["count"])
 	}
-	if usage["month"] != float64(154) {
-		t.Errorf("state usage month = %v, want 154", usage["month"])
+	if places["limit"] != float64(5000) {
+		t.Errorf("places limit = %v, want 5000", places["limit"])
+	}
+	if places["sinceDisplay"] != time.Now().Format("Jan 2, 2006") {
+		t.Errorf("sinceDisplay = %v, want today rendered", places["sinceDisplay"])
+	}
+	if places["warning"] != false {
+		t.Errorf("warning = %v, want false at 154/5000", places["warning"])
+	}
+	// Naming state no longer carries its own usage copy.
+	_, state := getJSON(t, s, "/api/state")
+	if _, ok := state["usage"]; ok {
+		t.Errorf("naming state still carries usage = %v, want header-only display", state["usage"])
 	}
 }
 
@@ -1416,30 +1392,17 @@ func TestUsageCountsSearchesThroughServer(t *testing.T) {
 		t.Fatalf("folder status = %d: %v", status, body)
 	}
 	// Two clusters in the folder, one Places call each.
-	usage := body["usage"].(map[string]any)
-	if usage["month"] != float64(2) {
-		t.Errorf("usage month after open = %v, want 2", usage["month"])
+	if got := suggest.LoadUsage(usagePath).MonthCount(time.Now()); got != 2 {
+		t.Errorf("usage month after open = %d, want 2", got)
 	}
-	if usage["today"] != float64(2) {
-		t.Errorf("usage today after open = %v, want 2", usage["today"])
-	}
-	if usage["counted"] != true {
-		t.Errorf("counted = %v, want true (wrapped client counts)", usage["counted"])
-	}
-	// A re-search is another call, and the detail response carries
-	// the bumped total live.
-	status, body = postJSON(t, s, "/api/folders/2026-11-27/research", `{"cluster":0,"count":10}`)
+	// A re-search is another call; the quota header state agrees.
+	status, _ = postJSON(t, s, "/api/folders/2026-11-27/research", `{"cluster":0,"count":10}`)
 	if status != http.StatusOK {
-		t.Fatalf("research status = %d: %v", status, body)
+		t.Fatalf("research status = %d", status)
 	}
-	usage = body["usage"].(map[string]any)
-	if usage["month"] != float64(3) {
-		t.Errorf("usage month after research = %v, want 3", usage["month"])
-	}
-	// The standalone endpoint agrees.
-	_, body = getJSON(t, s, "/api/usage")
-	if body["month"] != float64(3) {
-		t.Errorf("usage endpoint month = %v, want 3", body["month"])
+	_, body = getJSON(t, s, "/api/quotas/state")
+	if places := quotaByID(t, body, "places"); places["count"] != float64(3) {
+		t.Errorf("quota state places count = %v, want 3", places["count"])
 	}
 }
 
@@ -1451,16 +1414,16 @@ func TestUsageWarningAtEightyPercent(t *testing.T) {
 	if _, err := suggest.SeedUsage(usagePath, 3999, time.Now()); err != nil {
 		t.Fatalf("SeedUsage: %v", err)
 	}
-	_, body := getJSON(t, s, "/api/usage")
-	if body["warning"] != false {
-		t.Errorf("warning at 3999 = %v, want false", body["warning"])
+	_, body := getJSON(t, s, "/api/quotas/state")
+	if places := quotaByID(t, body, "places"); places["warning"] != false {
+		t.Errorf("warning at 3999 = %v, want false", places["warning"])
 	}
 	if _, err := suggest.SeedUsage(usagePath, 4000, time.Now()); err != nil {
 		t.Fatalf("SeedUsage: %v", err)
 	}
-	_, body = getJSON(t, s, "/api/usage")
-	if body["warning"] != true {
-		t.Errorf("warning at 4000 = %v, want true (80%% of 5000)", body["warning"])
+	_, body = getJSON(t, s, "/api/quotas/state")
+	if places := quotaByID(t, body, "places"); places["warning"] != true {
+		t.Errorf("warning at 4000 = %v, want true (80%% of 5000)", places["warning"])
 	}
 }
 

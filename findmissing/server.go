@@ -73,7 +73,9 @@ import (
 
 	"github.com/jastribl/photosync/photos"
 	"github.com/jastribl/photosync/preferences"
+	"github.com/jastribl/photosync/quotas"
 	"github.com/jastribl/photosync/savedselections"
+	"github.com/jastribl/photosync/suggest"
 	"github.com/jastribl/photosync/webassets"
 )
 
@@ -172,12 +174,16 @@ type Server struct {
 	// one the app reads, so the theme is a single value across
 	// mounted and standalone. Tests point it at a temp file.
 	prefsPath string
+	// quotasURL is where the shared quota header's link opens
+	// the management page: the app's page standalone (default),
+	// "/quotas" when mounted in the app (SetQuotasURL).
+	quotasURL string
 }
 
 // NewServer builds the web UI around an already-authenticated Photos
 // client.
 func NewServer(client *photos.Client) *Server {
-	s := &Server{client: client, mux: http.NewServeMux(), media: map[string]mediaRef{}, savedPath: savedselections.DefaultPath, prefsPath: preferences.DefaultPath}
+	s := &Server{client: client, mux: http.NewServeMux(), media: map[string]mediaRef{}, savedPath: savedselections.DefaultPath, prefsPath: preferences.DefaultPath, quotasURL: quotas.AppURL}
 	s.fetchMedia = func(req *http.Request) (*http.Response, error) {
 		return client.DoWithAuth(req)
 	}
@@ -215,6 +221,13 @@ func (s *Server) SetPreferencesPath(path string) {
 	s.prefsPath = path
 }
 
+// SetQuotasURL points the quota header's link at the management
+// page. The photosync app passes "/quotas" when mounting the
+// tool; standalone it defaults to the app's page.
+func (s *Server) SetQuotasURL(url string) {
+	s.quotasURL = url
+}
+
 // standaloneRail is the sidebar when the tool runs on its own port:
 // the same rail shape as the app, with the steps linking to the
 // photosync app and the diff tool marked current.
@@ -226,7 +239,8 @@ func standaloneRail(theme string) string {
 		`<span class="step current" data-step="diff" aria-current="step">3 · Album diff</span>` +
 		`<a class="step" data-step="label" href="http://127.0.0.1:8768/label">4 · Label albums</a>` +
 		`</nav>` +
-		`<div class="rail-tools"><a class="rail-diff" href="http://127.0.0.1:8768/createalbum/" target="_blank" rel="noopener">Manage Albums ↗</a></div>` +
+		`<div class="rail-tools"><a class="rail-diff" href="http://127.0.0.1:8768/createalbum/" target="_blank" rel="noopener">Manage Albums ↗</a>` +
+		`<a class="rail-diff rail-quotas" href="http://127.0.0.1:8768/quotas" target="_blank" rel="noopener">API quotas ↗</a></div>` +
 		preferences.ToggleButton(theme) +
 		`</div>`
 }
@@ -238,6 +252,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /theme.js", s.handleThemeJS)
 	s.mux.HandleFunc("GET /shared.css", webassets.ServeSharedCSS)
 	s.mux.HandleFunc("GET /saved.js", webassets.ServeSavedJS)
+	s.mux.HandleFunc("GET /quotas-header.js", webassets.ServeQuotasHeaderJS)
+	s.mux.HandleFunc("GET /api/quotas/state", func(w http.ResponseWriter, r *http.Request) {
+		quotas.Handler(photos.DefaultUsagePath, suggest.DefaultUsagePath, s.quotasURL)(w, r)
+	})
 	s.mux.HandleFunc("GET /api/preferences", s.handlePreferences)
 	s.mux.HandleFunc("POST /api/preferences", s.handlePreferences)
 	s.mux.HandleFunc("GET /api/state", s.handleState)

@@ -74,6 +74,15 @@ var chooseJS []byte
 //go:embed static/theme.js
 var themeJS []byte
 
+//go:embed static/quotas.html
+var quotasHTML []byte
+
+//go:embed static/quotas.js
+var quotasJS []byte
+
+//go:embed static/quotas.css
+var quotasCSS []byte
+
 const (
 	statusPending   = "pending"   // not looked at yet
 	statusRenamed   = "renamed"   // renamed via the UI
@@ -475,11 +484,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /theme.js", s.handleThemeJS)
 	s.mux.HandleFunc("GET /shared.css", webassets.ServeSharedCSS)
 	s.mux.HandleFunc("GET /saved.js", webassets.ServeSavedJS)
+	s.mux.HandleFunc("GET /quotas-header.js", webassets.ServeQuotasHeaderJS)
 	s.mux.HandleFunc("GET /api/preferences", s.handlePreferences)
 	s.mux.HandleFunc("POST /api/preferences", s.handlePreferences)
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/refresh", s.handleRefresh)
-	s.mux.HandleFunc("GET /api/usage", s.handleUsage)
 	s.mux.HandleFunc("GET /api/folders/{id}", s.handleFolder)
 	s.mux.HandleFunc("POST /api/folders/{id}/pick", s.handlePick)
 	s.mux.HandleFunc("POST /api/folders/{id}/research", s.handleResearch)
@@ -489,6 +498,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/video/{id}/{file}", s.handleVideo)
 	s.labelRoutes()
 	s.sortRoutes()
+	s.quotasRoutes()
 }
 
 // handleIndex is the landing page. For the backup tools it is the
@@ -650,6 +660,14 @@ func (s *Server) stepNav(current string) string {
 					ready, createalbumui.StockSize, ready, createalbumui.StockSize)
 			}
 		}
+		// API quotas, likewise not a step: both tracked tallies,
+		// console links, and seeding (quotas.go). Mounted only —
+		// no standalone tool.
+		if current == "quotas" {
+			b.WriteString(`<span class="rail-diff rail-quotas current" aria-current="page">API quotas</span>`)
+		} else {
+			b.WriteString(`<a class="rail-diff rail-quotas" href="/quotas" target="_blank" rel="noopener">API quotas ↗</a>`)
+		}
 		b.WriteString(`</div>`)
 	}
 	// Theme toggle at the bottom left of the sidebar: dark is the
@@ -682,42 +700,6 @@ type folderSummary struct {
 	Status string `json:"status"`
 }
 
-type usageView struct {
-	Month        int    `json:"month"`
-	Today        int    `json:"today"`
-	Since        string `json:"since"`
-	SinceDisplay string `json:"sinceDisplay"`
-	FreeTier     int    `json:"freeTier"`
-	Warning      bool   `json:"warning"`
-	Counted      bool   `json:"counted"`
-}
-
-// usageLocked reads the tally for the header. It always shows the
-// current month and day — a new month or day starts from a fresh key
-// in the tally, so the numbers roll over on their own. Warning turns
-// on at 80% of the free tier; Counted is false in --stub mode, where
-// no real calls happen and the total stays at zero.
-func (s *Server) usageLocked() usageView {
-	u := suggest.LoadUsage(s.usagePath)
-	now := time.Now()
-	month := u.MonthCount(now)
-	return usageView{
-		Month:        month,
-		Today:        u.DayCount(now),
-		Since:        u.SinceDate(),
-		SinceDisplay: u.SinceDisplay(),
-		FreeTier:     suggest.MonthlyFreeTierCalls,
-		Warning:      month >= suggest.MonthlyFreeTierCalls*4/5,
-		Counted:      !suggest.IsStubClient(s.cfg.Places),
-	}
-}
-
-func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	writeJSON(w, http.StatusOK, s.usageLocked())
-}
-
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -730,7 +712,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	for _, f := range s.folders {
 		folders = append(folders, folderSummary{ID: f.id, Name: f.name, Date: f.date, Status: f.status})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"folders": folders, "usage": s.usageLocked(), "gate": s.stepGateForRoot(s.rootDir)})
+	writeJSON(w, http.StatusOK, map[string]any{"folders": folders, "gate": s.stepGateForRoot(s.rootDir)})
 }
 
 func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
@@ -744,11 +726,10 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	for _, f := range s.folders {
 		folders = append(folders, folderSummary{ID: f.id, Name: f.name, Date: f.date, Status: f.status})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"folders": folders, "usage": s.usageLocked(), "gate": s.stepGateForRoot(s.rootDir)})
+	writeJSON(w, http.StatusOK, map[string]any{"folders": folders, "gate": s.stepGateForRoot(s.rootDir)})
 }
 
-// folderDetail is the full view of one folder. Usage rides along so
-// the header stays live as searches happen during the session.
+// folderDetail is the full view of one folder.
 type folderDetail struct {
 	ID           string        `json:"id"`
 	Name         string        `json:"name"`
@@ -758,7 +739,6 @@ type folderDetail struct {
 	Clusters     []clusterView `json:"clusters"`
 	Picks        []pickState   `json:"picks"`
 	ProposedName string        `json:"proposedName"`
-	Usage        usageView     `json:"usage"`
 }
 
 // editable reports whether a folder can still be worked on: pending
@@ -996,7 +976,6 @@ func (s *Server) detailLocked(f *folderState) folderDetail {
 		Clusters:     clusters,
 		Picks:        picks,
 		ProposedName: s.proposedNameLocked(f),
-		Usage:        s.usageLocked(),
 	}
 }
 

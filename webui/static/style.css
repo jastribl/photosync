@@ -81,18 +81,7 @@ header #refresh { margin-top: 8px; padding: 5px 11px; font-size: 13px; }
 .nav-link:hover { text-decoration: underline; }
 .nav-link.disabled { color: var(--muted); opacity: 0.55; cursor: not-allowed; text-decoration: none; }
 
-/* Usage tally: calls this month against the 5,000-call free tier.
-   One compact row at the right of the progress line — text, a short
-   bar, and the since-note inline — so it stays out of the way. The
-   bar and text turn amber at 80% of the tier, so a month that is
-   nearly used up is hard to miss. */
 .header-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-top: 2px; }
-.usage { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
-.usage-bar { flex: 0 0 110px; height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
-.usage-bar #usage-fill { height: 100%; width: 0%; background: var(--accent); border-radius: 2px; }
-.usage.warn #usage-fill { background: var(--warn); }
-.usage.warn #usage-text { color: var(--warn-text); font-weight: 600; }
-.usage-since { font-size: 11px; white-space: nowrap; }
 
 /* Folder list and detail pane scroll independently inside the
    shell; the header above them never moves, so the empty-state
@@ -455,7 +444,8 @@ button:disabled { opacity: 0.5; cursor: default; }
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
-.rail-tools { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 6px; }
+.rail-tools { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rail-tools .rail-quotas { flex: 1 1 100%; }
 .rail-tools .rail-diff { flex: 1; }
 .rail-stock-warning {
   flex-shrink: 0; padding: 3px 8px; border-radius: 999px;

@@ -73,3 +73,50 @@ func TestCountingTransportCountsLibraryOnly(t *testing.T) {
 		t.Errorf("a non-Library host should not be counted, got %d", got)
 	}
 }
+
+func TestSeedUsage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "photos-usage.json")
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.Local)
+	// Seed on a missing file (new machine): fresh tally, since set.
+	u, err := SeedUsage(path, 1234, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := u.DayCount(now); got != 1234 {
+		t.Errorf("seeded today = %d, want 1234", got)
+	}
+	if got := LoadUsage(path).DayCount(now); got != 1234 {
+		t.Errorf("seed should persist, loaded %d", got)
+	}
+	if got := u.SinceDate(); got != "2026-12-12" {
+		t.Errorf("since should be the seed day, got %q", got)
+	}
+	// Seeding overwrites, never adds; other days survive.
+	yesterday := now.Add(-24 * time.Hour)
+	if _, err := RecordUsage(path, yesterday); err != nil {
+		t.Fatal(err)
+	}
+	u, err = SeedUsage(path, 50, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := u.DayCount(now); got != 50 {
+		t.Errorf("re-seed should overwrite to 50, got %d", got)
+	}
+	if got := u.DayCount(yesterday); got != 1 {
+		t.Errorf("other days should survive seeding, got %d", got)
+	}
+	if got := u.SinceDate(); got != "2026-12-12" {
+		t.Errorf("since should not move on re-seed, got %q", got)
+	}
+}
+
+func TestSeedUsageRejectsNegative(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "photos-usage.json")
+	if _, err := SeedUsage(path, -1, time.Now()); err == nil {
+		t.Error("negative seed should be rejected")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("rejected seed should write nothing, stat err = %v", err)
+	}
+}

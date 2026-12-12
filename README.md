@@ -98,8 +98,16 @@ current folder and a Change folder link at the top (switching
 re-initializes every step for the new folder), then the steps as a
 vertical tab list, with the main content to the right. Below the
 steps, **Manage Albums ↗** opens the album-stock tool in a new
-tab at `/createalbum/` (see "Manage Albums" below); it is not
-a step and works before a folder is chosen. Everything is dark by default; the
+tab at `/createalbum/` (see "Manage Albums" below) and **API
+quotas ↗** opens the quota management page at `/quotas`; neither
+is a step and both work before a folder is chosen. Every page
+also carries the same quota header at the top — Library API
+calls today against the 10,000/day limit and Places calls this
+month against the 5,000/month free tier, with mini usage bars
+(warning styling past 80%) and a link to the quota page — one
+shared component (`webassets/quotas-header.js`, polling
+`/api/quotas/state`), also on Manage Albums, Album diff, the
+quota page itself, and the standalone/backup tools. Everything is dark by default; the
 theme toggle at the bottom left of the sidebar switches to light.
 The choice is a single server-side value in the general website
 preferences file (`cache/preferences.json`, a JSON object —
@@ -215,11 +223,12 @@ is skipped.
 Cost: a 2-month batch is roughly 30 days × ~5 clusters ≈ 150 calls,
 about 3% of the 5,000/month free Pro tier — effectively $0. Every real
 Nearby Search is counted in `cache/places-usage.json` (gitignored),
-keyed by month and day: the page header shows the month's total
-against the 5,000-call tier (with a warning past 80%), plus calls
-today and a "counting since" note. `--stub` never counts. To start from the real
-total instead of zero, run once: `./bin/suggestnames --seed-usage N` with N
-from the Cloud Console (154 for December 2026); seeding overwrites the
+keyed by month and day: the quota header shows the month's total
+against the 5,000-call tier (with a warning past 80%). `--stub`
+never counts. To start from the real total instead of zero, seed
+it on the app's **API quotas** page (or run once:
+`./bin/suggestnames --seed-usage N`) with N from the Cloud
+Console (154 for December 2026); seeding overwrites the
 month, never adds, and a new month starts a fresh key while older
 months stay stored. Run it again any time the tally needs correcting —
 for example if the tally file is ever deleted, or if calls were made
@@ -268,11 +277,9 @@ Confirming a rename moves to the next folder, scrolled back to the
 top. When every folder is done, a popup shows the totals — dismissed
 with its button, the ×, a click outside it, or Esc — so finishing is
 unmistakable. Places is only called for folders you actually open, one call per
-cluster (two stops at the same spot share one cached lookup). The
-header shows Places API usage for the month against the 5,000-call
-free tier in one compact row at the right of the progress line, with
-today's count and a "since" note, updating live as stops are searched
-and re-searched. Lookups are cached in `cache/places-lookups.json`
+cluster (two stops at the same spot share one cached lookup). Places usage shows in the shared quota header at the top of the
+page (see the app description above), updating live as stops are
+searched and re-searched. Lookups are cached in `cache/places-lookups.json`
 for 5 days, keyed by the stop's location, so reopening a folder — or
 re-running the tool on the same photos — reuses the shortlist
 instead of calling the API again.
@@ -462,9 +469,10 @@ labels that already landed (addEnrichment is not idempotent and the
 app cannot list existing labels for phone-uploaded photos), so check
 the album before re-running.
 
-Cost: the header shows Library API calls made today against the
-10,000/day limit, counted in `cache/photos-usage.json` (gitignored,
-a daily count — the Library quota resets daily). Only requests to
+Cost: the shared quota header shows Library API calls made today
+against the 10,000/day limit, counted in
+`cache/photos-usage.json` (gitignored, a daily count — the
+Library quota resets daily). Only requests to
 `photoslibrary.googleapis.com` count; Picker calls and token
 refreshes go elsewhere and do not count. The `labelphotos` CLI
 counts into the same file, so today's total is honest across tools.
@@ -472,6 +480,27 @@ A corrupt tally file restarts at zero. There is no local cap — the
 console quota is the hard stop — and a quota failure reads as
 "daily quota reached" instead of the raw error. Pacing (a minimum
 interval between Library calls) is still parked.
+
+## API quotas
+
+The **API quotas ↗** rail link opens `/quotas` (new tab): both
+tracked tallies in one place — Photos Library API calls today
+against 10,000/day (`cache/photos-usage.json`) and Places Nearby
+Search calls this month against the 5,000/month free tier
+(`cache/places-usage.json`) — with what counts against each,
+recent history (last 7 days / last 6 months), a link to each
+API's Google Cloud Console quotas page (select the right
+project there; no project is hardcoded), and a seed/edit control
+per quota that sets the current period's count to an exact value
+after confirming old → new. Seeding exists for moving the app to
+a new machine without the cache files, or correcting a tally
+against the console numbers — the tallies are local counts, the
+console is authoritative. It changes only the local tally, never
+Google's count. The Picker API quota (100,000 requests/minute)
+is not tracked; it is effectively unlimited at this volume. The
+page is hosted by the photosync app only (no standalone tool);
+the standalone/backup tools show the same quota header and link
+to the app's page.
 
 ## Manage Albums
 Only albums created by this app can be labelled, so empty albums

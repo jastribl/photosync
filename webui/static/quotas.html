@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API quotas</title>
+<script src="/theme.js"></script>
+<link rel="stylesheet" href="/shared.css">
+<link rel="stylesheet" href="/quotas.css">
+</head>
+<body>
+<div class="app-layout">
+<!--STEP_NAV-->
+<div class="app-main">
+<div data-quota-header></div>
+<header>
+  <div>
+    <h1>API quotas</h1>
+    <p>The two tallies this app tracks, checked against Google</p>
+  </div>
+  <button id="refresh" type="button">↻ Refresh</button>
+</header>
+<main>
+  <p class="hint quotas-intro">These counts are tallied locally in cache files, so they only know about calls made from this machine. If you move the app to a new computer without the cache files — or the numbers ever look wrong — open the Google Cloud Console page for the API, read the real usage there, and seed the count below to match. The console is authoritative; seeding just brings the local tally back in line.</p>
+  <p id="error" class="error" hidden></p>
+  <div id="quotas" aria-live="polite"><p class="hint">Loading quotas…</p></div>
+  <p class="hint">The Photos Picker API quota (100,000 requests per minute) is not tracked — at this app's volume it is effectively unlimited.</p>
+</main>
+</div>
+</div>
+<script src="/quotas.js"></script>
+<script src="/quotas-header.js"></script>
+</body>
+</html>

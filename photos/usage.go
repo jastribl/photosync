@@ -2,6 +2,7 @@ package photos
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -132,6 +133,31 @@ func RecordUsage(path string, now time.Time) (Usage, error) {
 	u := LoadUsage(path)
 	u.ensureMaps()
 	u.Days[dayKey(now)]++
+	if u.Since == "" {
+		u.Since = dayKey(now)
+	}
+	if err := u.save(path); err != nil {
+		return u, err
+	}
+	return u, nil
+}
+
+// SeedUsage sets today's count to count — overwriting whatever was
+// there, never adding — so the tally can start from the real total
+// read out of the Cloud Console (e.g. after moving to a new machine
+// without the cache files). Since is set to the seed day when it is
+// still empty, so the "counting since" note reflects the seed. A
+// negative count is rejected and nothing is written. Mirrors
+// suggest.SeedUsage for the Places tally.
+func SeedUsage(path string, count int, now time.Time) (Usage, error) {
+	if count < 0 {
+		return Usage{}, fmt.Errorf("usage count must not be negative, got %d", count)
+	}
+	usageMu.Lock()
+	defer usageMu.Unlock()
+	u := LoadUsage(path)
+	u.ensureMaps()
+	u.Days[dayKey(now)] = count
 	if u.Since == "" {
 		u.Since = dayKey(now)
 	}

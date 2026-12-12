@@ -43,10 +43,12 @@ func newPhotosyncTestServer(t *testing.T, root string) (*Server, *stubPhotosClie
 	diff := findmissing.NewServer(nil)
 	diff.SetPreferencesPath(s.prefsPath)
 	diff.SetRailRenderer(func() string { return s.stepNav("diff") })
+	diff.SetQuotasURL("/quotas")
 	s.mountTool("/findmissing", diff.Handler())
 	create := createalbumui.NewServer(stub, s.label.store)
 	create.SetPreferencesPath(s.prefsPath)
 	create.SetRailRenderer(func() string { return s.stepNav("createalbum") })
+	create.SetQuotasURL("/quotas")
 	s.mountTool("/createalbum", create.Handler())
 	s.sort = newSortState()
 	return s, stub

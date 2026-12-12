@@ -922,12 +922,7 @@ type labelStateView struct {
 	Saved            []savedselections.Meta `json:"saved,omitempty"`
 	SavedCorrupt     bool                   `json:"savedCorrupt,omitempty"`
 	Gate             stepGateView           `json:"gate"`
-	Usage            struct {
-		Today int    `json:"today"`
-		Limit int    `json:"limit"`
-		Since string `json:"since"`
-	} `json:"usage"`
-	Run *labelRunView `json:"run,omitempty"`
+	Run              *labelRunView          `json:"run,omitempty"`
 	// StockReady is the pre-created album stock count from the
 	// cache (nil while unknown), StockLow whether it is below the
 	// warning threshold — the page updates the rail badge live
@@ -990,10 +985,6 @@ func (s *Server) labelStateViewLocked() labelStateView {
 	view.Saved = savedselections.Metas(s.label.saved)
 	view.SavedCorrupt = s.label.savedCorrupt
 	view.Gate = s.stepGateForRoot(view.Root)
-	today, limit := photos.UsageToday(s.label.usagePath)
-	view.Usage.Today = today
-	view.Usage.Limit = limit
-	view.Usage.Since = photos.LoadUsage(s.label.usagePath).SinceDisplay()
 	view.Run = s.labelRunViewLocked()
 	if ready, known, low := s.stockStatus(); known {
 		view.StockReady = &ready

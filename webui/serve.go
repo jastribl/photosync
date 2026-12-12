@@ -78,11 +78,13 @@ func ServePhotosync(cfg suggest.Config, photosClient *photos.Client, port int) e
 	// (folder block, steps linking back, theme toggle), rendered
 	// per request so the folder shown is the current one.
 	diff.SetRailRenderer(func() string { return s.stepNav("diff") })
+	diff.SetQuotasURL("/quotas")
 	s.mountTool("/findmissing", diff.Handler())
 	s.label = newLabelState(savedselections.DefaultPath, albumcache.NewStore(photosClient, albumcache.DefaultPath), photos.DefaultUsagePath)
 	create := createalbumui.NewServer(photosClient, s.label.store)
 	create.SetPreferencesPath(s.prefsPath)
 	create.SetRailRenderer(func() string { return s.stepNav("createalbum") })
+	create.SetQuotasURL("/quotas")
 	s.mountTool("/createalbum", create.Handler())
 	s.sort = newSortState()
 	if root := s.currentRoot(); root != "" {

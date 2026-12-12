@@ -12,15 +12,11 @@
 <div class="app-layout">
 <!--STEP_NAV-->
 <div class="app-main">
+<div data-quota-header></div>
 <header>
   <h1>Label albums</h1>
   <div class="header-row">
     <p id="progress"></p>
-    <div id="usage" class="usage" aria-live="polite">
-      <span id="usage-text"></span>
-      <div class="usage-bar" aria-hidden="true"><div id="usage-fill"></div></div>
-      <span id="usage-since" class="usage-since"></span>
-    </div>
   </div>
 </header>
 <p id="error" class="error" hidden></p>
@@ -59,5 +55,6 @@
 </div>
 <script src="/saved.js"></script>
 <script src="/label.js"></script>
+<script src="/quotas-header.js"></script>
 </body>
 </html>

@@ -1,8 +1,9 @@
 // Package webassets holds the shared frontend components of the
 // photosync pages — one stylesheet (palette, buttons, saved
-// selection list/dialog, spinner) and the saved-selection JS
-// helpers — embedded here and served by every server (app steps,
-// mounted tools, standalone backups) so the pages stay visually
+// selection list/dialog, spinner, quota header), the
+// saved-selection JS helpers, and the quota-header component —
+// embedded here and served by every server (app steps, mounted
+// tools, standalone backups) so the pages stay visually
 // consistent instead of each carrying a drifting copy.
 package webassets
 
@@ -17,6 +18,9 @@ var SharedCSS []byte
 //go:embed saved.js
 var SavedJS []byte
 
+//go:embed quotas-header.js
+var QuotasHeaderJS []byte
+
 // ServeSharedCSS serves the shared stylesheet.
 func ServeSharedCSS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/css; charset=utf-8")
@@ -27,4 +31,10 @@ func ServeSharedCSS(w http.ResponseWriter, r *http.Request) {
 func ServeSavedJS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	w.Write(SavedJS)
+}
+
+// ServeQuotasHeaderJS serves the shared quota-header component.
+func ServeQuotasHeaderJS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Write(QuotasHeaderJS)
 }

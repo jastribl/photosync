@@ -476,3 +476,28 @@ func TestPageAndStandaloneRail(t *testing.T) {
 		}
 	}
 }
+
+// Standalone, the shared quota header still renders: its state
+// endpoint answers here and its link opens the app's quota page.
+func TestQuotaHeaderStandalone(t *testing.T) {
+	s := newTestServer(t, &stubClient{})
+	get := func(path string) (int, string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec.Code, rec.Body.String()
+	}
+	if code, body := get("/"); code != http.StatusOK ||
+		!strings.Contains(body, `<div data-quota-header></div>`) ||
+		!strings.Contains(body, `src="quotas-header.js"`) ||
+		!strings.Contains(body, `href="http://127.0.0.1:8768/quotas"`) {
+		t.Errorf("standalone page = %d, want quota header + app quotas link", code)
+	}
+	if code, body := get("/quotas-header.js"); code != http.StatusOK || !strings.Contains(body, "data-quota-header") {
+		t.Errorf("GET /quotas-header.js = %d, want the shared component", code)
+	}
+	code, body := get("/api/quotas/state")
+	if code != http.StatusOK || !strings.Contains(body, `"quotasUrl":"http://127.0.0.1:8768/quotas"`) {
+		t.Errorf("GET /api/quotas/state = %d %s, want app quotasUrl", code, body)
+	}
+}
