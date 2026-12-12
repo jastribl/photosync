@@ -369,6 +369,16 @@ func (s *Server) refreshLocked() error {
 		}
 		claimed[renamed] = true
 		f.name = renamed
+		// The name on disk is the source of truth for todo-ness:
+		// renamed by hand to include places, the folder is done;
+		// renamed back to a bare date, it is todo again. Picks
+		// derived from the old name are stale either way, so the
+		// next open reloads and derives them from the new name.
+		f.status = initialStatus(renamed)
+		f.loaded = false
+		f.clusters = nil
+		f.picks = nil
+		f.loadErr = ""
 		kept = append(kept, f)
 	}
 	for _, entry := range entries {
@@ -697,7 +707,10 @@ func (s *Server) handleFolder(w http.ResponseWriter, r *http.Request) {
 		// auto-advances into — only pending folders do. The
 		// cached clusters are still valid (the name never
 		// changed), so there is no need to reload or re-search.
-		f.status = statusPending
+		// A bare folder goes back to pending; a folder that
+		// already has places in its name goes back to renamed —
+		// it was never todo.
+		f.status = initialStatus(f.name)
 	}
 	s.loadFolderLocked(f)
 	writeJSON(w, http.StatusOK, s.detailLocked(f))
@@ -776,10 +789,11 @@ func (s *Server) loadFolderLocked(f *folderState) {
 	}
 	// A folder that was empty or had no GPS can gain photos (or GPS
 	// photos) afterwards — a refresh invalidates it and it reloads
-	// here, so it goes back to pending instead of staying stuck in
-	// its finished state.
+	// here, so it goes back to its name-derived status (pending
+	// for a bare date, renamed when it already has places) instead
+	// of staying stuck in its finished state.
 	if f.status == statusEmpty || f.status == statusNoGPS {
-		f.status = statusPending
+		f.status = initialStatus(f.name)
 	}
 	s.derivePicksLocked(f)
 }

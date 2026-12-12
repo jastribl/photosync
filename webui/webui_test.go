@@ -1059,8 +1059,8 @@ func TestRefreshShowsExternalRename(t *testing.T) {
 	if f["name"] != "2026-11-27 - Hand Renamed" {
 		t.Errorf("name = %v, want the new name under the same date id", f["name"])
 	}
-	if f["status"] != "pending" {
-		t.Errorf("status = %v, want pending — a hand rename does not finish the folder", f["status"])
+	if f["status"] != "renamed" {
+		t.Errorf("status = %v, want renamed — a folder renamed by hand to include places is done, not todo", f["status"])
 	}
 	// Thumbnails still resolve: the URL is keyed by date, and the
 	// server follows the rename to the new path.
@@ -1070,6 +1070,66 @@ func TestRefreshShowsExternalRename(t *testing.T) {
 	}
 	if ct != "image/jpeg" {
 		t.Errorf("thumb content-type = %q, want image/jpeg", ct)
+	}
+}
+
+// Folder status follows the name on disk across refreshes: bare
+// date is todo, a name with places is done, in both directions —
+// while an in-session skip of a bare folder survives a refresh.
+func TestRefreshStatusFollowsFolderName(t *testing.T) {
+	root, places := fixtureRoot(t)
+	s := newTestServer(t, root, places)
+	statusOf := func(id string) string {
+		t.Helper()
+		f, ok := folderNamesFromState(t, s)[id]
+		if !ok {
+			t.Fatalf("folder %s missing from state", id)
+		}
+		return f["status"].(string)
+	}
+	rename := func(from, to string) {
+		t.Helper()
+		if err := os.Rename(filepath.Join(root, from), filepath.Join(root, to)); err != nil {
+			t.Fatal(err)
+		}
+		if status, _ := postJSON(t, s, "/api/refresh", `{}`); status != http.StatusOK {
+			t.Fatalf("refresh status = %d", status)
+		}
+	}
+
+	// Bare loads todo; renamed by hand to include places, done.
+	if got := statusOf("2026-11-27"); got != "pending" {
+		t.Errorf("bare folder status = %q, want pending", got)
+	}
+	rename("2026-11-27", "2026-11-27 - Hand Renamed")
+	if got := statusOf("2026-11-27"); got != "renamed" {
+		t.Errorf("hand-named folder status = %q, want renamed", got)
+	}
+	// Renamed back to a bare date by hand: todo again.
+	rename("2026-11-27 - Hand Renamed", "2026-11-27")
+	if got := statusOf("2026-11-27"); got != "pending" {
+		t.Errorf("folder renamed back to bare status = %q, want pending", got)
+	}
+	// Skipping a bare folder in-session survives a refresh: still
+	// skipped (and so still counted not-done), not reset.
+	if status, _ := postJSON(t, s, "/api/folders/2026-11-28/skip", `{}`); status != http.StatusOK {
+		t.Fatalf("skip status = %d", status)
+	}
+	if status, _ := postJSON(t, s, "/api/refresh", `{}`); status != http.StatusOK {
+		t.Fatalf("refresh status = %d", status)
+	}
+	if got := statusOf("2026-11-28"); got != "skipped" {
+		t.Errorf("skipped bare folder after refresh = %q, want skipped", got)
+	}
+	// Mixed set: one named (done), one skipped, one bare (todo) —
+	// the counts the progress line and popup derive from.
+	rename("2026-11-27", "2026-11-27 - Hand Renamed")
+	counts := map[string]int{}
+	for _, f := range folderNamesFromState(t, s) {
+		counts[f["status"].(string)]++
+	}
+	if counts["renamed"] != 1 || counts["skipped"] != 1 || counts["pending"] != 1 {
+		t.Errorf("mixed-set status counts = %v, want 1 renamed, 1 skipped, 1 pending", counts)
 	}
 }
 
@@ -1424,5 +1484,49 @@ func TestQuotaErrorShowsFriendlyMessage(t *testing.T) {
 	// The folder still renders both clusters despite the failures.
 	if _, ok := clusters[1].(map[string]any)["candidates"]; !ok {
 		t.Errorf("second cluster has no candidates key: %v", clusters[1])
+	}
+}
+
+// The app shell fits the viewport and the page itself never
+// scrolls (Dec 11, 2026: the naming page scrolled as a whole, so
+// the empty-state hint slid under the title bar, on top of the
+// folder list's own scrollbar). These are CSS structure checks —
+// real rendering is verified in the browser.
+func TestShellScrollStructure(t *testing.T) {
+	for name, css := range map[string][]byte{
+		"style.css": styleCSS, "sort.css": sortCSS, "label.css": labelCSS,
+	} {
+		s := string(css)
+		if !strings.Contains(s, ".app-layout { display: flex; align-items: stretch; max-width: 1440px; margin: 0 auto; height: 100vh; height: 100dvh; }") {
+			t.Errorf("%s: app shell should be exactly viewport height", name)
+		}
+		if strings.Contains(s, "min-height: 100vh") {
+			t.Errorf("%s: min-height shell lets the page scroll past the viewport", name)
+		}
+	}
+	naming := string(styleCSS)
+	// No sticky folder list under an assumed header height: the
+	// list and the detail pane are the scroll regions.
+	if strings.Contains(naming, "73px") {
+		t.Error("style.css: stale 73px header assumption is back")
+	}
+	for _, want := range []string{
+		".app-main { display: flex; flex-direction: column; overflow: hidden; }",
+		"#layout { display: flex; align-items: stretch; flex: 1; min-height: 0;",
+		"#detail { flex: 1; padding: 20px 24px 40px; min-width: 0; min-height: 0; max-width: 920px; overflow-y: auto; }",
+	} {
+		if !strings.Contains(naming, want) {
+			t.Errorf("style.css: missing %q", want)
+		}
+	}
+	if !strings.Contains(naming, "#folders {\n  width: 300px;\n  flex-shrink: 0;\n  min-height: 0;") {
+		t.Error("style.css: folder list should be a min-height:0 scroll region")
+	}
+	// Sort/choose and label/visualize scroll their main column
+	// inside the shell instead.
+	for name, css := range map[string][]byte{"sort.css": sortCSS, "label.css": labelCSS} {
+		if !strings.Contains(string(css), ".app-main { overflow-y: auto; }") {
+			t.Errorf("%s: main column should be the scroll region", name)
+		}
 	}
 }

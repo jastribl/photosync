@@ -224,7 +224,10 @@ name: renames only ever change the description after the date. The
 page re-scans the folders from disk whenever the list loads (and
 there is a ↻ Refresh button for a manual re-scan), so a folder
 renamed by hand outside the browser shows up under its new name, new
-folders appear, and deleted ones drop out. Photos moved between
+folders appear, and deleted ones drop out. Todo-ness follows the
+name: a folder that already has places after its date
+(`YYYY-MM-DD - place1, place2`) loads as done, only a bare date is
+todo — including after a hand rename in either direction. Photos moved between
 folders show up in their new place too: a folder whose photos
 changed reloads fresh on refresh, while a folder whose photos did
 not change keeps its picks. A renamed folder stays in
@@ -235,8 +238,8 @@ editing it — and confirming renames it again from the name it has
 now. Text fields never trim while you type: a trailing space stays
 until the field loses focus, when it is trimmed, and the server
 trims the stored name on submit. A skipped folder stays in the list
-and stays clickable too: opening it puts it back to pending with
-its picks kept — skipping only keeps it out of the automatic move
+and stays clickable too: opening it puts a bare folder back to
+pending with its picks kept — skipping only keeps it out of the automatic move
 to the next folder, it never locks the folder.
 
 Thumbnails: Chrome cannot display HEIC, so on macOS the server

@@ -214,12 +214,10 @@
   }
 
   function scrollMainToTop() {
-    // The page scrolls as a whole and the detail pane is not a
-    // separate scroller, so scroll the window — and the pane too, so
-    // this still works if the layout ever gains its own scroller.
-    // Called when a new folder opens, so the next folder starts at
-    // the top instead of wherever the last one ended.
-    window.scrollTo(0, 0);
+    // The detail pane is its own scroll region inside the shell
+    // (the page itself never scrolls), so scroll the pane. Called
+    // when a new folder opens, so the next folder starts at the
+    // top instead of wherever the last one ended.
     var detail = document.getElementById("detail");
     if (detail) detail.scrollTop = 0;
   }

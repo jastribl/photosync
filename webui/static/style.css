@@ -28,9 +28,7 @@ body {
 }
 
 header {
-  position: sticky;
-  top: 0;
-  z-index: 10;
+  flex-shrink: 0;
   padding: 14px 24px 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
@@ -55,16 +53,17 @@ header #refresh { margin-top: 8px; padding: 5px 11px; font-size: 13px; }
 .usage.warn #usage-text { color: #92400e; font-weight: 600; }
 .usage-since { font-size: 11px; white-space: nowrap; }
 
-#layout { display: flex; align-items: flex-start; max-width: 1240px; margin: 0 auto; }
+/* Folder list and detail pane scroll independently inside the
+   shell; the header above them never moves, so the empty-state
+   hint cannot be scrolled away under it. */
+#layout { display: flex; align-items: stretch; flex: 1; min-height: 0; width: 100%; max-width: 1240px; margin: 0 auto; }
 
-/* Folder list: sticky on the left, current folder highlighted. */
+/* Folder list: its own scrollbar when it overflows. */
 #folders {
   width: 300px;
   flex-shrink: 0;
+  min-height: 0;
   padding: 16px 12px 16px 20px;
-  position: sticky;
-  top: 73px;
-  max-height: calc(100vh - 73px);
   overflow-y: auto;
 }
 #folders button {
@@ -86,7 +85,7 @@ header #refresh { margin-top: 8px; padding: 5px 11px; font-size: 13px; }
 #folders button .status { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
 #folders button.done .status { color: var(--ok); }
 
-#detail { flex: 1; padding: 20px 24px 40px; min-width: 0; max-width: 920px; }
+#detail { flex: 1; padding: 20px 24px 40px; min-width: 0; min-height: 0; max-width: 920px; overflow-y: auto; }
 #detail h2 { margin: 0 0 4px; font-size: 21px; letter-spacing: -0.01em; }
 .hint { color: var(--muted); font-size: 13px; }
 .error { color: var(--danger); background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 8px 12px; }
@@ -368,7 +367,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 
 @media (max-width: 760px) {
   #layout { flex-direction: column; }
-  #folders { width: 100%; position: static; max-height: none; padding: 12px 16px 0; }
+  #folders { width: 100%; flex-shrink: 1; max-height: 40%; padding: 12px 16px 0; }
   #detail { padding: 12px 16px 32px; max-width: none; }
   .lightbox-nav.prev { left: 4px; }
   .lightbox-nav.next { right: 4px; }
@@ -377,11 +376,14 @@ button:disabled { opacity: 0.5; cursor: default; }
 /* Left rail: the folder block on top (photosync app), then the
    steps as a vertical tab list; main content sits to the right.
    (Same rules in style.css, sort.css, and label.css.) */
-.app-layout { display: flex; align-items: stretch; max-width: 1440px; margin: 0 auto; min-height: 100vh; }
-.app-main { flex: 1; min-width: 0; }
+/* The shell fits the viewport exactly: the page itself never
+   scrolls, so nothing can slide under the title bar. Scrolling
+   happens inside the rail and each page's content region. */
+.app-layout { display: flex; align-items: stretch; max-width: 1440px; margin: 0 auto; height: 100vh; height: 100dvh; }
+.app-main { flex: 1; min-width: 0; min-height: 0; }
 .rail {
   width: 208px; flex-shrink: 0;
-  position: sticky; top: 0; align-self: flex-start; height: 100vh;
+  overflow-y: auto;
   padding: 16px 12px 16px 20px;
   border-right: 1px solid var(--border);
   background: var(--surface);
@@ -412,10 +414,14 @@ button:disabled { opacity: 0.5; cursor: default; }
 @media (max-width: 760px) {
   .app-layout { flex-direction: column; }
   .rail {
-    width: auto; height: auto; position: static;
+    width: auto; flex-shrink: 0; max-height: 50vh;
     border-right: none; border-bottom: 1px solid var(--border);
     padding: 12px 16px;
   }
   .rail-folder { margin-bottom: 10px; }
   .step-nav { flex-direction: row; flex-wrap: wrap; }
 }
+
+/* Naming page shell: header on top, #layout fills the rest;
+   only #folders and #detail scroll. */
+.app-main { display: flex; flex-direction: column; overflow: hidden; }
