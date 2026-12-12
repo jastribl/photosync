@@ -30,7 +30,6 @@ func newPhotosyncTestServer(t *testing.T, root string) (*Server, *stubPhotosClie
 	dir := t.TempDir()
 	s.label = newLabelState(
 		filepath.Join(dir, "saved-picker-sessions.json"),
-		filepath.Join(dir, "label-selections.json"),
 		filepath.Join(dir, "albums.json"),
 		filepath.Join(dir, "hidden-albums.json"),
 		filepath.Join(dir, "photos-usage.json"),
@@ -296,11 +295,9 @@ func TestSetRootResetsPerRootState(t *testing.T) {
 	rootA := sortRoot(t)
 	s, stub := newPhotosyncTestServer(t, rootA)
 	stub.sessionItems = labelItems()
-	// Dirty every per-root state: a sort result, a label pick, a
-	// matrix uncheck.
+	// Dirty every per-root state: a sort result and a label pick.
 	postJSON(t, s, "/api/sort/dates", "{}")
 	pickAlbum(t, s, "album-1", 3)
-	postJSON(t, s, "/api/label/matrix", `{"albumId":"album-1","folderIds":["2026-11-19"],"checked":false}`)
 
 	rootB := t.TempDir()
 	if err := os.Mkdir(filepath.Join(rootB, "2026-12-01"), 0755); err != nil {
@@ -323,16 +320,15 @@ func TestSetRootResetsPerRootState(t *testing.T) {
 	if len(folders) != 1 || folders[0].(map[string]any)["name"] != "2026-12-01" {
 		t.Errorf("naming folders after switch = %v", folders)
 	}
-	// Labelling: album list reloads, pick is gone, matrix defaults
-	// checked for the new root (the old root's uncheck stays keyed
-	// to the old root).
+	// Labelling: album list reloads and the pick is gone. (Plan
+	// checkbox choices are browser session state; the page drops
+	// them when the root in the state changes.)
 	albums := labelAlbums(t, s)
 	if albums[0].(map[string]any)["pickedCount"].(float64) != 0 {
 		t.Errorf("label pick leaked across roots: %v", albums[0])
 	}
-	checked := getLabelState(t, s)["checked"].(map[string]any)
-	if checked["album-1"].(map[string]any)["2026-12-01"] != true {
-		t.Errorf("matrix for new root should default checked: %v", checked)
+	if state := getLabelState(t, s); state["root"] != rootB {
+		t.Errorf("label state root = %v, want %s (the page keys its session state on it)", state["root"], rootB)
 	}
 	// And the remembered folder is the new one.
 	if s.lastFolder() != rootB {

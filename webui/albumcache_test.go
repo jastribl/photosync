@@ -41,19 +41,13 @@ func cachedEntry(t *testing.T, s *Server, id string) cachedAlbum {
 	return cachedAlbum{}
 }
 
-func TestHideAlbumExcludesAndUnhideRestoresSelections(t *testing.T) {
+func TestHideAlbumExcludesAndUnhideRestoresPick(t *testing.T) {
 	s, stub := newLabelTestServer(t)
 	pickAlbum(t, s, "album-1", 3)
 	status, body := postJSON(t, s, "/api/label/albums/album-1/select", `{"selected":true}`)
 	if status != http.StatusOK || !body["ok"].(bool) {
 		t.Fatalf("select: status %d, body %v", status, body)
 	}
-	// Remember a matrix choice for the album before hiding it.
-	status, body = postJSON(t, s, "/api/label/matrix", `{"albumId":"album-1","folderIds":["2026-11-20"],"checked":false}`)
-	if status != http.StatusOK || !body["ok"].(bool) {
-		t.Fatalf("matrix: status %d, body %v", status, body)
-	}
-
 	status, body = postJSON(t, s, "/api/label/albums/album-1/hidden", `{"hidden":true}`)
 	if status != http.StatusOK || !body["ok"].(bool) {
 		t.Fatalf("hide: status %d, body %v", status, body)
@@ -68,15 +62,9 @@ func TestHideAlbumExcludesAndUnhideRestoresSelections(t *testing.T) {
 		hidden[0].(map[string]any)["title"] != "Trip A" {
 		t.Fatalf("hidden albums after hide = %v, want album-1", hidden)
 	}
-	if _, ok := state["checked"].(map[string]any)["album-1"]; ok {
-		t.Error("a hidden album must not appear in the matrix state")
-	}
-	// A hidden album cannot be planned, matrix-edited, selected, or run.
+	// A hidden album cannot be planned, selected, or run.
 	if _, body := getJSON(t, s, "/api/label/plan/album-1"); body["ok"].(bool) {
 		t.Error("the plan for a hidden album should be refused")
-	}
-	if _, body := postJSON(t, s, "/api/label/matrix", `{"albumId":"album-1","folderIds":["2026-11-21"],"checked":false}`); body["ok"].(bool) {
-		t.Error("matrix edits for a hidden album should be refused")
 	}
 	if _, body := postJSON(t, s, "/api/label/albums/album-1/select", `{"selected":true}`); body["ok"].(bool) {
 		t.Error("selecting a hidden album should be refused")
@@ -92,7 +80,7 @@ func TestHideAlbumExcludesAndUnhideRestoresSelections(t *testing.T) {
 		t.Fatalf("cache entry after hide = %+v, want hidden Trip A", entry)
 	}
 
-	// Unhiding brings it back deselected, pick and checkboxes intact.
+	// Unhiding brings it back deselected, pick intact.
 	status, body = postJSON(t, s, "/api/label/albums/album-1/hidden", `{"hidden":false}`)
 	if status != http.StatusOK || !body["ok"].(bool) {
 		t.Fatalf("unhide: status %d, body %v", status, body)
@@ -113,17 +101,12 @@ func TestHideAlbumExcludesAndUnhideRestoresSelections(t *testing.T) {
 			}
 		}
 	}
-	checked := state["checked"].(map[string]any)["album-1"].(map[string]any)
-	if checked["2026-11-20"] != false || checked["2026-11-21"] != true {
-		t.Errorf("remembered checkboxes should survive hide/unhide, got %v", checked)
-	}
 	if len(hiddenAlbumsFromState(t, s)) != 0 {
 		t.Error("no albums should be hidden after unhide")
 	}
 
 	// Hide again: the choice survives the server stopping (a fresh
-	// server serves it from the album cache), and unhiding there
-	// still restores the remembered checkboxes.
+	// server serves it from the album cache).
 	if _, body := postJSON(t, s, "/api/label/albums/album-1/hidden", `{"hidden":true}`); !body["ok"].(bool) {
 		t.Fatalf("hide again: body %v", body)
 	}
@@ -132,17 +115,13 @@ func TestHideAlbumExcludesAndUnhideRestoresSelections(t *testing.T) {
 		albums:         []*photos.Album{{ID: "album-1", Title: "Trip A"}, {ID: "album-2", Title: "Trip B"}},
 		missingAnchors: map[string]bool{},
 	}
-	s2.label = newLabelState(s.label.savedPath, s.label.selectionsPath, s.label.albumsPath, s.label.hiddenPath, s.label.usagePath)
+	s2.label = newLabelState(s.label.savedPath, s.label.albumsPath, s.label.hiddenPath, s.label.usagePath)
 	if albums := labelAlbums(t, s2); len(albums) != 1 || albums[0].(map[string]any)["id"] != "album-2" {
 		t.Fatalf("visible albums on a fresh server = %v, want only album-2", albums)
 	}
 	waitAlbumsRefreshed(t, s2)
 	if _, body := postJSON(t, s2, "/api/label/albums/album-1/hidden", `{"hidden":false}`); !body["ok"].(bool) {
 		t.Fatalf("unhide on fresh server: body %v", body)
-	}
-	checked = getLabelState(t, s2)["checked"].(map[string]any)["album-1"].(map[string]any)
-	if checked["2026-11-20"] != false || checked["2026-11-21"] != true {
-		t.Errorf("remembered checkboxes should survive across servers, got %v", checked)
 	}
 	if entry := cachedEntry(t, s, "album-1"); entry.Hidden {
 		t.Fatalf("cache entry after final unhide = %+v, want shown", entry)

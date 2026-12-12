@@ -359,10 +359,11 @@ func validateRootPath(path string) (string, error) {
 
 // setRoot switches the app to a new root folder, re-initializing
 // every per-root piece of state — naming folders and picks, sort
-// state, labelling albums/picks/matrix — so nothing leaks from the
-// previous root. The persisted label selections are keyed by root,
-// so they reload for the new one. A label run in progress refuses
-// the switch (stop it first) rather than being orphaned.
+// state, labelling albums/picks — so nothing leaks from the
+// previous root. (Plan checkbox choices and label edits are
+// browser session state; the page drops them on the switch.) A
+// label run in progress refuses the switch (stop it first) rather
+// than being orphaned.
 func (s *Server) setRoot(root string) error {
 	if s.label != nil {
 		s.label.mu.Lock()

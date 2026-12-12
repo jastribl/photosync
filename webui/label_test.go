@@ -164,7 +164,6 @@ func newLabelTestServer(t *testing.T) (*Server, *stubPhotosClient) {
 	dir := t.TempDir()
 	s.label = newLabelState(
 		filepath.Join(dir, "saved-picker-sessions.json"),
-		filepath.Join(dir, "label-selections.json"),
 		filepath.Join(dir, "albums.json"),
 		filepath.Join(dir, "hidden-albums.json"),
 		filepath.Join(dir, "photos-usage.json"),
@@ -221,59 +220,87 @@ func pickAlbum(t *testing.T, s *Server, albumID string, wantCount int) {
 	}
 }
 
-func TestLabelStateListsAlbumsAndChecksAll(t *testing.T) {
+func TestLabelStateListsAlbums(t *testing.T) {
 	s, _ := newLabelTestServer(t)
 	albums := labelAlbums(t, s)
 	if len(albums) != 2 {
 		t.Fatalf("albums = %d, want 2", len(albums))
 	}
 	state := getLabelState(t, s)
-	checked := state["checked"].(map[string]any)
-	for _, albumID := range []string{"album-1", "album-2"} {
-		byFolder := checked[albumID].(map[string]any)
-		for _, folderID := range []string{"2026-11-20", "2026-11-21"} {
-			if byFolder[folderID] != true {
-				t.Errorf("album %s folder %s should start checked, got %v", albumID, folderID, byFolder[folderID])
-			}
-		}
+	// Plan checkbox choices are browser session state: the server
+	// state carries neither them nor a folder list for a matrix.
+	if _, ok := state["checked"]; ok {
+		t.Errorf("state carries checked = %v, want no server-side checkbox state", state["checked"])
+	}
+	if _, ok := state["folders"]; ok {
+		t.Errorf("state carries folders = %v, want no matrix folder list", state["folders"])
 	}
 	if state["usage"].(map[string]any)["limit"].(float64) != 10000 {
 		t.Errorf("usage limit = %v, want 10000", state["usage"])
 	}
 }
 
-func TestLabelMatrixPersistsAcrossServers(t *testing.T) {
-	s, _ := newLabelTestServer(t)
-	// Uncheck one folder for one album only.
-	status, body := postJSON(t, s, "/api/label/matrix", `{"albumId":"album-1","folderIds":["2026-11-20"],"checked":false}`)
+// Plan checkbox choices are session state sent with the run: an
+// unchecked folder's label is left out, and unchecking it does not
+// shift the other labels' anchors (anchors come from membership).
+// Nothing is persisted, so a fresh server defaults every labelable
+// folder back to enabled.
+func TestLabelPlanUncheckedExcludesWithoutShiftingAnchors(t *testing.T) {
+	s, stub := newLabelTestServer(t)
+	// A third folder, so the middle folder's label has a distinct
+	// anchor to protect: 2026-11-20 labels after IMG_3.jpg (the
+	// middle folder's photo), 2026-11-21 after IMG_4.jpg, and
+	// 2026-11-22 at the front.
+	if err := os.MkdirAll(filepath.Join(s.rootDir, "2026-11-22"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.rootDir, "2026-11-22", "IMG_4.jpg"), []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	stub.sessionItems = append(labelItems(), &photos.MediaItem{
+		ID: "4", Filename: "IMG_4.jpg",
+		MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-22T10:00:00Z"},
+	})
+	getJSON(t, s, "/api/state") // naming rescan picks up the new folder
+	pickAlbum(t, s, "album-1", 4)
+
+	// The preview defaults: every folder a row, all labelable.
+	_, body := getJSON(t, s, "/api/label/plan/album-1")
+	items := body["items"].([]any)
+	if len(items) != 3 {
+		t.Fatalf("plan items = %d, want one row per folder (3)", len(items))
+	}
+	for _, raw := range items {
+		if item := raw.(map[string]any); item["labelable"] != true {
+			t.Errorf("plan row %v should be labelable by default", item)
+		}
+	}
+
+	// Run with the middle folder unchecked (and an edited text on
+	// the first): the middle label is absent, the first label
+	// still anchors after the middle folder's photo (IMG_3.jpg,
+	// id 3 — not shifted to IMG_4.jpg), and the last stays front.
+	status, body := postJSON(t, s, "/api/label/run/album-1",
+		`{"texts":{"2026-11-20":"Day one"},"unchecked":["2026-11-21"]}`)
 	if status != http.StatusOK || !body["ok"].(bool) {
-		t.Fatalf("matrix: status %d, body %v", status, body)
+		t.Fatalf("run start: status %d, body %v", status, body)
 	}
-	checked := getLabelState(t, s)["checked"].(map[string]any)
-	if checked["album-1"].(map[string]any)["2026-11-20"] != false {
-		t.Error("the unchecked box should read back unchecked")
+	waitLabelRunDone(t, s)
+	if len(stub.enrichments) != 2 {
+		t.Fatalf("enrichments = %+v, want 2 (middle folder unchecked)", stub.enrichments)
 	}
-	if checked["album-1"].(map[string]any)["2026-11-21"] != true {
-		t.Error("the other folder in the same album should stay checked")
+	if stub.enrichments[0].text != "Day one" || stub.enrichments[0].anchorID != "3" {
+		t.Errorf("first enrichment = %+v, want the edited label after IMG_3.jpg (anchor unshifted)", stub.enrichments[0])
 	}
-	if checked["album-2"].(map[string]any)["2026-11-20"] != true {
-		t.Error("the same folder in the other album should stay checked")
+	if stub.enrichments[1].text != "2026-11-22" || stub.enrichments[1].anchorID != "" {
+		t.Errorf("second enrichment = %+v, want the last folder's label at the front", stub.enrichments[1])
 	}
-	// The choice survives the server stopping: a new server with the
-	// same root dir and the same selections file reads it back.
-	selectionsPath := s.label.selectionsPath
-	savedPath := s.label.savedPath
-	albumsPath := s.label.albumsPath
-	hiddenPath := s.label.hiddenPath
-	usagePath := s.label.usagePath
-	root := s.rootDir
-	s2 := newTestServer(t, root, suggest.NewStubClient())
-	s2.photos = &stubPhotosClient{albums: []*photos.Album{{ID: "album-1", Title: "Trip A"}, {ID: "album-2", Title: "Trip B"}}, missingAnchors: map[string]bool{}}
-	s2.label = newLabelState(savedPath, selectionsPath, albumsPath, hiddenPath, usagePath)
-	waitAlbumsRefreshed(t, s2) // the cached list refreshes in the background
-	checked = getLabelState(t, s2)["checked"].(map[string]any)
-	if checked["album-1"].(map[string]any)["2026-11-20"] != false {
-		t.Error("the unchecked box should still be unchecked on a fresh server")
+
+	// Unchecking everything labelable refuses the run.
+	status, body = postJSON(t, s, "/api/label/run/album-1",
+		`{"unchecked":["2026-11-20","2026-11-21","2026-11-22"]}`)
+	if status != http.StatusOK || body["ok"].(bool) {
+		t.Errorf("run with every folder unchecked should be refused, body %v", body)
 	}
 }
 
@@ -294,41 +321,35 @@ func TestLabelPlanPreview(t *testing.T) {
 		t.Fatalf("plan items = %d, want 2", len(items))
 	}
 	first := items[0].(map[string]any)
-	if first["text"] != "2026-11-20" || first["anchor"] != "IMG_3.jpg" {
+	if first["text"] != "2026-11-20" || first["anchor"] != "IMG_3.jpg" || first["labelable"] != true {
 		t.Errorf("the first label should go after IMG_3.jpg (the next folder's oldest photo), got %v", first)
 	}
 	second := items[1].(map[string]any)
-	if second["text"] != "2026-11-21" || second["front"] != true {
+	if second["text"] != "2026-11-21" || second["front"] != true || second["labelable"] != true {
 		t.Errorf("the last folder's label should go at the front, got %v", second)
-	}
-	// Uncheck the first folder: its label leaves the plan, and the
-	// second label stays at the front (its anchor chain is untouched).
-	status, body = postJSON(t, s, "/api/label/matrix", `{"albumId":"album-1","folderIds":["2026-11-20"],"checked":false}`)
-	if status != http.StatusOK || !body["ok"].(bool) {
-		t.Fatalf("matrix: status %d, body %v", status, body)
-	}
-	status, body = getJSON(t, s, "/api/label/plan/album-1")
-	items = body["items"].([]any)
-	if len(items) != 1 || items[0].(map[string]any)["text"] != "2026-11-21" {
-		t.Errorf("after unchecking, the plan should hold only the second label, got %v", items)
 	}
 }
 
-func TestLabelPlanSkipsFolderWithNoPhotosInAlbum(t *testing.T) {
+func TestLabelPlanFolderWithNoPhotosInAlbumNotLabelable(t *testing.T) {
 	s, stub := newLabelTestServer(t)
 	// The pick holds only the first folder's photos: the second
-	// folder has nothing in the album, so its label is skipped in
-	// the preview instead of silently dropped.
+	// folder has nothing in the album, so its plan row is not
+	// labelable (the page greys it and locks its checkbox off)
+	// instead of silently dropping the folder.
 	stub.sessionItems = labelItems()[:2]
 	pickAlbum(t, s, "album-1", 2)
 	_, body := getJSON(t, s, "/api/label/plan/album-1")
 	items := body["items"].([]any)
 	if len(items) != 2 {
-		t.Fatalf("plan items = %d, want 2 (one added, one skipped)", len(items))
+		t.Fatalf("plan items = %d, want 2 (one labelable, one not)", len(items))
+	}
+	if first := items[0].(map[string]any); first["labelable"] != true {
+		t.Errorf("the folder with photos in the album should be labelable, got %v", first)
 	}
 	second := items[1].(map[string]any)
-	if second["text"] != "2026-11-21" || second["skipped"] != true {
-		t.Errorf("the folder with no photos in the album should be skipped in the preview, got %v", second)
+	if second["text"] != "2026-11-21" || second["labelable"] != false ||
+		second["skipReason"] != "no photos from this folder are in the album" {
+		t.Errorf("the folder with no photos in the album should be not labelable with its reason, got %v", second)
 	}
 }
 
@@ -621,9 +642,6 @@ func planTexts(t *testing.T, s *Server, albumID string) []string {
 	var texts []string
 	for _, raw := range body["items"].([]any) {
 		item := raw.(map[string]any)
-		if edited, _ := item["edited"].(bool); edited {
-			t.Errorf("plan item %v marked edited; the server preview holds no session edits", item)
-		}
 		texts = append(texts, item["text"].(string))
 	}
 	return texts
@@ -632,8 +650,7 @@ func planTexts(t *testing.T, s *Server, albumID string) []string {
 // Edited label text is session-only browser state: the page sends
 // its edits with the run request, scoped to that album, and the
 // server stores nothing — the preview always defaults to folder
-// names, a run without edits writes folder names, and no edit ever
-// lands in the selections file.
+// names and a run without edits writes folder names.
 func TestLabelEditedTextSessionOnly(t *testing.T) {
 	s, stub := newLabelTestServer(t)
 	pickAlbum(t, s, "album-1", 3)
@@ -658,15 +675,10 @@ func TestLabelEditedTextSessionOnly(t *testing.T) {
 		t.Fatalf("enrichments = %+v, want the edited text then the folder name", stub.enrichments)
 	}
 
-	// Nothing was persisted: the preview still defaults, and the
-	// selections file holds no label text.
+	// Nothing was persisted: the preview still defaults to folder
+	// names after the run.
 	if texts := planTexts(t, s, "album-1"); strings.Join(texts, ",") != "2026-11-20,2026-11-21" {
 		t.Errorf("album-1 plan texts after the run = %v, want folder names (edits are not cached)", texts)
-	}
-	if data, err := os.ReadFile(s.label.selectionsPath); err == nil {
-		if strings.Contains(string(data), "Beach day") || strings.Contains(string(data), `"texts"`) {
-			t.Errorf("selections file holds label text, want matrix state only: %s", data)
-		}
 	}
 
 	// A run with no edits writes folder names (the other album was
@@ -684,39 +696,40 @@ func TestLabelEditedTextSessionOnly(t *testing.T) {
 	}
 }
 
-// A selections file written by the old build, with edited label
-// texts cached in it, loads gracefully: the texts are ignored (the
-// plan defaults to folder names), the matrix choices still apply,
-// and the next save drops the texts from the file.
-func TestLabelLegacyCachedTextsIgnored(t *testing.T) {
-	s, _ := newLabelTestServer(t)
+// A cache/label-selections.json left by the old build (remembered
+// matrix checkboxes, cached label texts) is ignored entirely:
+// plan defaults come from membership alone, and the file is never
+// read or rewritten.
+func TestLabelLegacySelectionsFileIgnored(t *testing.T) {
+	s, stub := newLabelTestServer(t)
+	legacyPath := filepath.Join(filepath.Dir(s.label.albumsPath), "label-selections.json")
 	legacy := fmt.Sprintf(`{"roots":{%q:{"album-1":["2026-11-21"]}},"texts":{%q:{"album-1":{"2026-11-20":"Beach day"}}}}`,
 		s.rootDir, s.rootDir)
-	if err := os.WriteFile(s.label.selectionsPath, []byte(legacy), 0644); err != nil {
+	if err := os.WriteFile(legacyPath, []byte(legacy), 0644); err != nil {
 		t.Fatal(err)
 	}
 	pickAlbum(t, s, "album-1", 3)
 
-	// The cached edit is not applied; the unchecked box still is.
-	if texts := planTexts(t, s, "album-1"); strings.Join(texts, ",") != "2026-11-20" {
-		t.Errorf("plan texts = %v, want just the checked folder's name, no cached edit", texts)
+	// Neither the remembered unchecked box nor the cached edit
+	// applies: both folders are labelable rows with folder names.
+	if texts := planTexts(t, s, "album-1"); strings.Join(texts, ",") != "2026-11-20,2026-11-21" {
+		t.Errorf("plan texts = %v, want both folder names (legacy file ignored)", texts)
 	}
-	checked := getLabelState(t, s)["checked"].(map[string]any)
-	if checked["album-1"].(map[string]any)["2026-11-21"] != false {
-		t.Error("the remembered unchecked box should still apply")
-	}
-
-	// The next matrix save drops the legacy texts from the file.
-	status, body := postJSON(t, s, "/api/label/matrix",
-		`{"albumId":"album-1","folderIds":["2026-11-21"],"checked":true}`)
+	// A run with no session state labels both folders.
+	status, body := postJSON(t, s, "/api/label/run/album-1", "{}")
 	if status != http.StatusOK || !body["ok"].(bool) {
-		t.Fatalf("matrix: status %d, body %v", status, body)
+		t.Fatalf("run start: status %d, body %v", status, body)
 	}
-	data, err := os.ReadFile(s.label.selectionsPath)
+	waitLabelRunDone(t, s)
+	if len(stub.enrichments) != 2 {
+		t.Errorf("enrichments = %+v, want both labels (legacy unchecked ignored)", stub.enrichments)
+	}
+	// The legacy file is untouched.
+	data, err := os.ReadFile(legacyPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "Beach day") || strings.Contains(string(data), `"texts"`) {
-		t.Errorf("selections file still holds legacy label text after save: %s", data)
+	if string(data) != legacy {
+		t.Errorf("legacy selections file was rewritten: %s", data)
 	}
 }

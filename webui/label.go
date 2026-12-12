@@ -19,15 +19,23 @@
 // anchor is left out, and a folder with no photos in the album gets
 // no label.
 //
-// The folder × album checkboxes are remembered between runs in
-// cache/label-selections.json (see labelselections.go), keyed by root
-// dir and album. Label texts are editable per album in the plan
-// preview (one album's label for a folder can differ from another
-// album's, and from the local folder name), but edits are temporary
-// browser state only (Justin's call): the page holds them for the
-// session, sends them with the run request, and a reload forgets
-// them — nothing about label text is cached server-side. The
-// preview overlays the session edits, so it shows exactly the text
+// Which folders get labels is chosen in the plan itself (Justin's
+// simplification, Dec 11, 2026 — there is no separate folder ×
+// album matrix): every folder is a plan row with a checkbox.
+// A folder with photos in the album starts checked; unchecking it
+// greys the row ("not enabled for this run") and leaves its label
+// out of the run, without shifting any other label's anchor —
+// anchors come from membership, not checkbox state. A folder with
+// no photos in the album is greyed with its checkbox unchecked and
+// locked ("no photos from this folder are in the album"). Label
+// texts are editable per album in the plan preview (one album's
+// label for a folder can differ from another album's, and from the
+// local folder name). Checkbox choices and label edits alike are
+// temporary browser state only (Justin's call — caching them was
+// "not helpful and a bit weird"): the page holds them for the
+// session, sends them with the run request, and a reload, restart,
+// or folder switch forgets them, back to the membership defaults.
+// The preview overlays the session state, so it shows exactly what
 // the run will write. The per-album picks are saved in the shared saved
 // selections file (cache/saved-picker-sessions.json), the same list
 // findmissing uses, so a pick can be reloaded instead of re-picked.
@@ -43,9 +51,10 @@
 // lands. The cache also holds each album's hidden flag, and album
 // order is the API's order, preserved exactly (it already reads as
 // most-recent-first, so nothing re-sorts it). A hidden album leaves
-// the list, the matrix, and the plan (hiding deselects it), but its
-// remembered checkboxes are kept, so unhiding restores it as it was
-// left.
+// the list and the plan (hiding deselects it); unhiding restores it
+// deselected, pick intact. Hidden is keyed by the (ID, title) pair:
+// renaming a hidden album unhides it on the next refresh (see
+// albumcache.go).
 package webui
 
 import (
@@ -132,16 +141,13 @@ type labelRunState struct {
 // labelState is the labelling UI's state, guarded by its own mutex so
 // a long label run does not block the naming UI (which uses s.mu).
 type labelState struct {
-	mu               sync.Mutex
-	albums           []*labelAlbumState
-	byID             map[string]*labelAlbumState
-	saved            []savedselections.Selection
-	savedLoaded      bool
-	savedCorrupt     bool
-	savedPath        string
-	selections       labelSelections
-	selectionsLoaded bool
-	selectionsPath   string
+	mu           sync.Mutex
+	albums       []*labelAlbumState
+	byID         map[string]*labelAlbumState
+	saved        []savedselections.Selection
+	savedLoaded  bool
+	savedCorrupt bool
+	savedPath    string
 	// The album cache: entries in API order (display order is
 	// derived), loaded once, refreshed in the background.
 	cache          albumCacheFile
@@ -162,16 +168,20 @@ type labelState struct {
 	now            func() time.Time
 }
 
-// labelPlanItem is one row of the plan preview: the label, the anchor
-// it will go after (or the front), and whether it will be skipped.
+// labelPlanItem is one row of the plan preview: one folder, its
+// label (the folder name; the page overlays session edits), and
+// where the label will go. Every folder is a row, in folder order.
+// Labelable means the folder has photos in the album: its checkbox
+// starts checked and he can uncheck it for the run. A folder that
+// is not labelable has no photos in the album — the page greys the
+// row, locks its checkbox unchecked, and shows SkipReason.
 type labelPlanItem struct {
 	Text       string `json:"text"`
 	FolderID   string `json:"folderId"`
-	Edited     bool   `json:"edited,omitempty"`
+	Labelable  bool   `json:"labelable"`
 	Anchor     string `json:"anchor,omitempty"`
 	Fallbacks  int    `json:"fallbacks"`
 	Front      bool   `json:"front"`
-	Skipped    bool   `json:"skipped,omitempty"`
 	SkipReason string `json:"skipReason,omitempty"`
 }
 
@@ -179,15 +189,14 @@ type labelPlanItem struct {
 // Photos client attached. The album list loads lazily, on the first
 // state read, so a server started without an album list (or with the
 // Photos API briefly down) still serves the page.
-func newLabelState(savedPath, selectionsPath, albumsPath, hiddenPath, usagePath string) *labelState {
+func newLabelState(savedPath, albumsPath, hiddenPath, usagePath string) *labelState {
 	return &labelState{
-		byID:           map[string]*labelAlbumState{},
-		savedPath:      savedPath,
-		selectionsPath: selectionsPath,
-		albumsPath:     albumsPath,
-		hiddenPath:     hiddenPath,
-		usagePath:      usagePath,
-		now:            time.Now,
+		byID:       map[string]*labelAlbumState{},
+		savedPath:  savedPath,
+		albumsPath: albumsPath,
+		hiddenPath: hiddenPath,
+		usagePath:  usagePath,
+		now:        time.Now,
 	}
 }
 
@@ -225,16 +234,6 @@ func (s *Server) ensureLabelSavedLocked() {
 	s.label.saved = []savedselections.Selection{}
 }
 
-// ensureLabelSelectionsLocked loads the persisted checkbox state once,
-// under the labelling mutex.
-func (s *Server) ensureLabelSelectionsLocked() {
-	if s.label.selectionsLoaded {
-		return
-	}
-	s.label.selectionsLoaded = true
-	s.label.selections = loadLabelSelections(s.label.selectionsPath)
-}
-
 // labelAlbumHiddenLocked is whether an album is hidden from the
 // labelling page, per the album cache.
 func (s *Server) labelAlbumHiddenLocked(id string) bool {
@@ -248,10 +247,11 @@ func (s *Server) labelAlbumHiddenLocked(id string) bool {
 
 // labelSetAlbumHiddenLocked hides or unhides one album in the cache
 // and saves it, so the choice survives the server stopping and
-// applies in the other app (photosync / labelui) too. On a save
-// failure the in-memory flag is restored, so the page never claims a
-// change that did not land. The album's remembered checkboxes are
-// untouched either way. Unhiding an album that is not in the cache
+// applies in the other app (photosync / labelui) too. The flag
+// belongs to the album's current title (the ID+title pair): a later
+// rename unhides it in the refresh reconcile. On a save failure the
+// in-memory flag is restored, so the page never claims a change
+// that did not land. Unhiding an album that is not in the cache
 // (already gone) is a no-op; hiding one is refused by the caller,
 // which checks the list first.
 func (s *Server) labelSetAlbumHiddenLocked(id string, hidden bool) error {
@@ -324,23 +324,6 @@ func (s *Server) labelVisibleAlbumLocked(id string) (*labelAlbumState, error) {
 		return nil, errors.New("that album is hidden — unhide it first")
 	}
 	return album, nil
-}
-
-// labelCheckedLocked is whether a folder is labelled into an album:
-// checked unless the persisted state says he unchecked it.
-func (s *Server) labelCheckedLocked(albumID, folderID string) bool {
-	s.ensureLabelSelectionsLocked()
-	return !s.label.selections.unchecked(s.rootDir, albumID)[folderID]
-}
-
-// labelSetCheckedLocked records one checkbox change and saves the
-// file, so the choice survives the server stopping.
-func (s *Server) labelSetCheckedLocked(albumID, folderID string, checked bool) {
-	s.ensureLabelSelectionsLocked()
-	s.label.selections.setUnchecked(s.rootDir, albumID, folderID, !checked)
-	if err := s.label.selections.save(s.label.selectionsPath); err != nil {
-		log.Printf("label selections: cannot save %s: %v", s.label.selectionsPath, err)
-	}
 }
 
 // ensureLabelAlbumsLocked makes sure the album list is available,
@@ -507,18 +490,18 @@ func (s *Server) rebuildLabelAlbumsLocked() {
 }
 
 // resetLabelForRootLocked clears the per-root labelling state when
-// the app switches folders: picks, selection, saved list, matrix
-// state, and any run. The album cache is account-level, so it (and
-// the hidden flags in it) carries over; the album
-// states are rebuilt fresh from it. A background refresh already in
-// flight reconciles against the fresh states, so nothing from the
+// the app switches folders: picks, selection, saved list, and any
+// run. (Plan checkbox choices and label edits are browser session
+// state; the page drops them when the root in the state changes.)
+// The album cache is account-level, so it (and the hidden flags in
+// it) carries over; the album states are rebuilt fresh from it. A
+// background refresh or saved-pick load already in flight
+// reconciles against the fresh states, so nothing from the
 // previous root leaks back in.
 func (s *Server) resetLabelForRootLocked() {
 	s.label.saved = nil
 	s.label.savedLoaded = false
 	s.label.savedCorrupt = false
-	s.label.selections = labelSelections{}
-	s.label.selectionsLoaded = false
 	s.label.run = nil
 	s.label.albumsNotice = ""
 	s.label.byID = map[string]*labelAlbumState{}
@@ -564,24 +547,28 @@ func (s *Server) labelFoldersSnapshot() ([]*folderState, []string) {
 }
 
 // labelPlanLocked builds the plan preview for one album from its
-// picked photos, filtered to the folders checked in the matrix. It
-// also returns the placements the run will apply, in plan order, and
+// picked photos: one row per folder, in folder order. It also
+// returns the placements the run will apply, in plan order, and
 // each placement's folder items (parallel to placements, for the
 // proven-empty skip — parallel rather than keyed by text, because an
 // edited label text need not be unique).
 //
-// edits holds the page session's edited label texts for this album
-// (folder id -> text), sent with the run request; they are applied
-// here so the run writes exactly what the preview showed. The
-// preview endpoint passes none — the page overlays its session
-// edits on the folder-name defaults itself. An edit that is empty,
-// whitespace-only, or equal to the folder name is ignored, as is
-// one for a folder not in the plan.
+// edits and unchecked hold the page session's state for this album
+// (edited label texts by folder id, and the folder ids he unchecked
+// in the plan), sent with the run request; they are applied here so
+// the run writes exactly what the preview showed. The preview
+// endpoint passes neither — the page overlays its session state on
+// the membership defaults itself (labelable rows checked, text =
+// folder name). An edit that is empty, whitespace-only, or equal
+// to the folder name is ignored, as is one for a folder not in the
+// plan.
 //
-// The full plan is built first, then filtered: an anchor chain stays
-// complete because anchors come from later folders regardless of
-// whether those folders are themselves checked.
-func (s *Server) labelPlanLocked(album *labelAlbumState, edits map[string]string) (preview []labelPlanItem, placements []labelling.LabelPlacement, placementItems [][]*photos.MediaItem) {
+// The full plan is built first, then filtered to the enabled
+// folders: an anchor chain stays complete because anchors come
+// from later folders' album membership regardless of whether those
+// folders' own labels are enabled, so unchecking a folder removes
+// its label without shifting any other label's anchor.
+func (s *Server) labelPlanLocked(album *labelAlbumState, edits map[string]string, unchecked map[string]bool) (preview []labelPlanItem, placements []labelling.LabelPlacement, placementItems [][]*photos.MediaItem) {
 	folders, dirs := s.labelFoldersSnapshot()
 	infos := labelling.FolderInfosForDirs(dirs, album.items)
 	plan := labelling.BuildLabelPlan(infos, s.labelRootSlash())
@@ -595,36 +582,37 @@ func (s *Server) labelPlanLocked(album *labelAlbumState, edits map[string]string
 		itemsByFolder[label] = info.MediaItems
 	}
 	for _, f := range folders {
-		if !s.labelCheckedLocked(album.id, f.id) {
+		p, labelable := byText[f.name]
+		if !labelable {
+			// No placement: the folder has no photos in this album,
+			// so BuildLabelPlan skipped its label. The row stays in
+			// the preview, greyed with its checkbox locked off,
+			// instead of silently dropping the folder.
+			preview = append(preview, labelPlanItem{
+				Text:       f.name,
+				FolderID:   f.id,
+				SkipReason: "no photos from this folder are in the album",
+			})
 			continue
 		}
-		if p, ok := byText[f.name]; ok {
-			text := f.name
-			if edited := strings.TrimSpace(edits[f.id]); edited != "" && edited != f.name {
-				text = edited
-			}
-			item := labelPlanItem{Text: text, FolderID: f.id, Edited: text != f.name}
-			if len(p.Anchors) > 0 {
-				item.Anchor = p.Anchors[0].Filename
-				item.Fallbacks = len(p.Anchors) - 1
-			} else {
-				item.Front = true
-			}
-			preview = append(preview, item)
-			p.Text = text
-			placements = append(placements, p)
-			placementItems = append(placementItems, itemsByFolder[f.name])
+		item := labelPlanItem{Text: f.name, FolderID: f.id, Labelable: true}
+		if len(p.Anchors) > 0 {
+			item.Anchor = p.Anchors[0].Filename
+			item.Fallbacks = len(p.Anchors) - 1
+		} else {
+			item.Front = true
+		}
+		preview = append(preview, item)
+		if unchecked[f.id] {
 			continue
 		}
-		// Checked but no placement: the folder has no photos in this
-		// album, so BuildLabelPlan skipped its label. Say so in the
-		// preview instead of silently dropping it.
-		preview = append(preview, labelPlanItem{
-			Text:       f.name,
-			FolderID:   f.id,
-			Skipped:    true,
-			SkipReason: "no photos from this folder are in the album",
-		})
+		text := f.name
+		if edited := strings.TrimSpace(edits[f.id]); edited != "" && edited != f.name {
+			text = edited
+		}
+		p.Text = text
+		placements = append(placements, p)
+		placementItems = append(placementItems, itemsByFolder[f.name])
 	}
 	return preview, placements, placementItems
 }
@@ -892,11 +880,12 @@ func (s *Server) labelSetResultLocked(run *labelRunState, i int, status, note st
 }
 
 // startLabelRun snapshots the plan for one album and starts the run
-// in a goroutine. edits carries the page session's edited label
-// texts for the album (folder id -> text); they apply to this run
-// only and are never stored. Only one run at a time: a second start
+// in a goroutine. edits and unchecked carry the page session's
+// state for the album (edited label texts by folder id, and the
+// folder ids unchecked in the plan); they apply to this run only
+// and are never stored. Only one run at a time: a second start
 // while one is running is refused.
-func (s *Server) startLabelRun(albumID string, edits map[string]string) error {
+func (s *Server) startLabelRun(albumID string, edits map[string]string, unchecked map[string]bool) error {
 	s.label.mu.Lock()
 	if s.label.run != nil && s.label.run.running {
 		s.label.mu.Unlock()
@@ -911,10 +900,10 @@ func (s *Server) startLabelRun(albumID string, edits map[string]string) error {
 		s.label.mu.Unlock()
 		return errors.New("pick the album's photos first")
 	}
-	_, placements, placementItems := s.labelPlanLocked(album, edits)
+	_, placements, placementItems := s.labelPlanLocked(album, edits, unchecked)
 	if len(placements) == 0 {
 		s.label.mu.Unlock()
-		return errors.New("nothing to label: no checked folder has photos in this album")
+		return errors.New("nothing to label: no enabled folder has photos in this album")
 	}
 	run := &labelRunState{
 		albumID:    album.id,
@@ -1045,25 +1034,23 @@ type labelHiddenAlbumView struct {
 
 // labelStateView is the labelling page's whole state, read on every
 // poll. Albums holds only the visible albums; hidden ones travel
-// separately in HiddenAlbums, so the matrix and plans (built from
-// Albums) never include them.
+// separately in HiddenAlbums, so the plans (built from Albums)
+// never include them. Plan checkbox choices are browser session
+// state and deliberately not here: the plan endpoint carries the
+// membership defaults and the page overlays its session state.
 type labelStateView struct {
 	// Root is the current root dir. The page drops its session-only
-	// label text edits when this changes, so edits made for one
-	// root never apply to another root's same-date folders.
-	Root    string `json:"root"`
-	Folders []struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	} `json:"folders"`
-	Albums           []labelAlbumView           `json:"albums"`
-	HiddenAlbums     []labelHiddenAlbumView     `json:"hiddenAlbums,omitempty"`
-	AlbumsRefreshing bool                       `json:"albumsRefreshing,omitempty"`
-	AlbumsWarning    string                     `json:"albumsWarning,omitempty"`
-	AlbumsNotice     string                     `json:"albumsNotice,omitempty"`
-	Checked          map[string]map[string]bool `json:"checked"`
-	Saved            []savedselections.Meta     `json:"saved,omitempty"`
-	SavedCorrupt     bool                       `json:"savedCorrupt,omitempty"`
+	// plan state (checkbox choices, label text edits) when this
+	// changes, so state made for one root never applies to another
+	// root's same-date folders.
+	Root             string                 `json:"root"`
+	Albums           []labelAlbumView       `json:"albums"`
+	HiddenAlbums     []labelHiddenAlbumView `json:"hiddenAlbums,omitempty"`
+	AlbumsRefreshing bool                   `json:"albumsRefreshing,omitempty"`
+	AlbumsWarning    string                 `json:"albumsWarning,omitempty"`
+	AlbumsNotice     string                 `json:"albumsNotice,omitempty"`
+	Saved            []savedselections.Meta `json:"saved,omitempty"`
+	SavedCorrupt     bool                   `json:"savedCorrupt,omitempty"`
 	Usage            struct {
 		Today int    `json:"today"`
 		Limit int    `json:"limit"`
@@ -1074,18 +1061,9 @@ type labelStateView struct {
 
 func (s *Server) labelStateViewLocked() labelStateView {
 	s.ensureLabelSavedLocked()
-	s.ensureLabelSelectionsLocked()
-	folders, _ := s.labelFoldersSnapshot()
 	view := labelStateView{
-		Root:    s.rootDir,
-		Albums:  []labelAlbumView{},
-		Checked: map[string]map[string]bool{},
-	}
-	for _, f := range folders {
-		view.Folders = append(view.Folders, struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		}{f.id, f.name})
+		Root:   s.rootDir,
+		Albums: []labelAlbumView{},
 	}
 	for _, album := range s.label.albums {
 		if s.labelAlbumHiddenLocked(album.id) {
@@ -1113,11 +1091,6 @@ func (s *Server) labelStateViewLocked() labelStateView {
 			av.SessionExpired = true
 		}
 		view.Albums = append(view.Albums, av)
-		checked := map[string]bool{}
-		for _, f := range folders {
-			checked[f.id] = s.labelCheckedLocked(album.id, f.id)
-		}
-		view.Checked[album.id] = checked
 	}
 	// The hidden section, collapsed at the bottom: hidden albums in
 	// the same (API) order as the visible list.
@@ -1233,10 +1206,10 @@ func (s *Server) handleLabelAlbumSelect(w http.ResponseWriter, r *http.Request) 
 
 // handleLabelAlbumHidden hides or unhides one album, in the album
 // cache. Hiding needs the album in the list and deselects it from
-// the current run; its remembered checkboxes and any pick already
-// made are kept. Unhiding needs only the ID and is a no-op for an
-// album that is not hidden (or no longer listed). Unhiding does not
-// re-select the album.
+// the current run; any pick already made is kept, so unhiding
+// restores it deselected with the pick intact. Unhiding needs only
+// the ID and is a no-op for an album that is not hidden (or no
+// longer listed). Unhiding does not re-select the album.
 func (s *Server) handleLabelAlbumHidden(w http.ResponseWriter, r *http.Request) {
 	if !s.requireLabel(w) {
 		return
@@ -1419,31 +1392,6 @@ func (s *Server) handleLabelSavedDelete(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (s *Server) handleLabelMatrix(w http.ResponseWriter, r *http.Request) {
-	if !s.requireLabel(w) {
-		return
-	}
-	var req struct {
-		AlbumID   string   `json:"albumId"`
-		FolderIDs []string `json:"folderIds"`
-		Checked   bool     `json:"checked"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "bad request"})
-		return
-	}
-	s.label.mu.Lock()
-	defer s.label.mu.Unlock()
-	if _, err := s.labelVisibleAlbumLocked(req.AlbumID); err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
-		return
-	}
-	for _, folderID := range req.FolderIDs {
-		s.labelSetCheckedLocked(req.AlbumID, folderID, req.Checked)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
 func (s *Server) handleLabelPlan(w http.ResponseWriter, r *http.Request) {
 	if !s.requireLabel(w) {
 		return
@@ -1459,9 +1407,9 @@ func (s *Server) handleLabelPlan(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "picked": false, "items": []labelPlanItem{}})
 		return
 	}
-	// No edits: the preview defaults to folder names and the page
-	// overlays its session edits on top.
-	preview, _, _ := s.labelPlanLocked(album, nil)
+	// Membership defaults only: the page overlays its session
+	// checkbox choices and label edits on top.
+	preview, _, _ := s.labelPlanLocked(album, nil, nil)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "picked": true, "items": preview})
 }
 
@@ -1469,16 +1417,23 @@ func (s *Server) handleLabelRunStart(w http.ResponseWriter, r *http.Request) {
 	if !s.requireLabel(w) {
 		return
 	}
-	// The page session's edited label texts for this album travel
-	// with the run request; they are applied to this run only and
-	// never stored. An absent or empty body means no edits.
+	// The page session's plan state for this album travels with
+	// the run request — edited label texts and the unchecked
+	// folder ids; both apply to this run only and are never
+	// stored. An absent or empty body means the membership
+	// defaults (every labelable folder enabled, folder names).
 	var req struct {
-		Texts map[string]string `json:"texts"`
+		Texts     map[string]string `json:"texts"`
+		Unchecked []string          `json:"unchecked"`
 	}
 	if r.Body != nil {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 	}
-	if err := s.startLabelRun(r.PathValue("id"), req.Texts); err != nil {
+	unchecked := map[string]bool{}
+	for _, folderID := range req.Unchecked {
+		unchecked[folderID] = true
+	}
+	if err := s.startLabelRun(r.PathValue("id"), req.Texts, unchecked); err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
@@ -1522,7 +1477,6 @@ func (s *Server) labelRoutes() {
 	s.mux.HandleFunc("POST /api/label/albums/{id}/pick/save", s.handleLabelPickSave)
 	s.mux.HandleFunc("POST /api/label/albums/{id}/pick/load", s.handleLabelPickLoad)
 	s.mux.HandleFunc("POST /api/label/saved/delete", s.handleLabelSavedDelete)
-	s.mux.HandleFunc("POST /api/label/matrix", s.handleLabelMatrix)
 	s.mux.HandleFunc("GET /api/label/plan/{id}", s.handleLabelPlan)
 	s.mux.HandleFunc("POST /api/label/run/{id}", s.handleLabelRunStart)
 	s.mux.HandleFunc("GET /api/label/run/status", s.handleLabelRunStatus)

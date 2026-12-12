@@ -192,39 +192,13 @@ input[type="text"], select {
 .saved-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .saved-meta { flex-shrink: 0; color: var(--muted); font-size: 12px; }
 
-/* Matrix: folders down the side, albums across the top. Long
-   folder and album names used to push the checkbox columns off the
-   right edge (the table scrolled sideways inside .matrix-wrap, so
-   the section looked like a plain folder list). Now the folder
-   column is capped and wraps, album headers are compact and wrap,
-   and checkbox cells are narrow and centered, so the checkboxes
-   are visible without scrolling in typical cases. With many
-   selected albums the table can still scroll, and then the folder
-   column sticks to the left so rows stay identifiable. */
-.matrix-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
-.matrix { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13px; }
-.matrix th, .matrix td { padding: 6px 10px; border-bottom: 1px solid var(--border); text-align: left; }
-.matrix th { background: var(--accent-soft); font-weight: 600; }
-.matrix tr:last-child td { border-bottom: none; }
-.matrix-folder-head, .matrix .folder-name {
-  max-width: 260px;
-  min-width: 140px;
-  overflow-wrap: anywhere;
-  white-space: normal;
-  position: sticky;
-  left: 0;
-  z-index: 2;
-  box-shadow: 1px 0 0 var(--border);
-}
-.matrix .folder-name { background: var(--surface); }
-.matrix th.matrix-folder-head { z-index: 3; }
-.matrix-album-head { max-width: 160px; min-width: 76px; }
-.matrix-col { display: flex; align-items: flex-start; gap: 6px; cursor: pointer; }
-.matrix-col input { flex-shrink: 0; margin-top: 2px; }
-.matrix-album-title { min-width: 0; overflow-wrap: anywhere; white-space: normal; line-height: 1.3; }
-.matrix-cell { text-align: center; width: 76px; }
-
-/* Plans: one card per selected album. */
+/* Plans: one card per selected album, every folder a row with a
+   checkbox. A folder with no photos in the album, or unchecked
+   for the run, greys out with its reason beside it. The exact
+   label text that will be written is an inline input per enabled
+   row, so one album's label for a folder can differ from another
+   album's (and from the folder name); edited items are marked,
+   with a per-item Reset. */
 .plan {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -242,7 +216,10 @@ input[type="text"], select {
 .plan-edited { color: #92400e; font-size: 12px; font-weight: 600; }
 .plan-reset { padding: 2px 8px; font-size: 12px; color: var(--muted); }
 .plan-note { color: var(--muted); }
-.plan-skipped .plan-text { color: var(--muted); font-weight: 400; }
+.plan-row { display: flex; align-items: center; gap: 8px; }
+.plan-row input[type="checkbox"] { flex-shrink: 0; margin: 0; }
+.plan-disabled { color: var(--muted); }
+.plan-disabled .plan-text { color: var(--muted); font-weight: 400; }
 
 /* Run: per-label results, then the log. */
 .run-status { font-weight: 600; }

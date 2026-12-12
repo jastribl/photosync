@@ -43,7 +43,7 @@ func ServeLabel(cfg suggest.Config, photosClient PhotosClient, port int) error {
 		return err
 	}
 	s.photos = photosClient
-	s.label = newLabelState(savedselections.DefaultPath, DefaultLabelSelectionsPath, DefaultAlbumCachePath, DefaultHiddenAlbumsPath, photos.DefaultUsagePath)
+	s.label = newLabelState(savedselections.DefaultPath, DefaultAlbumCachePath, DefaultHiddenAlbumsPath, photos.DefaultUsagePath)
 	return serve(s, port, "Labelui web UI")
 }
 
@@ -60,7 +60,7 @@ func ServePhotosync(cfg suggest.Config, photosClient PhotosClient, port int) err
 		return err
 	}
 	s.photos = photosClient
-	s.label = newLabelState(savedselections.DefaultPath, DefaultLabelSelectionsPath, DefaultAlbumCachePath, DefaultHiddenAlbumsPath, photos.DefaultUsagePath)
+	s.label = newLabelState(savedselections.DefaultPath, DefaultAlbumCachePath, DefaultHiddenAlbumsPath, photos.DefaultUsagePath)
 	s.endToEnd = true
 	s.sort = newSortState()
 	s.lastFolderPath = DefaultLastFolderPath

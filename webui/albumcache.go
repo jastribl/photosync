@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -100,6 +101,31 @@ func (c albumCacheFile) save(path string) error {
 	}
 	data = append(data, '\n')
 	return atomicWriteFile(path, data, ".albums-*.tmp")
+}
+
+// atomicWriteFile writes data to path atomically: temp file in the
+// same directory, then rename. On any failure the temp file is
+// removed.
+func atomicWriteFile(path string, data []byte, tmpPattern string) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, tmpPattern)
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	return os.Rename(tmpName, path)
 }
 
 // reconcileAlbumCache folds a fresh API album list into the cached

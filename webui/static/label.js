@@ -1,6 +1,7 @@
 // Label albums: pick each album's photos in the Picker (that pick is
-// the album's known contents), choose which folders to label into
-// each album, see the plan, and apply the labels.
+// the album's known contents), see the plan — every folder a row
+// with a checkbox — and apply the labels. Unchecking a folder in
+// the plan leaves its label out of the run.
 //
 // The page polls the state every 3 s and re-renders only when it
 // changed, so a click is never interrupted by a re-render. A pick in
@@ -21,7 +22,13 @@ let labelTextDrafts = {}; // "albumID|folderID" -> typed label text, kept across
 // preview, sent with the run request, and forgotten on reload or
 // root switch. The server never stores them.
 let labelTextEdits = {}; // "albumID|folderID" -> edited label text
-let labelRoot = null; // root the session edits belong to
+// Plan checkbox choices are the same kind of session state: a
+// folder with photos in the album starts checked, unchecking it
+// greys its plan row ("not enabled for this run") and leaves its
+// label out. Only unchecked is stored here; reload or root switch
+// forgets it, back to the membership defaults.
+let planUnchecked = {}; // "albumID|folderID" -> true when unchecked
+let labelRoot = null; // root the session plan state belongs to
 let savedDialogAlbumId = null; // album the Load saved dialog loads into
 let savedDialogError = "";
 // Saved-pick loads run in the background: choosing one closes the
@@ -74,12 +81,16 @@ async function loadState() {
     }
     showError("");
     state = data.state;
-    // Session label edits belong to one root: switching folders
-    // drops them, so they never apply to another root's folders.
-    // Load errors are per-root too.
+    // Session plan state belongs to one root: switching folders
+    // drops it (checkbox choices, label edits, fetched plans), so
+    // it never applies to another root's folders. Load errors are
+    // per-root too.
     if (labelRoot !== null && state.root !== labelRoot) {
       labelTextEdits = {};
       labelTextDrafts = {};
+      planUnchecked = {};
+      plans = {};
+      planKey = {};
       loadErrors = {};
     }
     labelRoot = state.root;
@@ -114,7 +125,6 @@ function renderUsage() {
 
 function render() {
   renderAlbums();
-  renderMatrix();
   renderPlans();
   renderRun();
   renderSavedDialog();
@@ -136,7 +146,7 @@ function renderHiddenAlbums(hidden, open) {
   if (!hidden.length) return "";
   let html = `<details class="hidden-albums" ${open ? "open" : ""}>
     <summary>Hidden albums (${hidden.length})</summary>
-    <p class="hint">Hidden albums stay out of the list, the matrix, and the plan. Unhiding brings one back with its remembered folder choices.</p>
+    <p class="hint">Hidden albums stay out of the list and the plan. Unhiding brings one back deselected, with any pick it already had. Renaming a hidden album also unhides it.</p>
     <ul class="hidden-list">`;
   for (const a of hidden) {
     html += `<li class="hidden-row" data-album="${esc(a.id)}">
@@ -318,40 +328,15 @@ async function removeSaved(savedId) {
   await loadState();
 }
 
-function renderMatrix() {
-  const el = $("matrix");
-  const albums = selectedAlbums();
-  const folders = state.folders || [];
-  if (albums.length === 0) {
-    const hint = (state.hiddenAlbums || []).length && !(state.albums || []).length
-      ? "Every album is hidden — unhide one above to choose which folders to label into it."
-      : "Tick an album above to choose which folders to label into it.";
-    el.innerHTML = `<h2>Folders by album</h2><p class="hint">${hint}</p>`;
-    return;
-  }
-  if (folders.length === 0) {
-    el.innerHTML = `<h2>Folders by album</h2><p class="hint">No date folders in this root dir yet.</p>`;
-    return;
-  }
-  let html = `<h2>Folders by album</h2><p class="hint">Checked means the folder gets a label in that album — untick a folder to leave it out of some albums only. The checkbox in an album's header is just a shortcut that toggles its whole column. Your choices are remembered for this root dir and album, so they come back as you left them.</p>
-    <div class="matrix-wrap"><table class="matrix"><thead><tr><th class="matrix-folder-head">Folder</th>`;
-  for (const a of albums) {
-    const allChecked = folders.every((f) => state.checked[a.id] && state.checked[a.id][f.id]);
-    html += `<th class="matrix-album-head"><label class="matrix-col" title="Check or uncheck every folder for ${esc(a.title)}"><input type="checkbox" data-action="toggle-column" data-album="${esc(a.id)}" ${allChecked ? "checked" : ""} aria-label="Check or uncheck every folder for ${esc(a.title)}"> <span class="matrix-album-title" title="${esc(a.title)}">${esc(a.title)}</span></label></th>`;
-  }
-  html += "</tr></thead><tbody>";
-  for (const f of folders) {
-    html += `<tr><td class="folder-name">${esc(f.name)}</td>`;
-    for (const a of albums) {
-      const checked = state.checked[a.id] && state.checked[a.id][f.id];
-      html += `<td class="matrix-cell"><input type="checkbox" data-action="toggle-cell" data-album="${esc(a.id)}" data-folder="${esc(f.id)}" ${checked ? "checked" : ""} aria-label="Label ${esc(f.name)} into ${esc(a.title)}"></td>`;
-    }
-    html += "</tr>";
-  }
-  html += "</tbody></table></div>";
-  el.innerHTML = html;
-}
-
+// The plan is where folders are enabled or skipped (there is no
+// separate matrix): every folder is a row with a checkbox. A
+// folder with photos in the album starts checked; unchecking it
+// greys the row ("not enabled for this run") and the run leaves
+// its label out — anchors come from membership, so no other
+// label moves. A folder with no photos in the album is greyed
+// with its checkbox unchecked and locked. Checkbox choices are
+// session state (planUnchecked); the server preview carries the
+// membership defaults and this overlays them.
 function renderPlans() {
   const el = $("plans");
   const albums = selectedAlbums();
@@ -368,29 +353,35 @@ function renderPlans() {
     } else if (items === null || items === undefined) {
       html += `<p class="hint">Loading the plan…</p>`;
     } else if (items.length === 0) {
-      html += `<p class="hint">Nothing to label: no checked folder has photos in this album.</p>`;
+      html += `<p class="hint">No date folders in this root dir yet.</p>`;
     } else {
-      const addable = items.filter((i) => !i.skipped);
-      html += `<p class="hint plan-hint">Label text is editable per album — editing one album's label does not change another album's, or the local folder name. Empty text reverts to the folder name. Edits last for this page session only; reloading forgets them.</p><ul class="plan-list">`;
+      const enabled = items.filter((i) => i.labelable && !planUnchecked[`${a.id}|${i.folderId}`]);
+      html += `<p class="hint plan-hint">Untick a folder to leave its label out of this album. Label text is editable per album — editing one album's label does not change another album's, or the local folder name. Empty text reverts to the folder name. Checkbox choices and edits last for this page session only; reloading forgets them.</p><ul class="plan-list">`;
       for (const item of items) {
-        if (item.skipped) {
-          html += `<li class="plan-skipped"><span class="plan-text">${esc(item.text)}</span> <span class="plan-note">skipped — ${esc(item.skipReason)}</span></li>`;
+        const key = `${a.id}|${item.folderId}`;
+        const edit = labelTextEdits[key];
+        const displayText = edit !== undefined ? edit : item.text;
+        if (!item.labelable) {
+          html += `<li class="plan-row plan-disabled"><input type="checkbox" disabled aria-label="Label ${esc(item.text)} into ${esc(a.title)} (no photos from this folder are in the album)"><span class="plan-text">${esc(item.text)}</span> <span class="plan-note">${esc(item.skipReason)}</span></li>`;
+          continue;
+        }
+        if (planUnchecked[key]) {
+          html += `<li class="plan-row plan-disabled"><input type="checkbox" data-action="toggle-plan-folder" data-folder="${esc(item.folderId)}" aria-label="Label ${esc(item.text)} into ${esc(a.title)}"><span class="plan-text">${esc(displayText)}</span>${edit !== undefined ? ` <span class="plan-edited" title="Edited for this album — the folder name is unchanged">edited</span>` : ""} <span class="plan-note">not enabled for this run</span></li>`;
           continue;
         }
         // The server preview always carries the folder name; the
         // session edit (if any) overlays it here.
-        const draftKey = `${a.id}|${item.folderId}`;
-        const edit = labelTextEdits[draftKey];
-        const value = labelTextDrafts[draftKey] !== undefined ? labelTextDrafts[draftKey]
-          : edit !== undefined ? edit : item.text;
+        const value = labelTextDrafts[key] !== undefined ? labelTextDrafts[key] : displayText;
         const note = item.front
           ? "at the front of the album"
           : `after ${esc(item.anchor)}${item.fallbacks ? ` (${item.fallbacks} fallback${item.fallbacks === 1 ? "" : "s"} if that photo is missing)` : ""}`;
-        html += `<li><input type="text" class="plan-text-input" data-album="${esc(a.id)}" data-folder="${esc(item.folderId)}" value="${esc(value)}" aria-label="Label text for ${esc(item.folderId)} in ${esc(a.title)}">${edit !== undefined ? ` <span class="plan-edited" title="Edited for this album — the folder name is unchanged">edited</span> <button type="button" class="plan-reset" data-action="reset-label-text" data-folder="${esc(item.folderId)}" title="Reset to the folder name">Reset</button>` : ""} <span class="plan-note">${note}</span></li>`;
+        html += `<li class="plan-row"><input type="checkbox" data-action="toggle-plan-folder" data-folder="${esc(item.folderId)}" checked aria-label="Label ${esc(item.text)} into ${esc(a.title)}"><input type="text" class="plan-text-input" data-album="${esc(a.id)}" data-folder="${esc(item.folderId)}" value="${esc(value)}" aria-label="Label text for ${esc(item.folderId)} in ${esc(a.title)}">${edit !== undefined ? ` <span class="plan-edited" title="Edited for this album — the folder name is unchanged">edited</span> <button type="button" class="plan-reset" data-action="reset-label-text" data-folder="${esc(item.folderId)}" title="Reset to the folder name">Reset</button>` : ""} <span class="plan-note">${note}</span></li>`;
       }
       html += `</ul>`;
-      if (addable.length) {
-        html += `<button type="button" data-action="run-album" ${runView && runView.running ? "disabled" : ""}>Label ${addable.length} folder${addable.length === 1 ? "" : "s"} into ${esc(a.title)}</button>`;
+      if (items.some((i) => i.labelable)) {
+        html += `<button type="button" data-action="run-album" ${enabled.length === 0 || (runView && runView.running) ? "disabled" : ""}>Label ${enabled.length} folder${enabled.length === 1 ? "" : "s"} into ${esc(a.title)}</button>`;
+      } else {
+        html += `<p class="hint">Nothing to label: no folder has photos in this album.</p>`;
       }
     }
     html += "</div>";
@@ -432,9 +423,10 @@ function renderRun() {
 async function refreshPlans() {
   for (const a of selectedAlbums()) {
     if (!a.pickedCount) continue;
-    // The plan depends on the pick and the matrix: refetch when
-    // either changed since the last fetch.
-    const key = `${a.pickedCount}|${JSON.stringify(state.checked[a.id] || {})}`;
+    // The plan depends only on the pick (checkbox choices and
+    // label edits are session overlays): refetch when the picked
+    // set changed since the last fetch.
+    const key = `${a.pickVersion}`;
     if (planKey[a.id] === key && plans[a.id] !== undefined) continue;
     planKey[a.id] = key;
     plans[a.id] = null;
@@ -606,14 +598,20 @@ document.addEventListener("click", async (e) => {
     return;
   }
   if (action === "run-album") {
-    // The session's edited label texts for this album travel with
-    // the run request; the server applies them to this run only.
+    // The session's plan state for this album — edited label texts
+    // and unchecked folders — travels with the run request; the
+    // server applies it to this run only and stores none of it.
     const texts = {};
     for (const [key, text] of Object.entries(labelTextEdits)) {
       const [editAlbum, folderId] = key.split("|");
       if (editAlbum === albumId) texts[folderId] = text;
     }
-    const data = await postJSON(`/api/label/run/${encodeURIComponent(albumId)}`, { texts });
+    const unchecked = [];
+    for (const key of Object.keys(planUnchecked)) {
+      const [uncheckedAlbum, folderId] = key.split("|");
+      if (uncheckedAlbum === albumId) unchecked.push(folderId);
+    }
+    const data = await postJSON(`/api/label/run/${encodeURIComponent(albumId)}`, { texts, unchecked });
     if (!data.ok) {
       showError(data.error || "Could not start the run.");
       return;
@@ -634,22 +632,21 @@ document.addEventListener("change", async (e) => {
   const target = e.target.closest("[data-action]");
   if (!target) return;
   const action = target.dataset.action;
-  const albumId = target.dataset.album;
+  const planEl = target.closest(".plan");
+  const albumId = planEl ? planEl.dataset.album : "";
   if (!albumId) return;
 
-  if (action === "toggle-cell") {
-    await postJSON("/api/label/matrix", {
-      albumId,
-      folderIds: [target.dataset.folder],
-      checked: target.checked,
-    });
-    await loadState();
-    return;
-  }
-  if (action === "toggle-column") {
-    const folderIds = (state.folders || []).map((f) => f.id);
-    await postJSON("/api/label/matrix", { albumId, folderIds, checked: target.checked });
-    await loadState();
+  if (action === "toggle-plan-folder") {
+    // Session state only: nothing is posted. The row greys (or
+    // re-enables) and the run count updates in place; the choice
+    // travels with the run request.
+    const key = `${albumId}|${target.dataset.folder}`;
+    if (target.checked) {
+      delete planUnchecked[key];
+    } else {
+      planUnchecked[key] = true;
+    }
+    renderPlans();
     return;
   }
 });
