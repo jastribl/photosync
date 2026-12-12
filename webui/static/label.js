@@ -89,15 +89,41 @@ function selectedAlbums() {
   return (state.albums || []).filter((a) => a.selected);
 }
 
+function renderHiddenAlbums(hidden, open) {
+  if (!hidden.length) return "";
+  let html = `<details class="hidden-albums" ${open ? "open" : ""}>
+    <summary>Hidden albums (${hidden.length})</summary>
+    <p class="hint">Hidden albums stay out of the list, the matrix, and the plan. Unhiding brings one back with its remembered folder choices.</p>
+    <ul class="hidden-list">`;
+  for (const a of hidden) {
+    html += `<li class="hidden-row" data-album="${esc(a.id)}">
+      <span class="hidden-title">${esc(a.title)}${a.listed ? "" : ` <span class="hidden-note">(not in the current album list)</span>`}</span>
+      <button type="button" data-action="unhide-album" ${state.hiddenCorrupt ? "disabled" : ""}>Unhide</button>
+    </li>`;
+  }
+  html += "</ul></details>";
+  return html;
+}
+
 function renderAlbums() {
   const el = $("albums");
   const albums = state.albums || [];
+  const hidden = state.hiddenAlbums || [];
+  // Keep the hidden section open across re-renders once he opens it.
+  const hiddenOpen = !!(el.querySelector(".hidden-albums") && el.querySelector(".hidden-albums").open);
+  const corrupt = state.hiddenCorrupt
+    ? `<p class="error-inline">The hidden albums file is corrupt — every album is shown and hide/unhide are refused, so nothing is overwritten. Fix or delete <code>cache/hidden-albums.json</code> and restart to hide albums again.</p>`
+    : "";
   if (albums.length === 0) {
-    el.innerHTML = `<h2>Albums</h2><p class="hint">No albums yet — create one with <code>createalbum</code>, then press Refresh.</p>
-      <button type="button" data-action="refresh-albums">↻ Refresh albums</button>`;
+    const hint = hidden.length
+      ? "Every album is hidden. Unhide one below to label it."
+      : "No albums yet — create one with <code>createalbum</code>, then press Refresh.";
+    el.innerHTML = `<h2>Albums</h2>${corrupt}<p class="hint">${hint}</p>
+      <button type="button" data-action="refresh-albums">↻ Refresh albums</button>
+      ${renderHiddenAlbums(hidden, hiddenOpen)}`;
     return;
   }
-  let html = `<h2>Albums</h2><p class="hint">Tick an album to label it. Pick its photos in the Picker — the pick is what the plan is built from.</p>
+  let html = `<h2>Albums</h2>${corrupt}<p class="hint">Tick an album to label it. Pick its photos in the Picker — the pick is what the plan is built from. Hide keeps an album out of this list until you unhide it.</p>
     <button type="button" data-action="refresh-albums">↻ Refresh albums</button><ul class="album-list">`;
   for (const a of albums) {
     const phase = a.pickPhase || "";
@@ -127,10 +153,11 @@ function renderAlbums() {
           ${state.saved.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} (${s.count})</option>`).join("")}
         </select>
         <button type="button" data-action="load-pick">Load</button>` : ""}
+        <button type="button" class="hide-album" data-action="hide-album" ${state.hiddenCorrupt ? "disabled" : ""} title="Keep ${esc(a.title)} out of this list until you unhide it">Hide</button>
       </div>
     </li>`;
   }
-  html += "</ul>";
+  html += `</ul>${renderHiddenAlbums(hidden, hiddenOpen)}`;
   el.innerHTML = html;
 }
 
@@ -161,7 +188,10 @@ function renderMatrix() {
   const albums = selectedAlbums();
   const folders = state.folders || [];
   if (albums.length === 0) {
-    el.innerHTML = `<h2>Folders by album</h2><p class="hint">Tick an album above to choose which folders to label into it.</p>`;
+    const hint = (state.hiddenAlbums || []).length && !(state.albums || []).length
+      ? "Every album is hidden — unhide one above to choose which folders to label into it."
+      : "Tick an album above to choose which folders to label into it.";
+    el.innerHTML = `<h2>Folders by album</h2><p class="hint">${hint}</p>`;
     return;
   }
   if (folders.length === 0) {
@@ -378,6 +408,12 @@ document.addEventListener("click", async (e) => {
   if (action === "select-album") {
     // The checkbox already toggled; read its new state.
     await postJSON(`/api/label/albums/${encodeURIComponent(albumId)}/select`, { selected: target.checked });
+    await loadState();
+    return;
+  }
+  if (action === "hide-album" || action === "unhide-album") {
+    const data = await postJSON(`/api/label/albums/${encodeURIComponent(albumId)}/hidden`, { hidden: action === "hide-album" });
+    if (!data.ok) showError(data.error || "Could not change the hidden albums.");
     await loadState();
     return;
   }

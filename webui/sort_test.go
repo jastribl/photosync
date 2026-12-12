@@ -31,6 +31,7 @@ func newPhotosyncTestServer(t *testing.T, root string) (*Server, *stubPhotosClie
 	s.label = newLabelState(
 		filepath.Join(dir, "saved-picker-sessions.json"),
 		filepath.Join(dir, "label-selections.json"),
+		filepath.Join(dir, "hidden-albums.json"),
 		filepath.Join(dir, "photos-usage.json"),
 	)
 	s.endToEnd = true

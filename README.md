@@ -293,6 +293,14 @@ The flow, per album:
    and the same log lines the CLI prints. Stop finishes the current
    label, then stops — the labels already added stay.
 
+Albums you don't label into can be hidden: **Hide** on an album keeps
+it out of the list, the matrix, and the plan (and deselects it), and
+the collapsed **Hidden albums (N)** section under the list unhides it.
+Hiding is stored globally in `cache/hidden-albums.json` (album ID +
+title), so it applies in both `photosync` and `labelui`, and the
+album's remembered folder choices are kept — unhiding restores it as
+you left it.
+
 The placement rules are exactly the CLI's: a label goes after the
 next folder's photos (oldest first), the last folder's label goes at
 the front, a label with no working anchor is left out rather than

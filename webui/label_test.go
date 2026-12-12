@@ -119,6 +119,7 @@ func newLabelTestServer(t *testing.T) (*Server, *stubPhotosClient) {
 	s.label = newLabelState(
 		filepath.Join(dir, "saved-picker-sessions.json"),
 		filepath.Join(dir, "label-selections.json"),
+		filepath.Join(dir, "hidden-albums.json"),
 		filepath.Join(dir, "photos-usage.json"),
 	)
 	return s, stub
@@ -200,11 +201,12 @@ func TestLabelMatrixPersistsAcrossServers(t *testing.T) {
 	// same root dir and the same selections file reads it back.
 	selectionsPath := s.label.selectionsPath
 	savedPath := s.label.savedPath
+	hiddenPath := s.label.hiddenPath
 	usagePath := s.label.usagePath
 	root := s.rootDir
 	s2 := newTestServer(t, root, suggest.NewStubClient())
 	s2.photos = &stubPhotosClient{albums: []*photos.Album{{ID: "album-1", Title: "Trip A"}, {ID: "album-2", Title: "Trip B"}}, missingAnchors: map[string]bool{}}
-	s2.label = newLabelState(savedPath, selectionsPath, usagePath)
+	s2.label = newLabelState(savedPath, selectionsPath, hiddenPath, usagePath)
 	checked = getLabelState(t, s2)["checked"].(map[string]any)
 	if checked["album-1"].(map[string]any)["2026-11-20"] != false {
 		t.Error("the unchecked box should still be unchecked on a fresh server")
