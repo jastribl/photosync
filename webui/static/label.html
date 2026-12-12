@@ -44,6 +44,17 @@
     <button type="button" class="danger" data-action="saved-action-delete">Delete</button>
   </div>
 </dialog>
+<dialog id="visualize-dialog" aria-labelledby="visualize-title">
+  <div class="visualize-head">
+    <h2 id="visualize-title">Visualization</h2>
+    <button type="button" data-action="close-visualize" aria-label="Close visualization">×</button>
+  </div>
+  <div class="visualize-controls">
+    <label><input type="checkbox" id="visualize-range-only" checked> Show only the labelled range</label>
+    <span id="visualize-note" class="hint"></span>
+  </div>
+  <div id="visualize-grid" class="visualize-grid"></div>
+</dialog>
 </div>
 </div>
 <script src="/label.js"></script>

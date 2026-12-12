@@ -375,16 +375,39 @@ button.danger:hover:not(:disabled) { color: var(--danger); border-color: var(--d
 .anchor-popup-name { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 
 .plan-actions { display: flex; align-items: center; gap: 14px; }
-.visualize-link { font-size: 13px; color: var(--accent); text-decoration: none; }
-.visualize-link:hover { text-decoration: underline; }
 
-/* Visualization page: the picked photos newest-first as a grid,
-   label banners at their planned positions. Unchecked rows are
-   ghost banners; expired thumbnails fall back to the filename. */
-.visualize-note { margin: 12px 24px; }
+/* Visualization modal: the picked photos newest-first as a grid,
+   label banners at their planned positions, scrolling inside the
+   modal. Unchecked rows are ghost banners; expired thumbnails
+   fall back to the filename. */
+#visualize-dialog {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  background: var(--surface);
+  color: var(--text);
+  padding: 0;
+  width: min(1100px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+}
+#visualize-dialog[open] { display: flex; flex-direction: column; }
+#visualize-dialog::backdrop { background: rgba(17, 24, 39, 0.45); }
+.visualize-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 14px 20px 8px;
+}
+.visualize-head h2 { font-size: 16px; margin: 0; overflow-wrap: anywhere; }
+.visualize-head button { font-size: 18px; line-height: 1; padding: 4px 10px; }
+.visualize-controls {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 0 20px 10px; font-size: 13px;
+}
+.visualize-controls label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.visualize-controls input[type="checkbox"] { accent-color: var(--accent); margin: 0; }
+#visualize-note { margin: 0; }
 .visualize-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 10px; max-width: 1100px; margin: 0 auto; padding: 8px 24px 32px;
+  gap: 10px; padding: 4px 20px 20px; overflow-y: auto;
 }
 .visualize-photo { margin: 0; }
 .visualize-photo img {

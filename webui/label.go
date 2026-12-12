@@ -577,8 +577,17 @@ func (s *Server) labelFoldersSnapshot() ([]*folderState, []string) {
 // folders' own labels are enabled, so unchecking a folder removes
 // its label without shifting any other label's anchor.
 func (s *Server) labelPlanLocked(album *labelAlbumState, edits map[string]string, unchecked map[string]bool) (preview []labelPlanItem, placements []labelling.LabelPlacement, placementItems [][]*photos.MediaItem) {
-	folders, dirs := s.labelFoldersSnapshot()
-	infos := labelling.FolderInfosForDirs(dirs, album.items)
+	preview, placements, placementItems, _, _ = s.labelPlanDataLocked(album, edits, unchecked)
+	return preview, placements, placementItems
+}
+
+// labelPlanDataLocked is labelPlanLocked plus the folder snapshot
+// and per-folder membership the visualization needs to place each
+// picked photo in its folder (for the labelled-range filter).
+func (s *Server) labelPlanDataLocked(album *labelAlbumState, edits map[string]string, unchecked map[string]bool) (preview []labelPlanItem, placements []labelling.LabelPlacement, placementItems [][]*photos.MediaItem, folders []*folderState, infos []*labelling.FolderInfo) {
+	var dirs []string
+	folders, dirs = s.labelFoldersSnapshot()
+	infos = labelling.FolderInfosForDirs(dirs, album.items)
 	plan := labelling.BuildLabelPlan(infos, s.labelRootSlash())
 	byText := map[string]labelling.LabelPlacement{}
 	for _, p := range plan {
@@ -623,7 +632,7 @@ func (s *Server) labelPlanLocked(album *labelAlbumState, edits map[string]string
 		placements = append(placements, p)
 		placementItems = append(placementItems, itemsByFolder[f.name])
 	}
-	return preview, placements, placementItems
+	return preview, placements, placementItems, folders, infos
 }
 
 // mergeLabelItems merges a fresh pick batch into an accumulated pick
@@ -1515,7 +1524,7 @@ func (s *Server) labelRoutes() {
 	s.mux.HandleFunc("POST /api/label/saved/delete", s.handleLabelSavedDelete)
 	s.mux.HandleFunc("GET /api/label/plan/{id}", s.handleLabelPlan)
 	s.mux.HandleFunc("GET /api/label/albums/{id}/thumb/{itemId}", s.handleLabelThumb)
-	s.mux.HandleFunc("GET /label/visualize/{id}", s.handleLabelVisualize)
+	s.mux.HandleFunc("POST /api/label/albums/{id}/visualization", s.handleLabelVisualization)
 	s.mux.HandleFunc("POST /api/label/run/{id}", s.handleLabelRunStart)
 	s.mux.HandleFunc("GET /api/label/run/status", s.handleLabelRunStatus)
 	s.mux.HandleFunc("POST /api/label/run/stop", s.handleLabelRunStop)

@@ -1,8 +1,9 @@
 package webui
 
 // Seeing the plan before applying it: a thumbnail proxy for picked
-// photos, and a read-only visualization page that shows the album
-// as it would look with the labels applied.
+// photos, and a read-only visualization (a modal on the labelling
+// page) that shows the album as it would look with the labels
+// applied.
 //
 // The proxy exists because a Picker base URL needs an Authorization
 // header to download, which a plain <img> cannot send (the same
@@ -12,23 +13,25 @@ package webui
 // 502 and the pages degrade to filename placeholders — the plan
 // itself never depends on them.
 //
-// The visualization opens in a new tab from a plan ("View
-// visualization"). The URL carries only the album ID plus the
-// small browser-session bits (unchecked plan rows, edited label
-// texts) as query parameters; the picked set and the computed plan
-// stay in server memory, so nothing is cached to disk and the URL
-// stays short. Photos render newest-first (the order placement
+// The visualization opens as a modal from a plan ("View
+// visualization"); the old new-tab page is retired. The page posts
+// the small browser-session bits (unchecked plan rows, edited label
+// texts) in-page and gets the entry sequence back as JSON; the
+// picked set and computed plan stay in server memory, so nothing is
+// cached to disk. Photos render newest-first (the order placement
 // assumes), with label banners at their planned positions: front
 // labels at the top, the rest right after their anchor photo.
 // Unchecked rows show as ghost banners, so he can see what he is
 // leaving out; folders with no photos in the album have no banner.
-// There are no run controls — applying labels stays on the
-// labelling page.
+// Each entry carries whether it falls in the labelled range — the
+// photos in folders planned to label plus everything between the
+// first and last labelled folders — so the modal can filter to that
+// range (the default) or show the whole album. There are no run
+// controls — applying labels stays on the labelling page.
 
 import (
 	"encoding/json"
 	"fmt"
-	"html"
 	"io"
 	"log"
 	"net/http"
@@ -107,139 +110,203 @@ func (s *Server) handleLabelThumb(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// visualizeBanner is one label banner in the grid: the exact text
-// the run would write, or a ghost for a row unchecked in the plan.
-type visualizeBanner struct {
-	text     string
-	disabled bool
+// visualizeEntry is one cell of the modal grid: a photo or a label
+// banner, in display order. InRange marks the labelled range (see
+// the package comment); Labelled marks a photo in a folder planned
+// to label.
+type visualizeEntry struct {
+	Type       string `json:"type"` // "photo" or "banner"
+	ItemID     string `json:"itemId,omitempty"`
+	Filename   string `json:"filename,omitempty"`
+	FolderID   string `json:"folderId,omitempty"`
+	FolderName string `json:"folderName,omitempty"`
+	Text       string `json:"text,omitempty"`
+	Ghost      bool   `json:"ghost,omitempty"`
+	Labelled   bool   `json:"labelled,omitempty"`
+	InRange    bool   `json:"inRange"`
 }
 
-// handleLabelVisualize renders the read-only visualization for one
-// album's plan. Query parameters carry the page session's plan
-// state: unchecked=<folderId>,<folderId> and texts=<JSON object of
-// folderId -> edited text>. Both are optional; without them the
-// membership defaults show.
-func (s *Server) handleLabelVisualize(w http.ResponseWriter, r *http.Request) {
-	if s.label == nil || s.photos == nil {
-		http.Error(w, "labelling is not available on this server", http.StatusServiceUnavailable)
+type visualizeView struct {
+	Title           string           `json:"title"`
+	Entries         []visualizeEntry `json:"entries"`
+	PhotoCount      int              `json:"photoCount"`
+	RangePhotoCount int              `json:"rangePhotoCount"`
+	Enabled         int              `json:"enabled"`
+	Ghosts          int              `json:"ghosts"`
+	RangeAvailable  bool             `json:"rangeAvailable"`
+}
+
+type visualizeBanner struct {
+	entry       visualizeEntry
+	folderIndex int
+}
+
+// handleLabelVisualization returns the visualization entries for
+// one album's plan as JSON for the modal. The request body carries
+// the page session's plan state: texts (folderId -> edited text)
+// and unchecked (folder ids), the same shape as the run request.
+func (s *Server) handleLabelVisualization(w http.ResponseWriter, r *http.Request) {
+	if !s.requireLabel(w) {
 		return
 	}
-	unchecked := map[string]bool{}
-	for _, folderID := range strings.Split(r.URL.Query().Get("unchecked"), ",") {
-		if folderID != "" {
-			unchecked[folderID] = true
-		}
+	var req struct {
+		Texts     map[string]string `json:"texts"`
+		Unchecked []string          `json:"unchecked"`
 	}
-	texts := map[string]string{}
-	if raw := r.URL.Query().Get("texts"); raw != "" {
-		_ = json.Unmarshal([]byte(raw), &texts) // a bad value just means no edits
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+	}
+	unchecked := map[string]bool{}
+	for _, folderID := range req.Unchecked {
+		unchecked[folderID] = true
 	}
 
 	s.label.mu.Lock()
 	album, err := s.labelVisibleAlbumLocked(r.PathValue("id"))
-	var title string
-	var items []*photos.MediaItem
-	var preview []labelPlanItem
+	var view visualizeView
 	if err == nil {
-		title = album.title
-		items = append(items, album.items...)
-		preview, _, _ = s.labelPlanLocked(album, nil, nil)
+		view = s.visualizeViewLocked(album, req.Texts, unchecked)
 	}
 	s.label.mu.Unlock()
-
-	var b strings.Builder
-	b.WriteString("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n" +
-		"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n" +
-		"<title>Visualization</title>\n<link rel=\"stylesheet\" href=\"/label.css\">\n</head>\n<body>\n" +
-		"<div class=\"app-layout\">\n")
-	b.WriteString(s.stepNav("label"))
-	b.WriteString("\n<div class=\"app-main\">\n")
 	if err != nil {
-		fmt.Fprintf(&b, "<header><h1>Visualization</h1></header>\n<p class=\"hint\">That album is not in the labelling list (it may be hidden, or gone from the album list). Go back to the labelling tab and open the visualization from its plan.</p>\n")
-	} else if len(items) == 0 {
-		fmt.Fprintf(&b, "<header><h1>%s — visualization</h1></header>\n<p class=\"hint\">This album has no pick yet, so there is nothing to visualize. Pick its photos on the labelling page first.</p>\n",
-			html.EscapeString(title))
-	} else {
-		// Banners by position: front labels first (plan order),
-		// the rest keyed by their anchor photo's ID.
-		var front []visualizeBanner
-		afterAnchor := map[string][]visualizeBanner{}
-		enabled, ghosts := 0, 0
-		for _, item := range preview {
-			if !item.Labelable {
-				continue
-			}
-			text := item.Text
-			if edited := strings.TrimSpace(texts[item.FolderID]); edited != "" {
-				text = edited
-			}
-			banner := visualizeBanner{text: text, disabled: unchecked[item.FolderID]}
-			if banner.disabled {
-				ghosts++
-			} else {
-				enabled++
-			}
-			if item.Front {
-				front = append(front, banner)
-			} else {
-				afterAnchor[item.AnchorID] = append(afterAnchor[item.AnchorID], banner)
-			}
-		}
-		// Album order: newest first, matching the placement rules.
-		sort.SliceStable(items, func(i, j int) bool {
-			ti, ei := time.Parse(time.RFC3339, items[i].MediaMetadata.CreationTime)
-			tj, ej := time.Parse(time.RFC3339, items[j].MediaMetadata.CreationTime)
-			if ei == nil && ej == nil && !ti.Equal(tj) {
-				return ti.After(tj)
-			}
-			if items[i].MediaMetadata.CreationTime != items[j].MediaMetadata.CreationTime {
-				return items[i].MediaMetadata.CreationTime > items[j].MediaMetadata.CreationTime
-			}
-			return items[i].Filename < items[j].Filename
-		})
-
-		fmt.Fprintf(&b, "<header><h1>%s — visualization</h1></header>\n", html.EscapeString(title))
-		fmt.Fprintf(&b, "<p class=\"hint visualize-note\">Read-only preview of the %d picked photos, newest first, with the %d label%s the run would add%s. Nothing is applied from here.</p>\n",
-			len(items), enabled, plural(enabled), ghostNote(ghosts))
-		b.WriteString("<div class=\"visualize-grid\">\n")
-		for _, banner := range front {
-			writeVisualizeBanner(&b, banner)
-		}
-		for _, item := range items {
-			fmt.Fprintf(&b, "<figure class=\"visualize-photo\"><img loading=\"lazy\" src=\"/api/label/albums/%s/thumb/%s?w=400\" alt=\"%s\" onerror=\"this.parentElement.classList.add('thumb-missing')\"><figcaption>%s</figcaption></figure>\n",
-				html.EscapeString(album.id), html.EscapeString(item.ID),
-				html.EscapeString(item.Filename), html.EscapeString(item.Filename))
-			for _, banner := range afterAnchor[item.ID] {
-				writeVisualizeBanner(&b, banner)
-			}
-		}
-		b.WriteString("</div>\n")
-	}
-	b.WriteString("</div>\n</div>\n</body>\n</html>\n")
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write([]byte(b.String()))
-}
-
-func writeVisualizeBanner(b *strings.Builder, banner visualizeBanner) {
-	if banner.disabled {
-		fmt.Fprintf(b, "<div class=\"visualize-banner visualize-ghost\"><span class=\"visualize-banner-text\">%s</span> <span class=\"visualize-ghost-note\">not enabled for this run</span></div>\n",
-			html.EscapeString(banner.text))
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "that album is not in the labelling list (it may be hidden, or gone from the album list)"})
 		return
 	}
-	fmt.Fprintf(b, "<div class=\"visualize-banner\"><span class=\"visualize-banner-text\">%s</span></div>\n",
-		html.EscapeString(banner.text))
+	if view.PhotoCount == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "this album has no pick yet, so there is nothing to visualize — pick its photos first"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "view": view})
 }
 
-func plural(n int) string {
-	if n == 1 {
-		return ""
-	}
-	return "s"
-}
+func (s *Server) visualizeViewLocked(album *labelAlbumState, texts map[string]string, unchecked map[string]bool) visualizeView {
+	preview, _, _, folders, infos := s.labelPlanDataLocked(album, nil, nil)
+	items := append([]*photos.MediaItem{}, album.items...)
 
-func ghostNote(ghosts int) string {
-	if ghosts == 0 {
-		return ""
+	// Folder membership by item ID. A duplicate filename can match
+	// several folders; the photo counts as labelled if any enabled
+	// folder contains it.
+	folderIndexesByItem := map[string][]int{}
+	for i, info := range infos {
+		if i >= len(folders) {
+			break
+		}
+		for _, item := range info.MediaItems {
+			folderIndexesByItem[item.ID] = append(folderIndexesByItem[item.ID], i)
+		}
 	}
-	return fmt.Sprintf(" (%d more shown ghosted — not enabled for this run)", ghosts)
+	enabledFolder := map[int]bool{}
+	minEnabled, maxEnabled := -1, -1
+	for i, item := range preview {
+		if item.Labelable && !unchecked[item.FolderID] {
+			enabledFolder[i] = true
+			if minEnabled < 0 {
+				minEnabled = i
+			}
+			maxEnabled = i
+		}
+	}
+
+	// Album order: newest first, matching the placement rules.
+	sort.SliceStable(items, func(i, j int) bool {
+		ti, ei := time.Parse(time.RFC3339, items[i].MediaMetadata.CreationTime)
+		tj, ej := time.Parse(time.RFC3339, items[j].MediaMetadata.CreationTime)
+		if ei == nil && ej == nil && !ti.Equal(tj) {
+			return ti.After(tj)
+		}
+		if items[i].MediaMetadata.CreationTime != items[j].MediaMetadata.CreationTime {
+			return items[i].MediaMetadata.CreationTime > items[j].MediaMetadata.CreationTime
+		}
+		return items[i].Filename < items[j].Filename
+	})
+
+	// The labelled range in photo order: first to last photo in an
+	// enabled folder, inclusive — so photos from folders not being
+	// labelled between them are shown too.
+	first, last := -1, -1
+	labelled := make([]bool, len(items))
+	for idx, item := range items {
+		for _, folderIndex := range folderIndexesByItem[item.ID] {
+			if enabledFolder[folderIndex] {
+				labelled[idx] = true
+				break
+			}
+		}
+		if labelled[idx] {
+			if first < 0 {
+				first = idx
+			}
+			last = idx
+		}
+	}
+	rangeAvailable := first >= 0
+
+	// Banners by position: front labels first (plan order), the
+	// rest keyed by their anchor photo's ID.
+	var front []visualizeBanner
+	afterAnchor := map[string][]visualizeBanner{}
+	enabled, ghosts := 0, 0
+	for i, item := range preview {
+		if !item.Labelable {
+			continue
+		}
+		text := item.Text
+		if edited := strings.TrimSpace(texts[item.FolderID]); edited != "" {
+			text = edited
+		}
+		ghost := unchecked[item.FolderID]
+		if ghost {
+			ghosts++
+		} else {
+			enabled++
+		}
+		inRange := false
+		if !ghost {
+			// An enabled banner always shows in range mode, even
+			// when its anchor photo sits just outside the range.
+			inRange = rangeAvailable
+		} else if rangeAvailable && i >= minEnabled && i <= maxEnabled {
+			inRange = true
+		}
+		banner := visualizeBanner{
+			entry: visualizeEntry{
+				Type: "banner", FolderID: item.FolderID, FolderName: item.Text,
+				Text: text, Ghost: ghost, InRange: inRange,
+			},
+			folderIndex: i,
+		}
+		if item.Front {
+			front = append(front, banner)
+		} else {
+			afterAnchor[item.AnchorID] = append(afterAnchor[item.AnchorID], banner)
+		}
+	}
+
+	view := visualizeView{
+		Title: album.title, PhotoCount: len(items),
+		Enabled: enabled, Ghosts: ghosts, RangeAvailable: rangeAvailable,
+		Entries: []visualizeEntry{},
+	}
+	for _, banner := range front {
+		view.Entries = append(view.Entries, banner.entry)
+	}
+	for idx, item := range items {
+		entry := visualizeEntry{
+			Type: "photo", ItemID: item.ID, Filename: item.Filename,
+			Labelled: labelled[idx],
+			InRange:  rangeAvailable && idx >= first && idx <= last,
+		}
+		if indexes := folderIndexesByItem[item.ID]; len(indexes) > 0 && indexes[0] < len(folders) {
+			entry.FolderID = folders[indexes[0]].id
+			entry.FolderName = folders[indexes[0]].name
+		}
+		if entry.InRange {
+			view.RangePhotoCount++
+		}
+		view.Entries = append(view.Entries, entry)
+		for _, banner := range afterAnchor[item.ID] {
+			view.Entries = append(view.Entries, banner.entry)
+		}
+	}
+	return view
 }

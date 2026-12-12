@@ -43,6 +43,9 @@ let loadingAlbums = {}; // album ID -> true while its load is in flight
 let loadErrors = {}; // album ID -> last load error message
 let runPoller = null;
 let runView = null;
+let visualizeView = null; // last visualization fetched for the modal
+let visualizeAlbumId = null;
+let visualizeRangeOnly = true; // labelled-range filter, on by default
 
 const $ = (id) => document.getElementById(id);
 
@@ -407,25 +410,92 @@ async function removeSaved(savedId) {
 // with its checkbox unchecked and locked. Checkbox choices are
 // session state (planUnchecked); the server preview carries the
 // membership defaults and this overlays them.
-// The visualization opens in a new tab: the URL carries the album
-// ID plus this session's plan state (unchecked rows, edited
-// texts); the pick and plan stay in server memory.
-function visualizeURL(albumId) {
-  const unchecked = [];
+// The visualization is a modal on this page: the session plan
+// state (unchecked rows, edited texts) posts in-page and the entry
+// sequence comes back as JSON. The labelled-range filter is on by
+// default: only photos from the first to the last labelled folder
+// show (including unlabelled folders between them); unticking it
+// shows the whole album. Ghost banners show for unchecked rows
+// inside the shown range.
+function sessionPlanState(albumId) {
   const texts = {};
-  for (const key of Object.keys(planUnchecked)) {
-    const [a, folderId] = key.split("|");
-    if (a === albumId) unchecked.push(folderId);
-  }
   for (const [key, text] of Object.entries(labelTextEdits)) {
     const [a, folderId] = key.split("|");
     if (a === albumId) texts[folderId] = text;
   }
-  const params = new URLSearchParams();
-  if (unchecked.length) params.set("unchecked", unchecked.join(","));
-  if (Object.keys(texts).length) params.set("texts", JSON.stringify(texts));
-  const query = params.toString();
-  return `/label/visualize/${encodeURIComponent(albumId)}${query ? "?" + query : ""}`;
+  const unchecked = [];
+  for (const key of Object.keys(planUnchecked)) {
+    const [a, folderId] = key.split("|");
+    if (a === albumId) unchecked.push(folderId);
+  }
+  return { texts, unchecked };
+}
+
+async function openVisualization(albumId) {
+  visualizeAlbumId = albumId;
+  visualizeView = null;
+  visualizeRangeOnly = true;
+  const dlg = $("visualize-dialog");
+  $("visualize-title").textContent = "Visualization";
+  $("visualize-note").textContent = "Loading…";
+  $("visualize-grid").innerHTML = "";
+  const toggle = $("visualize-range-only");
+  toggle.checked = true;
+  toggle.disabled = false;
+  if (typeof dlg.showModal === "function") {
+    if (!dlg.open) dlg.showModal();
+  } else {
+    dlg.setAttribute("open", "");
+  }
+  const data = await postJSON(`/api/label/albums/${encodeURIComponent(albumId)}/visualization`, sessionPlanState(albumId));
+  if (visualizeAlbumId !== albumId) return; // closed or reopened meanwhile
+  if (!data.ok) {
+    $("visualize-note").textContent = data.error || "Could not load the visualization.";
+    return;
+  }
+  visualizeView = data.view;
+  renderVisualization();
+}
+
+function closeVisualization() {
+  const dlg = $("visualize-dialog");
+  if (typeof dlg.close === "function" && dlg.open) {
+    dlg.close();
+  } else {
+    dlg.removeAttribute("open");
+  }
+  visualizeAlbumId = null;
+  visualizeView = null;
+}
+
+function renderVisualization() {
+  if (!visualizeView) return;
+  const view = visualizeView;
+  $("visualize-title").textContent = `${view.title} — visualization`;
+  const toggle = $("visualize-range-only");
+  toggle.checked = visualizeRangeOnly && view.rangeAvailable;
+  toggle.disabled = !view.rangeAvailable;
+  const rangeOnly = visualizeRangeOnly && view.rangeAvailable;
+  const shown = rangeOnly ? view.rangePhotoCount : view.photoCount;
+  let note = rangeOnly
+    ? `Showing ${shown} of ${view.photoCount} picked photos (the labelled range), newest first, with ${view.enabled} label${view.enabled === 1 ? "" : "s"} the run would add`
+    : `Showing all ${view.photoCount} picked photos, newest first, with ${view.enabled} label${view.enabled === 1 ? "" : "s"} the run would add`;
+  if (view.ghosts) note += ` (${view.ghosts} more shown ghosted — not enabled for this run)`;
+  if (!view.rangeAvailable) note += ". No folders are enabled, so there is no labelled range to filter to";
+  note += ". Nothing is applied from here.";
+  $("visualize-note").textContent = note;
+  let html = "";
+  for (const entry of view.entries || []) {
+    if (rangeOnly && !entry.inRange) continue;
+    if (entry.type === "banner") {
+      html += entry.ghost
+        ? `<div class="visualize-banner visualize-ghost"><span class="visualize-banner-text">${esc(entry.text)}</span> <span class="visualize-ghost-note">not enabled for this run</span></div>`
+        : `<div class="visualize-banner"><span class="visualize-banner-text">${esc(entry.text)}</span></div>`;
+    } else {
+      html += `<figure class="visualize-photo"><img loading="lazy" src="/api/label/albums/${encodeURIComponent(visualizeAlbumId)}/thumb/${encodeURIComponent(entry.itemId)}?w=400" alt="${esc(entry.filename)}" onerror="this.parentElement.classList.add('thumb-missing')"><figcaption>${esc(entry.filename)}</figcaption></figure>`;
+    }
+  }
+  $("visualize-grid").innerHTML = html;
 }
 
 function renderPlans() {
@@ -472,7 +542,7 @@ function renderPlans() {
       html += `</ul>`;
       if (items.some((i) => i.labelable)) {
         html += `<div class="plan-actions"><button type="button" data-action="run-album" ${enabled.length === 0 || (runView && runView.running) ? "disabled" : ""}>Label ${enabled.length} folder${enabled.length === 1 ? "" : "s"} into ${esc(a.title)}</button>
-        <a class="visualize-link" href="${esc(visualizeURL(a.id))}" target="_blank" rel="noopener">View visualization</a></div>`;
+        <button type="button" data-action="visualize">View visualization</button></div>`;
       } else {
         html += `<p class="hint">Nothing to label: no folder has photos in this album.</p>`;
       }
@@ -631,6 +701,10 @@ document.addEventListener("click", async (e) => {
     await postJSON("/api/label/run/stop");
     return;
   }
+  if (action === "close-visualize") {
+    closeVisualization();
+    return;
+  }
   if (action === "close-saved-dialog") {
     closeSavedDialog();
     return;
@@ -700,6 +774,10 @@ document.addEventListener("click", async (e) => {
     openSavedDialog(albumId, album ? album.title : "");
     return;
   }
+  if (action === "visualize") {
+    await openVisualization(albumId);
+    return;
+  }
   if (action === "reset-label-text") {
     delete labelTextEdits[`${albumId}|${target.dataset.folder}`];
     delete labelTextDrafts[`${albumId}|${target.dataset.folder}`];
@@ -710,17 +788,7 @@ document.addEventListener("click", async (e) => {
     // The session's plan state for this album — edited label texts
     // and unchecked folders — travels with the run request; the
     // server applies it to this run only and stores none of it.
-    const texts = {};
-    for (const [key, text] of Object.entries(labelTextEdits)) {
-      const [editAlbum, folderId] = key.split("|");
-      if (editAlbum === albumId) texts[folderId] = text;
-    }
-    const unchecked = [];
-    for (const key of Object.keys(planUnchecked)) {
-      const [uncheckedAlbum, folderId] = key.split("|");
-      if (uncheckedAlbum === albumId) unchecked.push(folderId);
-    }
-    const data = await postJSON(`/api/label/run/${encodeURIComponent(albumId)}`, { texts, unchecked });
+    const data = await postJSON(`/api/label/run/${encodeURIComponent(albumId)}`, sessionPlanState(albumId));
     if (!data.ok) {
       showError(data.error || "Could not start the run.");
       return;
@@ -834,9 +902,21 @@ $("saved-action-dialog").addEventListener("click", (e) => {
 $("saved-action-dialog").addEventListener("close", () => {
   pendingSavedAction = null;
 });
+$("visualize-dialog").addEventListener("click", (e) => {
+  if (e.target === e.currentTarget) closeVisualization();
+});
+$("visualize-dialog").addEventListener("close", () => {
+  visualizeAlbumId = null;
+  visualizeView = null;
+});
+$("visualize-range-only").addEventListener("change", (e) => {
+  visualizeRangeOnly = e.target.checked;
+  renderVisualization();
+});
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if ($("saved-action-dialog").open) closeSavedActionDialog();
+  if ($("visualize-dialog").open) closeVisualization();
+  else if ($("saved-action-dialog").open) closeSavedActionDialog();
   else if ($("saved-dialog").open) closeSavedDialog();
 });
 
