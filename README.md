@@ -497,7 +497,9 @@ specific name — ready to use immediately, so it is not hidden
 (a stock name is hidden like stock; an exact duplicate title
 asks for confirmation first). At the bottom, **All albums (N)**
 lists every cached album in cache order with its photo count,
-hidden badge, and Open in Google Photos link.
+hidden badge, Open in Google Photos link, and a Hide/Unhide
+toggle (stock rows have it too) writing the same hidden state
+labelling reads, so the Label step reflects it immediately.
 When slots are missing, **Create missing albums (N)** creates
 exactly those, refreshes the cache and page from the API right
 away, and auto-hides the new albums so they stay out of labelling

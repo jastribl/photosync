@@ -52,6 +52,15 @@ function openAlbumLink(a) {
   return `<a class="album-open-link" href="${esc(albumPhotosURL(a))}" target="_blank" rel="noopener">Open in Google Photos ↗</a>`;
 }
 
+// Hide/Unhide toggle, consistent with labelling's Hide control:
+// writes the same ID+title hidden state in the shared album
+// cache, so labelling reflects it immediately.
+function hideToggleButton(a, title) {
+  return a.hidden
+    ? `<button type="button" data-action="toggle-hidden" data-id="${esc(a.id)}" data-hidden="false" title="Show ${esc(title)} on the Label step again">Unhide</button>`
+    : `<button type="button" data-action="toggle-hidden" data-id="${esc(a.id)}" data-hidden="true" title="Keep ${esc(title)} out of the Label step list until you unhide it">Hide</button>`;
+}
+
 // One slot row: the stock title, then present (with each holding
 // album's photo count, duplicates included, and a right-aligned
 // link to open it in Google Photos) or missing (no link — there
@@ -74,7 +83,7 @@ function slotRow(slot) {
     const hidden = a.hidden
       ? `<span class="badge">hidden</span>`
       : `<span class="badge badge-shown">shown in labelling</span>`;
-    return `<span class="slot-album ${count > 0 ? "not-empty" : ""}">${esc(countText)} ${hidden} ${openAlbumLink(a)}</span>`;
+    return `<span class="slot-album ${count > 0 ? "not-empty" : ""}">${esc(countText)} ${hidden} ${openAlbumLink(a)} ${hideToggleButton(a, slot.title)}</span>`;
   }).join("");
   const duplicate = (slot.albums || []).length > 1
     ? `<span class="slot-state duplicate-state">Duplicate — ${slot.albums.length} albums with this title</span>`
@@ -95,7 +104,7 @@ function albumRow(a) {
   const hidden = a.hidden ? `<span class="badge">hidden</span>` : "";
   return `<li class="slot">
     <span class="album-title">${esc(a.title)}</span>
-    <span class="album-meta"><span class="slot-album">${esc(countText)} ${hidden}</span> ${openAlbumLink(a)}</span>
+    <span class="album-meta"><span class="slot-album">${esc(countText)} ${hidden}</span> ${openAlbumLink(a)} ${hideToggleButton(a, a.title)}</span>
   </li>`;
 }
 
@@ -273,6 +282,34 @@ async function createNamed(event) {
   }
 }
 
+// Hide/Unhide toggle (stock rows and all-albums rows alike):
+// the server writes the shared cache and returns fresh state,
+// so badges here and labelling's list agree.
+async function toggleHidden(button) {
+  button.disabled = true;
+  try {
+    const data = await fetchJSON(`api/albums/${encodeURIComponent(button.dataset.id)}/hidden`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hidden: button.dataset.hidden === "true" }),
+    });
+    if (data.state) state = data.state;
+    if (!data.ok) {
+      showError(data.error || "Could not change the hidden albums.");
+    } else {
+      showError("");
+    }
+    render();
+  } catch (err) {
+    showError(`Could not reach the server: ${err.message}`);
+    button.disabled = false;
+  }
+}
+
+document.addEventListener("click", (event) => {
+  const button = event.target.closest('[data-action="toggle-hidden"]');
+  if (button) toggleHidden(button);
+});
 $("refresh").addEventListener("click", refresh);
 $("create-missing").addEventListener("click", createMissing);
 $("create-named-form").addEventListener("submit", createNamed);

@@ -386,6 +386,63 @@ func TestStateAllAlbums(t *testing.T) {
 	}
 }
 
+// Hide/Unhide toggle: flips the shared cache's ID+title hidden
+// state (the same store labelling reads), reflected in the
+// returned state's all-albums list and stock slots. Hiding an
+// unknown album errors; unhiding one is a no-op.
+func TestAlbumHiddenToggle(t *testing.T) {
+	client := &stubClient{albums: []*photos.Album{
+		{ID: "trip", Title: "Japan 2027", MediaItemsCount: "300"},
+		{ID: "s1", Title: "NewScriptAlbum1", MediaItemsCount: "0"},
+	}}
+	s := newTestServer(t, client)
+	hiddenOf := func(state map[string]any, id string) bool {
+		for _, raw := range state["albums"].([]any) {
+			album := raw.(map[string]any)
+			if album["id"] == id {
+				return album["hidden"] == true
+			}
+		}
+		t.Fatalf("album %s not in state %v", id, state["albums"])
+		return false
+	}
+	slotHidden := func(state map[string]any) bool {
+		slots := state["slots"].([]any)
+		albums := slots[0].(map[string]any)["albums"].([]any)
+		return albums[0].(map[string]any)["hidden"] == true
+	}
+
+	body := doJSONBody(t, s, "/api/albums/trip/hidden", `{"hidden":true}`)
+	if body["ok"] != true || !hiddenOf(stateOf(t, body), "trip") {
+		t.Errorf("hide trip = %v, want ok + hidden in state", body)
+	}
+	// The store itself carries it — labelling reads this list.
+	for _, entry := range s.store.Albums() {
+		if entry.ID == "trip" && !entry.Hidden {
+			t.Errorf("store entry = %+v, want hidden", entry)
+		}
+	}
+	body = doJSONBody(t, s, "/api/albums/trip/hidden", `{"hidden":false}`)
+	if body["ok"] != true || hiddenOf(stateOf(t, body), "trip") {
+		t.Errorf("unhide trip = %v, want ok + shown in state", body)
+	}
+	// Stock slot badge follows the same toggle.
+	body = doJSONBody(t, s, "/api/albums/s1/hidden", `{"hidden":true}`)
+	if body["ok"] != true || !slotHidden(stateOf(t, body)) || !hiddenOf(stateOf(t, body), "s1") {
+		t.Errorf("hide stock = %v, want hidden in slot and list", body)
+	}
+	// Unknown album: hide errors, unhide is a no-op (labelling
+	// semantics via albumcache.SetHidden).
+	body = doJSONBody(t, s, "/api/albums/nope/hidden", `{"hidden":true}`)
+	if body["ok"] != false {
+		t.Errorf("hide unknown = %v, want ok false", body)
+	}
+	body = doJSONBody(t, s, "/api/albums/nope/hidden", `{"hidden":false}`)
+	if body["ok"] != true {
+		t.Errorf("unhide unknown = %v, want ok true no-op", body)
+	}
+}
+
 // The page and assets serve with relative paths, and the
 // standalone rail links back to the app steps with this tool
 // current.

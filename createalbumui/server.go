@@ -158,6 +158,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/refresh", s.handleRefresh)
 	s.mux.HandleFunc("POST /api/create-missing", s.handleCreateMissing)
 	s.mux.HandleFunc("POST /api/create", s.handleCreateNamed)
+	s.mux.HandleFunc("POST /api/albums/{id}/hidden", s.handleAlbumHidden)
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -460,6 +461,33 @@ func (s *Server) handleCreateNamed(w http.ResponseWriter, r *http.Request) {
 		"warning": strings.Join(warnings, " "),
 		"state":   s.state(),
 	})
+}
+
+// handleAlbumHidden hides or unhides one album in the shared
+// album cache — the same ID+title hidden state labelling reads,
+// so toggling here is reflected there immediately (mounted, the
+// store is shared in-process) and in this page's stock badges.
+// Mirrors labelling's handler: hiding an album not in the list
+// errors; unhiding is a no-op for an album that is not hidden
+// (or no longer listed). Renaming an album in Google Photos
+// still unhides it on the next refresh — toggling is the
+// explicit action on the current ID+title.
+func (s *Server) handleAlbumHidden(w http.ResponseWriter, r *http.Request) {
+	if !s.ensureState(w) {
+		return
+	}
+	var req struct {
+		Hidden bool `json:"hidden"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, map[string]any{"ok": false, "error": "bad request"})
+		return
+	}
+	if err := s.store.SetHidden(r.PathValue("id"), req.Hidden); err != nil {
+		writeJSON(w, map[string]any{"ok": false, "error": err.Error(), "state": s.state()})
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "state": s.state()})
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
