@@ -1,13 +1,16 @@
-// Label albums: pick each album's photos in the Picker (that pick is
-// the album's known contents), see the plan — every folder a row
-// with a checkbox — and apply the labels. Unchecking a folder in
-// the plan leaves its label out of the run.
+// Label albums, in two phases. Setup: pick each album's photos in
+// the Picker (that pick is the album's known contents); picked
+// albums show a compact plan summary. Then Start labelling walks
+// through the picked albums one at a time — the full plan (every
+// folder a row with a checkbox; unchecking leaves its label out),
+// the run, per-row results — until every album is done or skipped.
+// There is no global run log: results land on the plan rows.
 //
 // The page polls the state every 3 s and re-renders only when it
 // changed, so a click is never interrupted by a re-render. A pick in
 // progress is polled separately (the Picker status endpoint drives
 // the fetch), and a run in progress is polled every 2 s for its
-// per-label results and log.
+// per-label results.
 
 let state = null;
 let lastStateKey = "";
@@ -49,6 +52,23 @@ let saveConfirmations = {}; // album ID -> confirmation text
 let saveConfirmationTimers = {}; // album ID -> timeout id
 let runPoller = null;
 let runView = null;
+// The walkthrough is page-session state, like the checkbox choices
+// and label edits: phase is "setup", "walk", or "summary";
+// walkQueue is the album IDs to walk, snapshotted at Start in
+// album-list order with completed albums excluded; walkResults
+// holds each walked album's outcome for the finish summary;
+// doneAlbums marks albums whose run completed this session (they
+// leave later walkthroughs — re-running would duplicate labels;
+// Clear on the album resets the mark); runFolderIds maps a run's
+// results back to plan rows (the enabled folders at run start, in
+// plan order). All forgotten on reload or root switch; the server
+// stores none of it.
+let phase = "setup";
+let walkQueue = [];
+let walkIndex = 0;
+let walkResults = {}; // album ID -> {added, skipped, failed, pending, stopped, skippedAlbum}
+let doneAlbums = {}; // album ID -> {added, skipped, failed}
+let runFolderIds = {}; // album ID -> [folderId] enabled at run start
 let visualizeView = null; // last visualization fetched for the modal
 let visualizeAlbumId = null;
 let visualizeRangeOnly = true; // labelled-range filter, on by default
@@ -111,6 +131,13 @@ async function loadState() {
       planKey = {};
       loadErrors = {};
       saveConfirmations = {};
+      phase = "setup";
+      walkQueue = [];
+      walkIndex = 0;
+      walkResults = {};
+      doneAlbums = {};
+      runFolderIds = {};
+      runView = null;
     }
     labelRoot = state.root;
     // Re-render only when something changed (the run is polled
@@ -122,6 +149,13 @@ async function loadState() {
       refreshPlans();
     }
     renderUsage();
+    // A run already in flight (page reloaded mid-run) keeps its
+    // progress polling; recordRunOutcome folds a finished run
+    // into the session's done marks either way.
+    if (state.run) {
+      recordRunOutcome(state.run);
+      if (state.run.running) startRunPoller();
+    }
     // The album list is served from cache and refreshed in the
     // background: poll again soon so the refreshed list appears
     // without waiting for the regular 3 s poll.
@@ -144,8 +178,7 @@ function renderUsage() {
 
 function render() {
   renderAlbums();
-  renderPlans();
-  renderRun();
+  renderWalkthrough();
   renderSavedDialog();
 }
 
@@ -162,6 +195,78 @@ function defaultSaveName(album) {
 // card removes the pick and the plan.
 function pickedAlbums() {
   return (state.albums || []).filter((a) => a.pickedCount > 0);
+}
+
+// Albums the next walkthrough would visit: picked, in album-list
+// order, minus the ones already labelled this session.
+function eligibleAlbums() {
+  return pickedAlbums().filter((a) => !doneAlbums[a.id]);
+}
+
+// The run the page should show for an album, if any: the polled
+// run view, or the one in the state (page reloaded mid-run).
+function currentRun() {
+  return runView || (state && state.run) || null;
+}
+
+function runForAlbum(albumId) {
+  const run = currentRun();
+  return run && run.albumId === albumId ? run : null;
+}
+
+// The progress/summary line for a run, pending included so he can
+// see how much is left.
+function runCountsLine(run) {
+  return `${run.added} added, ${run.skipped} skipped, ${run.failed} failed, ${run.pending} pending`;
+}
+
+// Fold a finished run into the session: the walkthrough outcome,
+// and the done mark when it completed (nothing left pending, not
+// stopped) — a completed album leaves later walkthroughs, since
+// re-running would duplicate its labels. Idempotent: polls and
+// state reads may report the same finished run repeatedly.
+function recordRunOutcome(run) {
+  if (!run || !run.done) return;
+  walkResults[run.albumId] = {
+    added: run.added, skipped: run.skipped, failed: run.failed,
+    pending: run.pending, stopped: !!run.stopped,
+  };
+  if (!run.stopped && run.pending === 0) {
+    doneAlbums[run.albumId] = { added: run.added, skipped: run.skipped, failed: run.failed };
+  }
+}
+
+// The compact plan summary on a picked album's setup card, in
+// place of the full plan rows: how many labels the walkthrough
+// would write, and how many folders have no photos in the album.
+function planSummary(a) {
+  if (!a.pickedCount) return "";
+  const run = runForAlbum(a.id);
+  if (run && run.running) {
+    return `<div class="album-plan-summary">Labelling… ${runCountsLine(run)}.</div>`;
+  }
+  const done = doneAlbums[a.id];
+  if (done) {
+    return `<div class="album-plan-summary album-done">✓ Labelled this session — ${done.added} added, ${done.skipped} skipped, ${done.failed} failed. Clear the pick to label it again.</div>`;
+  }
+  const partial = walkResults[a.id];
+  const partialNote = partial && partial.stopped
+    ? ` Stopped partway last time (${partial.added} added, ${partial.pending} pending) — re-running duplicates the labels that landed.`
+    : "";
+  const items = plans[a.id];
+  if (items === null || items === undefined) {
+    return `<div class="album-plan-summary">Loading the plan…${esc(partialNote)}</div>`;
+  }
+  if (items.length === 0) {
+    return `<div class="album-plan-summary">No date folders in this root dir yet.${esc(partialNote)}</div>`;
+  }
+  const enabled = items.filter((i) => i.labelable && !planUnchecked[`${a.id}|${i.folderId}`]).length;
+  const unticked = items.filter((i) => i.labelable && planUnchecked[`${a.id}|${i.folderId}`]).length;
+  const noPhotos = items.filter((i) => !i.labelable).length;
+  let text = `${enabled} label${enabled === 1 ? "" : "s"} ready`;
+  if (unticked) text += ` · ${unticked} unticked`;
+  text += ` · ${noPhotos} folder${noPhotos === 1 ? "" : "s"} with no photos in album`;
+  return `<div class="album-plan-summary">${esc(text + "." + partialNote)}</div>`;
 }
 
 // The album's Google Photos page: the API's productUrl from the
@@ -194,6 +299,10 @@ function renderHiddenAlbums(hidden, open) {
 
 function renderAlbums() {
   const el = $("albums");
+  // Setup is hidden during the walkthrough; its DOM is left as-is
+  // so returning restores it (hidden section open state included).
+  el.hidden = phase !== "setup";
+  if (phase !== "setup") return;
   const albums = state.albums || [];
   const hidden = state.hiddenAlbums || [];
   // Keep the hidden section open across re-renders once he opens it.
@@ -220,20 +329,20 @@ function renderAlbums() {
   }
   let html = `${albumsHeading}${warning}${notice}<ul class="album-list">`;
   for (const a of albums) {
-    const phase = a.pickPhase || "";
+    const pickPhase = a.pickPhase || "";
     let status = "";
-    if (phase === "done") {
+    if (pickPhase === "done") {
       status = `<span class="pick-done">${a.pickedCount} photo${a.pickedCount === 1 ? "" : "s"} picked</span>`;
       if (a.pickStale) status += ` <span class="stale">(${a.pickStale === "expired" ? "saved session expired — loaded from the stored pick" : "could not re-list the saved session — loaded from the stored pick"})</span>`;
       if (a.sessionExpired) status += ` <span class="stale">(session expired)</span>`;
-    } else if (phase === "fetching") {
+    } else if (pickPhase === "fetching") {
       status = `<span class="pick-waiting">Your pick is ready — fetching…</span>`;
-    } else if (phase === "waiting") {
+    } else if (pickPhase === "waiting") {
       status = `<span class="pick-waiting">Waiting for the pick…</span> <a href="${esc(a.pickerUri || "")}" target="_blank" rel="noopener">Open the Picker</a>`;
     } else {
       status = `<span class="pick-none">Not picked yet</span>`;
     }
-    const picking = phase === "waiting" || phase === "fetching";
+    const picking = pickPhase === "waiting" || pickPhase === "fetching";
     const loading = !!(a.loading || loadingAlbums[a.id]);
     const loadError = loadErrors[a.id]
       ? `<div class="album-load-error error-inline">${esc(loadErrors[a.id])}</div>`
@@ -245,6 +354,7 @@ function renderAlbums() {
       <div class="album-heading"><div class="album-title">${esc(a.title)}</div>${openAlbumLink(a)}</div>
       <div class="album-status">${status}</div>
       ${loadingLine}${loadError}
+      ${planSummary(a)}
       <div class="album-actions">
         <button type="button" data-action="pick-album" ${picking || loading ? "disabled" : ""}>${a.pickedCount ? "Re-pick the album" : "Pick the album"}</button>
         ${a.pickedCount ? `<button type="button" data-action="add-album" ${picking || loading ? "disabled" : ""}>Add more</button>` : ""}
@@ -256,7 +366,16 @@ function renderAlbums() {
       </div>
     </li>`;
   }
-  html += `</ul>${renderHiddenAlbums(hidden, hiddenOpen)}`;
+  html += "</ul>";
+  const eligible = eligibleAlbums();
+  const run = currentRun();
+  if (eligible.length > 0) {
+    html += `<div class="start-labelling"><button type="button" class="primary" data-action="start-labelling" ${run && run.running ? "disabled" : ""}>Start labelling (${eligible.length} album${eligible.length === 1 ? "" : "s"})</button>
+      <span class="hint">Walks through the picked albums one at a time, in list order.</span></div>`;
+  } else if (pickedAlbums().length > 0) {
+    html += `<p class="hint">Every picked album has been labelled this session. Clear a pick to label it again.</p>`;
+  }
+  html += renderHiddenAlbums(hidden, hiddenOpen);
   el.innerHTML = html;
 }
 
@@ -539,89 +658,145 @@ function renderVisualization() {
   $("visualize-grid").innerHTML = html;
 }
 
-function renderPlans() {
-  const el = $("plans");
-  const albums = pickedAlbums();
-  if (albums.length === 0) {
+// The walkthrough: one album at a time. The header shows progress
+// and the album; the body is that album's full plan — every folder
+// a row with a checkbox (no-photo rows greyed and locked), editable
+// label text, anchor hover preview, visualization — with per-row
+// run status once its run starts. Navigation: Back to setup (picks
+// and session state preserved), Skip album, Next album (after the
+// run finishes, stopped runs included). After the last album, a
+// summary of the walk.
+function currentWalkAlbum() {
+  const id = walkQueue[walkIndex];
+  return (state.albums || []).find((a) => a.id === id) || null;
+}
+
+function advanceWalk() {
+  walkIndex++;
+  if (walkIndex >= walkQueue.length) {
+    phase = "summary";
+  }
+  render();
+}
+
+function renderWalkthrough() {
+  const el = $("walkthrough");
+  if (phase === "setup") {
     el.innerHTML = "";
     return;
   }
-  let html = `<h2>Label plans</h2>`;
-  for (const a of albums) {
-    const items = plans[a.id];
-    html += `<div class="plan" data-album="${esc(a.id)}"><h3>${esc(a.title)}</h3>`;
-    if (items === null || items === undefined) {
-      html += `<p class="hint">Loading the plan…</p>`;
-    } else if (items.length === 0) {
-      html += `<p class="hint">No date folders in this root dir yet.</p>`;
-    } else {
-      const enabled = items.filter((i) => i.labelable && !planUnchecked[`${a.id}|${i.folderId}`]);
-      html += `<p class="hint plan-hint">Untick a folder to leave its label out of this album. Label text is editable per album — editing one album's label does not change another album's, or the local folder name. Empty text reverts to the folder name. Checkbox choices and edits last for this page session only; reloading forgets them.</p><ul class="plan-list">`;
-      for (const item of items) {
-        const key = `${a.id}|${item.folderId}`;
-        const edit = labelTextEdits[key];
-        const displayText = edit !== undefined ? edit : item.text;
-        if (!item.labelable) {
-          html += `<li class="plan-row plan-disabled"><input type="checkbox" disabled aria-label="Label ${esc(item.text)} into ${esc(a.title)} (no photos from this folder are in the album)"><span class="plan-text">${esc(item.text)}</span> <span class="plan-note">${esc(item.skipReason)}</span></li>`;
-          continue;
-        }
-        if (planUnchecked[key]) {
-          html += `<li class="plan-row plan-disabled"><input type="checkbox" data-action="toggle-plan-folder" data-folder="${esc(item.folderId)}" aria-label="Label ${esc(item.text)} into ${esc(a.title)}"><span class="plan-text">${esc(displayText)}</span>${edit !== undefined ? ` <span class="plan-edited" title="Edited for this album — the folder name is unchanged">edited</span>` : ""} <span class="plan-note">not enabled for this run</span></li>`;
-          continue;
-        }
-        // The server preview always carries the folder name; the
-        // session edit (if any) overlays it here.
-        const value = labelTextDrafts[key] !== undefined ? labelTextDrafts[key] : displayText;
-        const anchor = item.anchorId
-          ? `<span class="anchor-hover" tabindex="0" data-album="${esc(a.id)}" data-item="${esc(item.anchorId)}" data-name="${esc(item.anchor)}">${esc(item.anchor)}<span class="anchor-popup"><img alt=""><span class="anchor-popup-name">${esc(item.anchor)}</span></span></span>`
-          : esc(item.anchor);
-        const note = item.front
-          ? "at the front of the album"
-          : `after ${anchor}${item.fallbacks ? ` (${item.fallbacks} fallback${item.fallbacks === 1 ? "" : "s"} if that photo is missing)` : ""}`;
-        html += `<li class="plan-row"><input type="checkbox" data-action="toggle-plan-folder" data-folder="${esc(item.folderId)}" checked aria-label="Label ${esc(item.text)} into ${esc(a.title)}"><input type="text" class="plan-text-input" data-album="${esc(a.id)}" data-folder="${esc(item.folderId)}" value="${esc(value)}" aria-label="Label text for ${esc(item.folderId)} in ${esc(a.title)}">${edit !== undefined ? ` <span class="plan-edited" title="Edited for this album — the folder name is unchanged">edited</span> <button type="button" class="plan-reset" data-action="reset-label-text" data-folder="${esc(item.folderId)}" title="Reset to the folder name">Reset</button>` : ""} <span class="plan-note">${note}</span></li>`;
-      }
-      html += `</ul>`;
-      if (items.some((i) => i.labelable)) {
-        html += `<div class="plan-actions"><button type="button" data-action="run-album" ${enabled.length === 0 || (runView && runView.running) ? "disabled" : ""}>Label ${enabled.length} folder${enabled.length === 1 ? "" : "s"} into ${esc(a.title)}</button>
-        <button type="button" data-action="visualize">View visualization</button></div>`;
-      } else {
-        html += `<p class="hint">Nothing to label: no folder has photos in this album.</p>`;
+  if (phase === "summary") {
+    let html = `<div class="plan"><h2>Labelling done</h2><ul class="walk-summary">`;
+    for (const id of walkQueue) {
+      const a = (state.albums || []).find((x) => x.id === id);
+      const title = a ? a.title : id;
+      const r = walkResults[id];
+      let outcome;
+      if (!r) outcome = "not run";
+      else if (r.skippedAlbum) outcome = "skipped";
+      else if (r.stopped) outcome = `stopped — ${r.added} added, ${r.skipped} skipped, ${r.failed} failed, ${r.pending} pending`;
+      else outcome = `${r.added} added, ${r.skipped} skipped, ${r.failed} failed`;
+      html += `<li><span class="plan-text">${esc(title)}</span> <span class="plan-note">${esc(outcome)}</span></li>`;
+    }
+    html += `</ul><div class="plan-actions"><button type="button" class="primary" data-action="back-to-setup">Back to setup</button></div></div>`;
+    el.innerHTML = html;
+    return;
+  }
+  const a = currentWalkAlbum();
+  if (!a) {
+    // The album left the list mid-walk (hidden or gone): move on.
+    advanceWalk();
+    return;
+  }
+  const items = plans[a.id];
+  const run = runForAlbum(a.id);
+  const runStarted = !!runFolderIds[a.id];
+  const runFinished = !!(run && run.done);
+  // Results map back to rows through the enabled folders captured
+  // at run start, in plan order.
+  const resultByFolder = {};
+  if (run && runFolderIds[a.id]) {
+    runFolderIds[a.id].forEach((folderId, i) => {
+      if (run.results && run.results[i]) resultByFolder[folderId] = run.results[i];
+    });
+  }
+  let html = `<div class="plan" data-album="${esc(a.id)}">
+    <div class="walk-heading">
+      <span class="walk-progress">Album ${walkIndex + 1} of ${walkQueue.length}</span>
+      <h2>${esc(a.title)}</h2>
+      ${openAlbumLink(a)}
+    </div>`;
+  if (items === null || items === undefined) {
+    html += `<p class="hint">Loading the plan…</p>`;
+  } else if (items.length === 0) {
+    html += `<p class="hint">No date folders in this root dir yet.</p>`;
+  } else {
+    const enabled = items.filter((i) => i.labelable && !planUnchecked[`${a.id}|${i.folderId}`]);
+    html += `<p class="hint plan-hint">Untick a folder to leave its label out of this album. Label text is editable per album — editing one album's label does not change another album's, or the local folder name. Empty text reverts to the folder name. Checkbox choices and edits last for this page session only; reloading forgets them.</p><ul class="plan-list">`;
+    for (const item of items) {
+      html += planRow(a, item, resultByFolder[item.folderId], runStarted);
+    }
+    html += "</ul>";
+    if (run) {
+      if (run.running) {
+        html += `<p class="run-status">Labelling… ${runCountsLine(run)}.</p>
+          <div class="plan-actions"><button type="button" data-action="stop-run">Stop</button>
+          <span class="hint">Stop finishes the current label, then stops — the labels already added stay.</span></div>`;
+      } else if (run.done) {
+        html += `<p class="run-status">${run.stopped ? "Stopped" : "Done"} — ${runCountsLine(run)}.</p>`;
+        if (run.err) html += `<p class="error-inline">${esc(run.err)}</p>`;
       }
     }
-    html += "</div>";
+    if (items.some((i) => i.labelable)) {
+      html += `<div class="plan-actions">
+        <button type="button" class="primary" data-action="run-album" ${enabled.length === 0 || runStarted || (currentRun() && currentRun().running) ? "disabled" : ""}>Label ${enabled.length} folder${enabled.length === 1 ? "" : "s"} into ${esc(a.title)}</button>
+        <button type="button" data-action="visualize">View visualization</button>
+      </div>`;
+    } else {
+      html += `<p class="hint">Nothing to label: no folder has photos in this album.</p>`;
+    }
   }
+  html += `<div class="walk-nav">
+      <button type="button" data-action="back-to-setup">Back to setup</button>
+      <span class="walk-nav-right">
+        <button type="button" data-action="skip-album" ${run && run.running ? "disabled" : ""}>Skip album</button>
+        <button type="button" data-action="next-album" ${runFinished ? "" : "disabled"}>${walkIndex + 1 >= walkQueue.length ? "Finish" : "Next album"}</button>
+      </span>
+    </div>
+  </div>`;
   el.innerHTML = html;
 }
 
-function renderRun() {
-  const el = $("run");
-  const run = runView || (state && state.run);
-  if (!run) {
-    el.innerHTML = "";
-    return;
+// One plan row in the walkthrough. Once the album's run has
+// started the row locks (the run snapshotted the enabled set and
+// texts) and carries its result: added ✓, skipped, failed with
+// the error, or pending.
+function planRow(a, item, result, locked) {
+  const key = `${a.id}|${item.folderId}`;
+  const edit = labelTextEdits[key];
+  const displayText = edit !== undefined ? edit : item.text;
+  const editedMark = edit !== undefined
+    ? ` <span class="plan-edited" title="Edited for this album — the folder name is unchanged">edited</span>`
+    : "";
+  const statusChip = result
+    ? ` <span class="run-chip run-chip-${esc(result.status)}">${result.status === "added" ? "✓ added" : esc(result.status)}${result.note ? " — " + esc(result.note) : ""}</span>`
+    : "";
+  if (!item.labelable) {
+    return `<li class="plan-row plan-disabled"><input type="checkbox" disabled aria-label="Label ${esc(item.text)} into ${esc(a.title)} (no photos from this folder are in the album)"><span class="plan-text">${esc(item.text)}</span> <span class="plan-note">${esc(item.skipReason)}</span></li>`;
   }
-  let html = `<h2>Label run — ${esc(run.albumTitle)}</h2>`;
-  if (run.running) {
-    html += `<p class="run-status">Labelling… ${run.added} added, ${run.skipped} skipped, ${run.failed} failed.</p>
-      <button type="button" data-action="stop-run">Stop</button>
-      <p class="hint">Stop finishes the current label, then stops — the labels already added stay.</p>`;
-  } else if (run.done) {
-    html += `<p class="run-status">Done — ${run.added} added, ${run.skipped} skipped, ${run.failed} failed.</p>`;
-    if (run.err) html += `<p class="error-inline">${esc(run.err)}</p>`;
+  if (planUnchecked[key]) {
+    return `<li class="plan-row plan-disabled"><input type="checkbox" data-action="toggle-plan-folder" data-folder="${esc(item.folderId)}" ${locked ? "disabled" : ""} aria-label="Label ${esc(item.text)} into ${esc(a.title)}"><span class="plan-text">${esc(displayText)}</span>${editedMark} <span class="plan-note">not enabled for this run</span></li>`;
   }
-  if (run.results && run.results.length) {
-    html += `<ul class="run-list">`;
-    for (const r of run.results) {
-      html += `<li class="run-${r.status}"><span class="run-text">${esc(r.text)}</span> <span class="run-note">${esc(r.status)}${r.note ? " — " + esc(r.note) : ""}</span></li>`;
-    }
-    html += "</ul>";
-  }
-  if (run.log && run.log.length) {
-    html += `<pre class="run-log">${esc(run.log.join("\n"))}</pre>`;
-  }
-  el.innerHTML = html;
-  const log = el.querySelector(".run-log");
-  if (log) log.scrollTop = log.scrollHeight;
+  // The server preview always carries the folder name; the
+  // session edit (if any) overlays it here.
+  const value = labelTextDrafts[key] !== undefined ? labelTextDrafts[key] : displayText;
+  const anchor = item.anchorId
+    ? `<span class="anchor-hover" tabindex="0" data-album="${esc(a.id)}" data-item="${esc(item.anchorId)}" data-name="${esc(item.anchor)}">${esc(item.anchor)}<span class="anchor-popup"><img alt=""><span class="anchor-popup-name">${esc(item.anchor)}</span></span></span>`
+    : esc(item.anchor);
+  const note = item.front
+    ? "at the front of the album"
+    : `after ${anchor}${item.fallbacks ? ` (${item.fallbacks} fallback${item.fallbacks === 1 ? "" : "s"} if that photo is missing)` : ""}`;
+  return `<li class="plan-row"><input type="checkbox" data-action="toggle-plan-folder" data-folder="${esc(item.folderId)}" checked ${locked ? "disabled" : ""} aria-label="Label ${esc(item.text)} into ${esc(a.title)}"><input type="text" class="plan-text-input" data-album="${esc(a.id)}" data-folder="${esc(item.folderId)}" value="${esc(value)}" ${locked ? "disabled" : ""} aria-label="Label text for ${esc(item.folderId)} in ${esc(a.title)}">${editedMark}${edit !== undefined && !locked ? ` <button type="button" class="plan-reset" data-action="reset-label-text" data-folder="${esc(item.folderId)}" title="Reset to the folder name">Reset</button>` : ""} <span class="plan-note">${note}</span>${statusChip}</li>`;
 }
 
 async function refreshPlans() {
@@ -633,7 +808,7 @@ async function refreshPlans() {
     if (planKey[a.id] === key && plans[a.id] !== undefined) continue;
     planKey[a.id] = key;
     plans[a.id] = null;
-    renderPlans();
+    render();
     try {
       const res = await fetch(`/api/label/plan/${encodeURIComponent(a.id)}`);
       const data = await res.json();
@@ -646,7 +821,7 @@ async function refreshPlans() {
       plans[a.id] = [];
       showError("Could not load the plan: " + e.message);
     }
-    renderPlans();
+    render();
   }
   // Drop plans for albums whose pick was cleared (or hidden).
   for (const id of Object.keys(plans)) {
@@ -693,8 +868,8 @@ async function pollRunStatus() {
     const data = await res.json();
     if (!data.ok) return;
     runView = data.run;
-    renderRun();
-    renderPlans();
+    recordRunOutcome(runView);
+    render();
     if (!runView || !runView.running) {
       clearInterval(runPoller);
       runPoller = null;
@@ -742,6 +917,35 @@ document.addEventListener("click", async (e) => {
     await postJSON("/api/label/run/stop");
     return;
   }
+  if (action === "start-labelling") {
+    // Snapshot the queue in album-list order, completed albums
+    // excluded. A stopped album re-enters with its rows unlocked
+    // (its old run mapping is dropped) so it can be adjusted
+    // before re-running.
+    walkQueue = eligibleAlbums().map((a) => a.id);
+    walkIndex = 0;
+    for (const id of walkQueue) {
+      if (!doneAlbums[id]) delete runFolderIds[id];
+    }
+    phase = walkQueue.length ? "walk" : "setup";
+    render();
+    return;
+  }
+  if (action === "back-to-setup") {
+    phase = "setup";
+    render();
+    return;
+  }
+  if (action === "skip-album") {
+    const a = currentWalkAlbum();
+    if (a && !doneAlbums[a.id]) walkResults[a.id] = { skippedAlbum: true };
+    advanceWalk();
+    return;
+  }
+  if (action === "next-album") {
+    advanceWalk();
+    return;
+  }
   if (action === "close-visualize") {
     closeVisualization();
     return;
@@ -787,7 +991,15 @@ document.addEventListener("click", async (e) => {
 
   if (action === "clear-pick") {
     const data = await postJSON(`/api/label/albums/${encodeURIComponent(albumId)}/pick/clear`, {});
-    if (!data.ok) showError(data.error || "Could not clear the pick.");
+    if (!data.ok) {
+      showError(data.error || "Could not clear the pick.");
+    } else {
+      // Clearing resets the session's done mark: the album can be
+      // picked and labelled again.
+      delete doneAlbums[albumId];
+      delete walkResults[albumId];
+      delete runFolderIds[albumId];
+    }
     await loadState();
     return;
   }
@@ -822,15 +1034,21 @@ document.addEventListener("click", async (e) => {
   if (action === "reset-label-text") {
     delete labelTextEdits[`${albumId}|${target.dataset.folder}`];
     delete labelTextDrafts[`${albumId}|${target.dataset.folder}`];
-    renderPlans();
+    renderWalkthrough();
     return;
   }
   if (action === "run-album") {
     // The session's plan state for this album — edited label texts
     // and unchecked folders — travels with the run request; the
     // server applies it to this run only and stores none of it.
+    // The enabled folders are captured here so the run's results
+    // map back onto plan rows in order.
+    runFolderIds[albumId] = (plans[albumId] || [])
+      .filter((i) => i.labelable && !planUnchecked[`${albumId}|${i.folderId}`])
+      .map((i) => i.folderId);
     const data = await postJSON(`/api/label/run/${encodeURIComponent(albumId)}`, sessionPlanState(albumId));
     if (!data.ok) {
+      delete runFolderIds[albumId];
       showError(data.error || "Could not start the run.");
       return;
     }
@@ -884,7 +1102,7 @@ document.addEventListener("change", async (e) => {
     } else {
       planUnchecked[key] = true;
     }
-    renderPlans();
+    render();
     return;
   }
 });
@@ -905,7 +1123,7 @@ function commitLabelText(albumId, folderId, text) {
   } else {
     labelTextEdits[key] = trimmed;
   }
-  renderPlans();
+  render();
 }
 
 document.addEventListener("input", (e) => {

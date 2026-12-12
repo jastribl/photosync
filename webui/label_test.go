@@ -422,6 +422,12 @@ func TestLabelRunAddsLabels(t *testing.T) {
 	if run["added"].(float64) != 2 {
 		t.Errorf("added = %v, want 2", run["added"])
 	}
+	if run["pending"].(float64) != 0 {
+		t.Errorf("pending = %v, want 0 after a completed run", run["pending"])
+	}
+	if _, ok := run["log"]; ok {
+		t.Error("the run view should not carry the CLI-style log to the page")
+	}
 	if len(stub.enrichments) != 2 {
 		t.Fatalf("enrichments = %d, want 2", len(stub.enrichments))
 	}
@@ -466,6 +472,31 @@ func TestLabelRunStopsBetweenLabels(t *testing.T) {
 	}
 	if len(stub.enrichments) > 1 {
 		t.Errorf("after stop, at most one label should have been added, got %d", len(stub.enrichments))
+	}
+	// When the stop lands mid-run, the run reports itself stopped
+	// with the unwritten labels still pending for the progress
+	// line. (The run can also finish naturally before the stop
+	// POST lands; then there is nothing pending.)
+	if run["stopped"] == true && run["pending"].(float64) < 1 {
+		t.Errorf("stopped run pending = %v, want the unwritten label(s) counted", run["pending"])
+	}
+}
+
+// The run view counts pending results and carries the stopped
+// flag, for the walkthrough progress line.
+func TestLabelRunViewPendingAndStopped(t *testing.T) {
+	r := &labelRunState{
+		albumID: "album-1", done: true, stop: true, added: 1,
+		results: []labelRunResult{
+			{Text: "a", Status: "added"},
+			{Text: "b", Status: "pending"},
+			{Text: "c", Status: "pending"},
+		},
+	}
+	s := &Server{label: &labelState{run: r}}
+	view := s.labelRunViewLocked()
+	if view.Pending != 2 || !view.Stopped {
+		t.Errorf("pending/stopped = %d/%v, want 2/true", view.Pending, view.Stopped)
 	}
 }
 

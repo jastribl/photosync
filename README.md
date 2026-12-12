@@ -354,7 +354,11 @@ The flow, per album:
    Albums heading line, and each album card (hidden albums too)
    has an **Open in Google Photos ↗** link right-aligned on its
    heading line, opening the album in a new tab.
-2. Read the plan before writing anything: every folder is a row
+2. Picked albums show a compact summary ("N labels ready · M
+   folders with no photos in album"). When the picks are ready,
+   **Start labelling (N albums)** walks through them one at a
+   time, in album-list order. Each album's screen is its full
+   plan: every folder is a row
    with a checkbox. A folder with photos in the album starts
    checked; unticking it greys the row ("not enabled for this
    run") and leaves its label out, without shifting any other
@@ -379,9 +383,20 @@ The flow, per album:
    from folders not being labelled in between — and unticking it
    shows the whole album. The preview always shows exactly the
    text the run will write.
-3. Run it: one label at a time, in plan order, with per-label results
-   and the same log lines the CLI prints. Stop finishes the current
-   label, then stops — the labels already added stay.
+3. Run it: one label at a time, in plan order. The progress line
+   counts added / skipped / failed / pending, and each plan row
+   carries its own result (added ✓, skipped, or the error) —
+   there is no separate log. Stop finishes the current label,
+   then stops — the labels already added stay. **Next album**
+   moves on (also after a stopped run); **Skip album** leaves an
+   album for a later walkthrough; **Back to setup** returns to
+   the album list with picks and choices intact. After the last
+   album, a summary lists each album's outcome. An album whose
+   run completed is marked done in setup and left out of later
+   walkthroughs (re-running would duplicate its labels); **Clear**
+   on its card resets that. Walkthrough position and done marks
+   are page-session state like the checkbox choices — reloading
+   forgets them.
 
 The album list is cached in `cache/albums.json` (the full list,
 hidden and shown, in the API's order — which is preserved exactly,

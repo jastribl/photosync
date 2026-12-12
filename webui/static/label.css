@@ -110,6 +110,12 @@ button {
 }
 button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
 button:disabled { opacity: 0.5; cursor: default; }
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+button.primary:hover:not(:disabled) { background: var(--accent-hover); color: #fff; }
 input[type="text"], select {
   padding: 6px 8px;
   border: 1px solid var(--border);
@@ -279,28 +285,37 @@ button.danger:hover:not(:disabled) { color: var(--danger); border-color: var(--d
 .plan-disabled { color: var(--muted); }
 .plan-disabled .plan-text { color: var(--muted); font-weight: 400; }
 
-/* Run: per-label results, then the log. */
+/* Run progress line in the walkthrough (counts, pending
+   included); per-label results are chips on the plan rows. */
 .run-status { font-weight: 600; }
-.run-list { list-style: none; margin: 0 0 10px; padding: 0; font-size: 13px; }
-.run-list li { padding: 4px 0; border-bottom: 1px solid var(--border); }
-.run-list li:last-child { border-bottom: none; }
-.run-text { font-weight: 600; }
-.run-note { color: var(--muted); }
-.run-added .run-note { color: var(--ok); }
-.run-failed .run-note { color: var(--danger); }
-.run-log {
-  background: var(--bg);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 12px;
-  font-size: 12px;
-  line-height: 1.5;
-  max-height: 320px;
-  overflow-y: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.run-chip { font-size: 12px; font-weight: 600; }
+.run-chip-added { color: var(--ok); }
+.run-chip-failed { color: var(--danger); }
+.run-chip-skipped, .run-chip-pending { color: var(--muted); }
+
+/* Setup: compact plan summary on a picked album's card, and the
+   Start labelling block under the album list. */
+.album-plan-summary { margin: 2px 0 8px; font-size: 13px; color: var(--muted); }
+.album-plan-summary.album-done { color: var(--ok); font-weight: 600; }
+.start-labelling {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin: 14px 0 4px;
 }
+.start-labelling button { padding: 9px 18px; font-size: 14px; font-weight: 600; }
+
+/* Walkthrough header + navigation. */
+.walk-heading { display: flex; align-items: baseline; gap: 12px; margin-bottom: 6px; }
+.walk-heading h2 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+.walk-progress { color: var(--muted); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.walk-nav {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; margin-top: 14px; padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.walk-nav-right { display: flex; gap: 8px; }
+.walk-summary { list-style: none; margin: 0 0 10px; padding: 0; font-size: 14px; }
+.walk-summary li { padding: 5px 0; border-bottom: 1px solid var(--border); }
+.walk-summary li:last-child { border-bottom: none; }
 
 /* Left rail: the folder block on top (photosync app), then the
    steps as a vertical tab list; main content sits to the right.

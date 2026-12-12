@@ -816,17 +816,22 @@ func (s *Server) runLabels(run *labelRunState, albumID string, placements []labe
 	s.label.mu.Unlock()
 }
 
-// labelRunView is a run as the page sees it.
+// labelRunView is a run as the page sees it: per-label results
+// and the counts for the progress line, pending included so he
+// can see how much is left. The CLI-style log lines are recorded
+// server-side only — the page shows per-row status instead of a
+// log dump (Justin's call).
 type labelRunView struct {
 	AlbumID    string           `json:"albumId"`
 	AlbumTitle string           `json:"albumTitle"`
 	Running    bool             `json:"running"`
 	Done       bool             `json:"done"`
+	Stopped    bool             `json:"stopped,omitempty"`
 	Results    []labelRunResult `json:"results"`
-	Log        []string         `json:"log"`
 	Added      int              `json:"added"`
 	Skipped    int              `json:"skipped"`
 	Failed     int              `json:"failed"`
+	Pending    int              `json:"pending"`
 	Err        string           `json:"err,omitempty"`
 }
 
@@ -840,6 +845,7 @@ func (s *Server) labelRunViewLocked() *labelRunView {
 		AlbumTitle: r.albumTitle,
 		Running:    r.running,
 		Done:       r.done,
+		Stopped:    r.stop,
 		Added:      r.added,
 		Skipped:    r.skipped,
 		Failed:     r.failed,
@@ -847,8 +853,11 @@ func (s *Server) labelRunViewLocked() *labelRunView {
 	}
 	view.Results = make([]labelRunResult, len(r.results))
 	copy(view.Results, r.results)
-	view.Log = make([]string, len(r.log))
-	copy(view.Log, r.log)
+	for _, result := range r.results {
+		if result.Status == "pending" {
+			view.Pending++
+		}
+	}
 	return view
 }
 
