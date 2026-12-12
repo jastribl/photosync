@@ -36,6 +36,17 @@
 // therefore done here, not in the Picker — more picks accumulate, and
 // a date-range exclusion drops a range from the comparison without
 // re-picking.
+//
+// The frontend uses relative paths throughout (assets, api/ calls,
+// thumbnail URLs), so the same server works standalone at /
+// (cmd/findmissing, the manual backup) and mounted under a subpath
+// in the photosync app (/findmissing/, via http.StripPrefix). It
+// needs no root folder, so in the app it works before a folder is
+// chosen, and it is not a step in the sort/name/label flow. Saved
+// selections are the shared cache/saved-picker-sessions.json list,
+// same as the labelling page; running standalone and in-app at once
+// has the usual load-once caveat (each loads the list once, so a
+// save in one may not show in the other until it reloads).
 package findmissing
 
 import (
@@ -253,9 +264,9 @@ func thumbURL(item *photos.MediaItem) string {
 		return ""
 	}
 	if strings.HasPrefix(item.MimeType, "video/") {
-		return "/api/thumb?item=" + url.QueryEscape(item.ID) + "&w=400&h=300&no=1"
+		return "api/thumb?item=" + url.QueryEscape(item.ID) + "&w=400&h=300&no=1"
 	}
-	return "/api/thumb?item=" + url.QueryEscape(item.ID)
+	return "api/thumb?item=" + url.QueryEscape(item.ID)
 }
 
 // fullURL is the lightbox image for a picked photo: the same proxy at
@@ -264,7 +275,7 @@ func fullURL(item *photos.MediaItem) string {
 	if item.BaseURL == "" || strings.HasPrefix(item.MimeType, "video/") {
 		return ""
 	}
-	return "/api/thumb?item=" + url.QueryEscape(item.ID) + "&w=1600"
+	return "api/thumb?item=" + url.QueryEscape(item.ID) + "&w=1600"
 }
 
 // videoURL is the playable video for a picked video: the video proxy,
@@ -273,7 +284,7 @@ func videoURL(item *photos.MediaItem) string {
 	if item.BaseURL == "" || !strings.HasPrefix(item.MimeType, "video/") {
 		return ""
 	}
-	return "/api/video?item=" + url.QueryEscape(item.ID)
+	return "api/video?item=" + url.QueryEscape(item.ID)
 }
 
 func toItemJSON(item *photos.MediaItem) itemJSON {

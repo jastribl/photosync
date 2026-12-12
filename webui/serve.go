@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"syscall"
 
+	"github.com/jastribl/photosync/findmissing"
 	"github.com/jastribl/photosync/photos"
 	"github.com/jastribl/photosync/savedselections"
 	"github.com/jastribl/photosync/suggest"
@@ -53,13 +54,16 @@ func ServeLabel(cfg suggest.Config, photosClient PhotosClient, port int) error {
 // (8765 suggestnames, 8766 findmissing, 8767 labelui) so it can run
 // alongside them. cfg.RootDir may be empty: the app then starts on
 // the folder-choice screen. The last-used folder is remembered in
-// cache/ and offered there.
-func ServePhotosync(cfg suggest.Config, photosClient PhotosClient, port int) error {
+// cache/ and offered there. The album diff tool (findmissing) is
+// hosted in the same server under /findmissing/, sharing the
+// Photos client; it needs no folder and is not a step.
+func ServePhotosync(cfg suggest.Config, photosClient *photos.Client, port int) error {
 	s, err := NewServer(cfg)
 	if err != nil {
 		return err
 	}
 	s.photos = photosClient
+	s.mountFindmissing(findmissing.NewServer(photosClient).Handler())
 	s.label = newLabelState(savedselections.DefaultPath, DefaultAlbumCachePath, DefaultHiddenAlbumsPath, photos.DefaultUsagePath)
 	s.endToEnd = true
 	s.sort = newSortState()

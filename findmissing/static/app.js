@@ -94,7 +94,7 @@ function stopPolling(side) {
 }
 
 async function loadState() {
-  const res = await fetch('/api/state');
+  const res = await fetch('api/state');
   state = await res.json();
   render();
 }
@@ -685,7 +685,7 @@ async function startOver() {
   stopPolling('album');
   stopPolling('pictures');
   selected.clear();
-  const res = await fetch('/api/reset', { method: 'POST' });
+  const res = await fetch('api/reset', { method: 'POST' });
   if (!res.ok) {
     setStatus($('album-status'), 'Could not start over: ' + (await res.text()), false);
     return;
@@ -694,7 +694,7 @@ async function startOver() {
 }
 
 async function pollAlbum() {
-  const res = await fetch('/api/album/status');
+  const res = await fetch('api/album/status');
   if (!res.ok) return 'Could not check the Picker session: ' + (await res.text()) + ' Try picking the album again.';
   const data = await res.json();
   if (data.done) {
@@ -713,7 +713,7 @@ async function startPictures() {
   const tab = openPickerTab();
   $('pictures-start').disabled = true;
   $('pictures-add').disabled = true;
-  const res = await fetch('/api/pictures/start', { method: 'POST' });
+  const res = await fetch('api/pictures/start', { method: 'POST' });
   $('pictures-start').disabled = false;
   $('pictures-add').disabled = false;
   if (!res.ok) {
@@ -727,7 +727,7 @@ async function startPictures() {
 }
 
 async function pollPictures() {
-  const res = await fetch('/api/pictures/status');
+  const res = await fetch('api/pictures/status');
   if (!res.ok) return 'Could not check the Picker session: ' + (await res.text()) + ' Try picking the pictures again.';
   const data = await res.json();
   if (data.done) {
@@ -746,7 +746,7 @@ async function reselectPictures() {
   stopPolling('pictures');
   const tab = openPickerTab();
   $('pictures-reselect').disabled = true;
-  const res = await fetch('/api/pictures/reselect', { method: 'POST' });
+  const res = await fetch('api/pictures/reselect', { method: 'POST' });
   $('pictures-reselect').disabled = false;
   if (!res.ok) {
     if (tab) tab.close();
@@ -765,7 +765,7 @@ async function reselectPictures() {
 // line, which the next render would overwrite.
 async function saveSelection(side) {
   const input = side === 'album' ? $('album-save-name') : $('pictures-save-name');
-  const res = await fetch('/api/saved', {
+  const res = await fetch('api/saved', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: input.value.trim(), side }),
@@ -791,7 +791,7 @@ async function loadSaved(id, side) {
   renderSaved();
   let err = null;
   try {
-    const res = await fetch('/api/saved/load', {
+    const res = await fetch('api/saved/load', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, side }),
@@ -820,7 +820,7 @@ async function confirmRename(id) {
     renderSaved();
     return;
   }
-  const res = await fetch('/api/saved/rename', {
+  const res = await fetch('api/saved/rename', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id, name }),
@@ -838,7 +838,7 @@ async function confirmRename(id) {
 
 // deleteSaved removes a saved selection from the list.
 async function deleteSaved(id) {
-  const res = await fetch('/api/saved/delete', {
+  const res = await fetch('api/saved/delete', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id }),
@@ -886,7 +886,7 @@ function onExcludeChange() {
 }
 
 async function applyExclude() {
-  const res = await fetch('/api/pictures/exclude', {
+  const res = await fetch('api/pictures/exclude', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ from: $('exclude-from').value, to: $('exclude-to').value }),
@@ -899,7 +899,7 @@ async function applyExclude() {
 }
 
 async function clearExclude() {
-  await fetch('/api/pictures/exclude-clear', { method: 'POST' });
+  await fetch('api/pictures/exclude-clear', { method: 'POST' });
   loadState();
 }
 
@@ -963,8 +963,8 @@ function toggleSelectAll() {
   loadState();
 }
 
-$('album-start').addEventListener('click', () => startAlbum('/api/album/start', $('album-start')));
-$('album-add').addEventListener('click', () => startAlbum('/api/album/add', $('album-add')));
+$('album-start').addEventListener('click', () => startAlbum('api/album/start', $('album-start')));
+$('album-add').addEventListener('click', () => startAlbum('api/album/add', $('album-add')));
 $('pictures-start').addEventListener('click', startPictures);
 $('pictures-reselect').addEventListener('click', reselectPictures);
 $('pictures-add').addEventListener('click', startPictures);

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jastribl/photosync/findmissing"
 	"github.com/jastribl/photosync/photos"
 	"github.com/jastribl/photosync/suggest"
 	"github.com/jastribl/photosync/testutil"
@@ -35,6 +36,7 @@ func newPhotosyncTestServer(t *testing.T, root string) (*Server, *stubPhotosClie
 		filepath.Join(dir, "photos-usage.json"),
 	)
 	s.endToEnd = true
+	s.mountFindmissing(findmissing.NewServer(nil).Handler())
 	s.sort = newSortState()
 	s.lastFolderPath = filepath.Join(dir, "photosync-last-folder.txt")
 	return s, stub
@@ -375,8 +377,15 @@ func TestStepNavOnPages(t *testing.T) {
 		}
 	}
 
+	// The rail links the album diff tool in a new tab — not a
+	// step, so no number and no aria-current.
+	_, _, body = getPage(t, s, "/label")
+	if !strings.Contains(body, `<a class="rail-diff" href="/findmissing/" target="_blank"`) {
+		t.Error("rail should link the album diff tool in a new tab")
+	}
+
 	// The backup tools keep their old chrome: no sort step, naming
-	// at /, no root display.
+	// at /, no root display, no diff link.
 	backup := newTestServer(t, root, suggest.NewStubClient())
 	status, _, body := getPage(t, backup, "/")
 	if status != http.StatusOK || strings.Contains(body, "1 · Sort") {
@@ -385,8 +394,37 @@ func TestStepNavOnPages(t *testing.T) {
 	if !strings.Contains(body, "Label albums") {
 		t.Error("backup naming page lost its label link")
 	}
+	if strings.Contains(body, "rail-diff") {
+		t.Error("backup naming page should not link the diff tool")
+	}
 	status, _, _ = getPage(t, backup, "/sort")
 	if status != http.StatusServiceUnavailable {
 		t.Errorf("backup /sort = %d, want 503", status)
+	}
+}
+
+// The album diff tool is hosted in the app under /findmissing/:
+// page, assets, and API serve under the subpath (relative paths
+// inside the tool), the bare path redirects to the trailing-slash
+// form, and it works before a folder is chosen.
+func TestFindmissingMountedInApp(t *testing.T) {
+	s, _ := newPhotosyncTestServer(t, "")
+
+	status, location, _ := getPage(t, s, "/findmissing")
+	if status != http.StatusFound || location != "/findmissing/" {
+		t.Errorf("GET /findmissing = %d -> %q, want redirect to /findmissing/", status, location)
+	}
+	status, _, body := getPage(t, s, "/findmissing/")
+	if status != http.StatusOK || !strings.Contains(body, `src="app.js"`) || !strings.Contains(body, `href="style.css"`) {
+		t.Errorf("GET /findmissing/ = %d, want the diff page with relative assets", status)
+	}
+	for _, path := range []string{"/findmissing/app.js", "/findmissing/style.css", "/findmissing/api/state"} {
+		if status, _, _ := getPage(t, s, path); status != http.StatusOK {
+			t.Errorf("GET %s = %d, want 200", path, status)
+		}
+	}
+	// The naming API still owns /api/state at the top level.
+	if status, _, _ := getPage(t, s, "/api/state"); status != http.StatusOK {
+		t.Errorf("GET /api/state = %d, want 200 (naming)", status)
 	}
 }

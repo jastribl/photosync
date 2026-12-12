@@ -131,6 +131,26 @@ type Server struct {
 	sort           *sortState
 	lastFolderPath string
 	chooseFolder   func() (string, error)
+	// diff is the album diff tool (findmissing) mounted under
+	// /findmissing/ in the photosync app. It is not a step: no
+	// number, no gating on folder or step state. Nil in the
+	// backup tools.
+	diff http.Handler
+}
+
+// mountFindmissing hosts the album diff tool under /findmissing/,
+// sharing the app's Photos client (and the shared saved-selections
+// list). The bare /findmissing redirects to the trailing-slash
+// form so the tool's relative asset/API paths resolve inside the
+// subpath.
+func (s *Server) mountFindmissing(handler http.Handler) {
+	s.diff = handler
+	stripped := http.StripPrefix("/findmissing", handler)
+	s.mux.Handle("GET /findmissing/", stripped)
+	s.mux.Handle("POST /findmissing/", stripped)
+	s.mux.HandleFunc("GET /findmissing", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/findmissing/", http.StatusFound)
+	})
 }
 
 type folderState struct {
@@ -538,7 +558,13 @@ func (s *Server) stepNav(current string) string {
 			fmt.Fprintf(&b, `<a class="step" href="%s">%s</a>`, step.href, step.label)
 		}
 	}
-	b.WriteString(`</nav></div>`)
+	b.WriteString(`</nav>`)
+	if s.endToEnd {
+		// Not a step: the diff tool opens in a new tab and works
+		// regardless of folder/step state.
+		b.WriteString(`<div class="rail-tools"><a class="rail-diff" href="/findmissing/" target="_blank" rel="noopener">Album diff ↗</a></div>`)
+	}
+	b.WriteString(`</div>`)
 	return b.String()
 }
 

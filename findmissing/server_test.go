@@ -16,10 +16,10 @@ func TestThumbURL(t *testing.T) {
 		BaseURL:  "https://example.com/photo",
 		MimeType: "image/jpeg",
 	}
-	if got := thumbURL(photo); got != "/api/thumb?item=picker-id-1" {
+	if got := thumbURL(photo); got != "api/thumb?item=picker-id-1" {
 		t.Errorf("photo thumb should be the proxy URL, got %q", got)
 	}
-	if got := fullURL(photo); got != "/api/thumb?item=picker-id-1&w=1600" {
+	if got := fullURL(photo); got != "api/thumb?item=picker-id-1&w=1600" {
 		t.Errorf("photo lightbox image should be the wider proxy URL, got %q", got)
 	}
 
@@ -28,13 +28,13 @@ func TestThumbURL(t *testing.T) {
 		BaseURL:  "https://example.com/video",
 		MimeType: "video/mp4",
 	}
-	if got := thumbURL(video); got != "/api/thumb?item=picker-id-2&w=400&h=300&no=1" {
+	if got := thumbURL(video); got != "api/thumb?item=picker-id-2&w=400&h=300&no=1" {
 		t.Errorf("video thumb should be the frame proxy URL, got %q", got)
 	}
 	if got := fullURL(video); got != "" {
 		t.Errorf("video should have no lightbox image, got %q", got)
 	}
-	if got := videoURL(video); got != "/api/video?item=picker-id-2" {
+	if got := videoURL(video); got != "api/video?item=picker-id-2" {
 		t.Errorf("video should have a video proxy URL, got %q", got)
 	}
 	if got := videoURL(photo); got != "" {

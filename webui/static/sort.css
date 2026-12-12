@@ -70,6 +70,10 @@ header p { margin: 0; color: var(--muted); font-size: 13px; }
   color: var(--text); font-weight: 600; background: var(--accent-soft);
   box-shadow: inset 3px 0 0 var(--accent);
 }
+
+.rail-tools { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); }
+.rail-diff { display: block; padding: 7px 10px; border-radius: 8px; color: var(--accent); text-decoration: none; }
+.rail-diff:hover { background: var(--accent-soft); }
 @media (max-width: 760px) {
   .app-layout { flex-direction: column; }
   .rail {
