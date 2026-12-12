@@ -41,7 +41,7 @@ func (c *stubClient) set(albums []*photos.Album, err error) {
 func newTestStore(t *testing.T, client Client) *Store {
 	t.Helper()
 	dir := t.TempDir()
-	return NewStore(client, filepath.Join(dir, "albums.json"), filepath.Join(dir, "hidden-albums.json"))
+	return NewStore(client, filepath.Join(dir, "albums.json"))
 }
 
 func waitRefreshing(t *testing.T, s *Store) {
@@ -74,7 +74,7 @@ func TestStoreEnsureLoaded(t *testing.T) {
 	// A fresh store over the same file serves the cache even with
 	// the API down, and warns instead of erroring.
 	client.set(nil, errors.New("api down"))
-	s2 := NewStore(client, s.Path(), s.HiddenPath())
+	s2 := NewStore(client, s.Path())
 	if err := s2.EnsureLoaded(); err != nil {
 		t.Fatalf("cached load with API down: %v", err)
 	}
@@ -116,7 +116,7 @@ func TestStoreMarkHidden(t *testing.T) {
 		}
 	}
 	// Persisted: a fresh store over the file sees the flags.
-	s2 := NewStore(client, s.Path(), s.HiddenPath())
+	s2 := NewStore(client, s.Path())
 	if err := s2.EnsureLoaded(); err != nil {
 		t.Fatal(err)
 	}

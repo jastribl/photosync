@@ -213,7 +213,7 @@ func newLabelTestServer(t *testing.T) (*Server, *stubPhotosClient) {
 	dir := t.TempDir()
 	s.label = newLabelState(
 		filepath.Join(dir, "saved-picker-sessions.json"),
-		albumcache.NewStore(stub, filepath.Join(dir, "albums.json"), filepath.Join(dir, "hidden-albums.json")),
+		albumcache.NewStore(stub, filepath.Join(dir, "albums.json")),
 		filepath.Join(dir, "photos-usage.json"),
 	)
 	return s, stub

@@ -99,7 +99,7 @@ type Server struct {
 // step's store so both pages share one in-memory album list.
 func NewServer(client Client, store *albumcache.Store) *Server {
 	if store == nil {
-		store = albumcache.NewStore(client, albumcache.DefaultPath, albumcache.DefaultHiddenPath)
+		store = albumcache.NewStore(client, albumcache.DefaultPath)
 	}
 	s := &Server{client: client, store: store, mux: http.NewServeMux(), prefsPath: preferences.DefaultPath}
 	s.routes()

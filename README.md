@@ -405,9 +405,7 @@ Photos `productUrl` for the open link, filled in on refresh): the page serves th
 refreshes it from the API in the background, so new albums appear
 (shown by default), albums that are gone drop out (with a note if
 one was in use), and titles/counts update. The first run fetches
-synchronously and builds the cache, absorbing the old
-`cache/hidden-albums.json` hidden flags (that file is renamed to
-`hidden-albums.json.migrated`); a corrupt cache is rebuilt from the
+synchronously and builds the cache; a corrupt cache is rebuilt from the
 API with the corrupt file kept aside as `albums.json.corrupt`.
 
 Albums you don't label into can be hidden: **Hide** on an album keeps

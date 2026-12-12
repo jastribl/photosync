@@ -106,7 +106,7 @@ func TestHideAlbumExcludesAndUnhideRestoresPick(t *testing.T) {
 		albums:         []*photos.Album{{ID: "album-1", Title: "Trip A"}, {ID: "album-2", Title: "Trip B"}},
 		missingAnchors: map[string]bool{},
 	}
-	s2.label = newLabelState(s.label.savedPath, albumcache.NewStore(s2.photos, s.label.store.Path(), s.label.store.HiddenPath()), s.label.usagePath)
+	s2.label = newLabelState(s.label.savedPath, albumcache.NewStore(s2.photos, s.label.store.Path()), s.label.usagePath)
 	if albums := labelAlbums(t, s2); len(albums) != 1 || albums[0].(map[string]any)["id"] != "album-2" {
 		t.Fatalf("visible albums on a fresh server = %v, want only album-2", albums)
 	}
@@ -197,57 +197,6 @@ func TestAlbumCacheServesCacheAndRefreshReconciles(t *testing.T) {
 		cache.Albums[1].ID != "album-1" || cache.Albums[1].MediaItemsCount != "4" ||
 		cache.Albums[2].ID != "album-3" || cache.Albums[2].Hidden {
 		t.Errorf("cache entries after refresh = %+v, want API order with hidden/counts reconciled", cache.Albums)
-	}
-}
-
-// First build with no album cache absorbs the old hidden-albums
-// file: its flags migrate in, albums it names that the API no
-// longer returns are dropped, and the file is renamed aside.
-func TestAlbumCacheFirstRunMigratesHiddenAlbums(t *testing.T) {
-	s, _ := newLabelTestServer(t)
-	stored := `{"albums":[{"id":"album-2","title":"Trip B"},{"id":"gone","title":"Old Trip"}]}`
-	if err := os.WriteFile(s.label.store.HiddenPath(), []byte(stored), 0644); err != nil {
-		t.Fatal(err)
-	}
-	albums := labelAlbums(t, s)
-	if len(albums) != 1 || albums[0].(map[string]any)["id"] != "album-1" {
-		t.Fatalf("visible albums after migration = %v, want only album-1", albums)
-	}
-	hidden := hiddenAlbumsFromState(t, s)
-	if len(hidden) != 1 || hidden[0].(map[string]any)["id"] != "album-2" {
-		t.Fatalf("hidden after migration = %v, want only album-2 (the gone entry drops)", hidden)
-	}
-	if entry := cachedEntry(t, s, "album-2"); !entry.Hidden {
-		t.Errorf("migrated cache entry = %+v, want hidden", entry)
-	}
-	if _, err := os.Stat(s.label.store.HiddenPath()); !os.IsNotExist(err) {
-		t.Errorf("the old hidden file should be renamed aside, stat err = %v", err)
-	}
-	data, err := os.ReadFile(s.label.store.HiddenPath() + ".migrated")
-	if err != nil || string(data) != stored {
-		t.Errorf("migrated file = %q, err %v, want the original contents preserved", data, err)
-	}
-}
-
-// A corrupt old hidden file cannot migrate: every album shows, the
-// page warns, and the file is left exactly as it was.
-func TestAlbumCacheCorruptHiddenFileLeftAlone(t *testing.T) {
-	s, _ := newLabelTestServer(t)
-	corrupt := []byte("{not json")
-	if err := os.WriteFile(s.label.store.HiddenPath(), corrupt, 0644); err != nil {
-		t.Fatal(err)
-	}
-	state := getLabelState(t, s)
-	if albums := state["albums"].([]any); len(albums) != 2 {
-		t.Fatalf("albums with a corrupt hidden file = %v, want both shown", albums)
-	}
-	if warning, _ := state["albumsWarning"].(string); !strings.Contains(warning, "hidden albums file") ||
-		!strings.Contains(warning, "corrupt") {
-		t.Errorf("albumsWarning = %q, want the corrupt hidden file named", warning)
-	}
-	data, err := os.ReadFile(s.label.store.HiddenPath())
-	if err != nil || string(data) != string(corrupt) {
-		t.Errorf("the corrupt hidden file must be left untouched, got %q, err %v", data, err)
 	}
 }
 
@@ -390,30 +339,6 @@ func TestHiddenAlbumRenameUnhidesOnRefresh(t *testing.T) {
 	}
 	if entry := cachedEntry(t, s, "album-1"); entry.Hidden {
 		t.Errorf("cache entry after renaming back = %+v, want still shown", entry)
-	}
-}
-
-// The pair rule applies to the old hidden-albums file too: a flag
-// stored under a temp title does not migrate onto an album that has
-// since been renamed.
-func TestAlbumCacheMigrationHiddenTitleMismatchStaysShown(t *testing.T) {
-	s, _ := newLabelTestServer(t)
-	// album-2 was hidden as a temp album; the API now calls it
-	// "Trip B" (the stub's list), so it was renamed before the
-	// migration ever ran and stays shown.
-	stored := `{"albums":[{"id":"album-2","title":"NewScriptAlbumTest2"}]}`
-	if err := os.WriteFile(s.label.store.HiddenPath(), []byte(stored), 0644); err != nil {
-		t.Fatal(err)
-	}
-	albums := labelAlbums(t, s)
-	if len(albums) != 2 {
-		t.Fatalf("visible albums after migration = %v, want both shown (renamed temp album unhidden)", albums)
-	}
-	if hidden := hiddenAlbumsFromState(t, s); len(hidden) != 0 {
-		t.Errorf("hidden after migration = %v, want none", hidden)
-	}
-	if entry := cachedEntry(t, s, "album-2"); entry.Hidden {
-		t.Errorf("migrated cache entry = %+v, want shown", entry)
 	}
 }
 

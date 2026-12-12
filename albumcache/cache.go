@@ -6,8 +6,7 @@
 // slow enough to notice on every page load, so pages serve this
 // cache immediately and refresh it from the API in the background
 // (see Store). The cache is account-level, not per root dir or per
-// tool: photosync, labelui, and the create-album tool all share it,
-// like the hidden-album list it absorbed.
+// tool: photosync, labelui, and the create-album tool all share it.
 package albumcache
 
 import (
@@ -24,14 +23,6 @@ import (
 // DefaultPath is where the cached album list lives:
 // cache/albums.json, next to the other local caches.
 const DefaultPath = "cache/albums.json"
-
-// DefaultHiddenPath is the old hidden-album list
-// (cache/hidden-albums.json). It is only read once, to migrate the
-// hidden flags into the album cache the first time that cache is
-// built; after a successful migration the file is renamed to
-// hidden-albums.json.migrated, so it is preserved but never read
-// again.
-const DefaultHiddenPath = "cache/hidden-albums.json"
 
 // Album is one album in the cache: what the API last said (title,
 // media count) plus whether he hid it. Hidden is keyed by the
@@ -180,49 +171,4 @@ func Reconcile(old []Album, apiAlbums []*photos.Album) (entries, removed []Album
 		entries = []Album{}
 	}
 	return entries, removed
-}
-
-// HiddenAlbum / HiddenFile are the old cache/hidden-albums.json
-// format, kept only so its hidden flags can be migrated into the
-// album cache on first build. Nothing writes this file anymore.
-type HiddenAlbum struct {
-	ID    string `json:"id"`
-	Title string `json:"title,omitempty"`
-}
-
-type HiddenFile struct {
-	Albums []HiddenAlbum `json:"albums"`
-}
-
-// LoadHidden reads the old hidden-album file for migration. A
-// missing file means nothing was hidden. A file that exists but
-// cannot be read or parsed is an error: the caller warns and
-// leaves the file exactly as it is. Duplicate IDs are collapsed;
-// an entry with no ID is corrupt, since the ID is the key.
-func LoadHidden(path string) (HiddenFile, error) {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return HiddenFile{Albums: []HiddenAlbum{}}, nil
-	}
-	if err != nil {
-		return HiddenFile{}, err
-	}
-	var hidden HiddenFile
-	if err := json.Unmarshal(data, &hidden); err != nil {
-		return HiddenFile{}, err
-	}
-	seen := map[string]bool{}
-	albums := make([]HiddenAlbum, 0, len(hidden.Albums))
-	for _, album := range hidden.Albums {
-		if strings.TrimSpace(album.ID) == "" {
-			return HiddenFile{}, fmt.Errorf("hidden album entry with no id")
-		}
-		if seen[album.ID] {
-			continue
-		}
-		seen[album.ID] = true
-		albums = append(albums, album)
-	}
-	hidden.Albums = albums
-	return hidden, nil
 }

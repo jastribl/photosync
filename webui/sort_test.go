@@ -33,7 +33,7 @@ func newPhotosyncTestServer(t *testing.T, root string) (*Server, *stubPhotosClie
 	dir := t.TempDir()
 	s.label = newLabelState(
 		filepath.Join(dir, "saved-picker-sessions.json"),
-		albumcache.NewStore(stub, filepath.Join(dir, "albums.json"), filepath.Join(dir, "hidden-albums.json")),
+		albumcache.NewStore(stub, filepath.Join(dir, "albums.json")),
 		filepath.Join(dir, "photos-usage.json"),
 	)
 	s.endToEnd = true
@@ -554,7 +554,7 @@ func TestRailLowStockWarning(t *testing.T) {
 	}
 	// Unknown count (cache never loaded, no client to load from):
 	// no warning.
-	s.label.store = albumcache.NewStore(nil, filepath.Join(t.TempDir(), "albums.json"), filepath.Join(t.TempDir(), "hidden.json"))
+	s.label.store = albumcache.NewStore(nil, filepath.Join(t.TempDir(), "albums.json"))
 	_, _, body := getPage(t, s, "/sort")
 	if strings.Contains(body, "rail-stock-warning") {
 		t.Error("unknown stock count should not warn")

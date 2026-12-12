@@ -62,7 +62,7 @@ func (c *stubClient) setListErr(err error) {
 func newTestServer(t *testing.T, client *stubClient) *Server {
 	t.Helper()
 	dir := t.TempDir()
-	store := albumcache.NewStore(client, filepath.Join(dir, "albums.json"), filepath.Join(dir, "hidden-albums.json"))
+	store := albumcache.NewStore(client, filepath.Join(dir, "albums.json"))
 	s := NewServer(client, store)
 	s.SetPreferencesPath(filepath.Join(dir, "preferences.json"))
 	return s

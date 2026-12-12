@@ -40,9 +40,8 @@ const RefreshStaleAfter = 5 * time.Minute
 // the API stopped returning since the last drain, so the consumer
 // can rebuild and surface a note if one was in use.
 type Store struct {
-	client     Client
-	path       string
-	hiddenPath string
+	client Client
+	path   string
 
 	mu             sync.Mutex
 	cache          File
@@ -52,8 +51,6 @@ type Store struct {
 	loadInFlight   bool // an EnsureLoadedAsync goroutine is running
 	refreshing     bool
 	lastRefreshTry time.Time // last background refresh attempt, for staleness
-	migrateHidden  bool      // absorb cache/hidden-albums.json on first build
-	migratedHidden bool      // rename it aside after the cache saves
 	cacheWarning   string
 	refreshWarning string
 	version        int
@@ -68,27 +65,22 @@ type Store struct {
 }
 
 // NewStore builds a store for client over the cache file at path
-// (DefaultPath in production) and the old hidden-album file at
-// hiddenPath, read once for migration. The list loads lazily, on
+// (DefaultPath in production). The list loads lazily, on
 // the first EnsureLoaded, so a server started without an album
 // list (or with the Photos API briefly down) still serves its
 // page. A nil client is allowed (tests mount pages without one):
 // refreshes then simply never run and a first load with no cache
 // is an error.
-func NewStore(client Client, path, hiddenPath string) *Store {
+func NewStore(client Client, path string) *Store {
 	return &Store{
-		client:     client,
-		path:       path,
-		hiddenPath: hiddenPath,
-		now:        time.Now,
+		client: client,
+		path:   path,
+		now:    time.Now,
 	}
 }
 
 // Path is the cache file this store reads and writes.
 func (s *Store) Path() string { return s.path }
-
-// HiddenPath is the old hidden-album file, for migration only.
-func (s *Store) HiddenPath() string { return s.hiddenPath }
 
 // SetNowFunc replaces the store's clock. Tests use it to age the
 // list past the staleness window without waiting.
@@ -139,9 +131,6 @@ func (s *Store) EnsureLoaded() error {
 			s.cacheWarning = "The album cache file (cache/albums.json) is corrupt — rebuilding it from Google Photos."
 			log.Printf("album cache file %s is unreadable (%v); rebuilding it from the API", s.path, err)
 		}
-		// No usable cache: the first successful build absorbs the
-		// old hidden-albums.json, if there is one.
-		s.migrateHidden = true
 	}
 	s.mu.Unlock()
 	return s.RefreshSync()
@@ -232,10 +221,8 @@ func (s *Store) RefreshSync() error {
 // applyLocked folds a fresh API album list into the cache: new
 // albums arrive shown, gone albums are removed (and queued for
 // DrainRemoved), titles/counts update, and hidden flags survive
-// (unless the album was renamed — see Reconcile). On the first
-// build, the old hidden-albums.json is absorbed (its flags
-// migrate in; the file is renamed aside once the cache saves).
-// A fetch that started before the last applied one is dropped:
+// (unless the album was renamed — see Reconcile). A fetch that
+// started before the last applied one is dropped:
 // its list is older than what the cache already holds.
 func (s *Store) applyLocked(seq int, apiAlbums []*photos.Album) {
 	if seq < s.appliedSeq {
@@ -243,32 +230,6 @@ func (s *Store) applyLocked(seq int, apiAlbums []*photos.Album) {
 	}
 	s.appliedSeq = seq
 	entries, removed := Reconcile(s.cache.Albums, apiAlbums)
-	if s.migrateHidden {
-		s.migrateHidden = false
-		if _, err := os.Stat(s.hiddenPath); err == nil {
-			hidden, err := LoadHidden(s.hiddenPath)
-			if err != nil {
-				s.cacheWarning = "The old hidden albums file (cache/hidden-albums.json) is corrupt, so its hidden choices could not be carried into the album cache. The file was left untouched."
-				log.Printf("hidden albums file %s is unreadable (%v); leaving it untouched", s.hiddenPath, err)
-			} else {
-				// Hidden is the (ID, title) pair: a flag migrates
-				// only if the album still carries the title it was
-				// hidden under. A renamed temp album stays shown.
-				// An old entry with no stored title cannot be
-				// checked, so its flag migrates as before.
-				hiddenTitles := map[string]string{}
-				for _, entry := range hidden.Albums {
-					hiddenTitles[entry.ID] = entry.Title
-				}
-				for i := range entries {
-					if title, ok := hiddenTitles[entries[i].ID]; ok && (title == "" || title == entries[i].Title) {
-						entries[i].Hidden = true
-					}
-				}
-				s.migratedHidden = true
-			}
-		}
-	}
 	s.pendingRemoved = append(s.pendingRemoved, removed...)
 	s.cache.Albums = entries
 	s.cache.UpdatedAt = s.now()
@@ -277,14 +238,11 @@ func (s *Store) applyLocked(seq int, apiAlbums []*photos.Album) {
 	s.version++
 }
 
-// saveLocked writes the cache atomically. Two kinds of leftovers
-// are handled here so no caller can forget them: a corrupt cache
-// file is renamed aside (cache/albums.json.corrupt, with a
-// timestamp if that name is taken) before the rebuilt cache is
-// written, so recoverable data is never silently destroyed — if
-// the rename fails, nothing is written; and after the old
-// hidden-albums.json has been migrated in, it is renamed to
-// hidden-albums.json.migrated, preserved but never read again.
+// saveLocked writes the cache atomically. A corrupt cache file
+// is renamed aside (cache/albums.json.corrupt, with a timestamp
+// if that name is taken) before the rebuilt cache is written, so
+// recoverable data is never silently destroyed — if the rename
+// fails, nothing is written.
 func (s *Store) saveLocked() error {
 	if s.cacheCorrupt {
 		aside := s.path + ".corrupt"
@@ -303,12 +261,6 @@ func (s *Store) saveLocked() error {
 		s.cacheWarning = fmt.Sprintf("Could not save the album cache (%v) — the album list, hidden choices, and ordering may not persist.", err)
 		log.Printf("album cache: cannot save %s: %v", s.path, err)
 		return err
-	}
-	if s.migratedHidden {
-		s.migratedHidden = false
-		if err := os.Rename(s.hiddenPath, s.hiddenPath+".migrated"); err != nil {
-			log.Printf("album cache: cannot rename migrated %s aside: %v", s.hiddenPath, err)
-		}
 	}
 	return nil
 }
