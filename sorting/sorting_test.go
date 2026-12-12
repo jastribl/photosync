@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jastribl/photosync/matching"
 	"github.com/jastribl/photosync/metadata"
 	"github.com/jastribl/photosync/photos"
 )
@@ -33,7 +34,12 @@ func stubMetadata(t *testing.T, byName map[string]metadata.Metadata) {
 	extractMetadata = func(_, filename string) metadata.Metadata {
 		return byName[filename]
 	}
-	t.Cleanup(func() { extractMetadata = prev })
+	prevMatching := matching.ExtractMetadata
+	matching.ExtractMetadata = extractMetadata
+	t.Cleanup(func() {
+		extractMetadata = prev
+		matching.ExtractMetadata = prevMatching
+	})
 }
 
 func TestIsMediaFile(t *testing.T) {
@@ -241,7 +247,7 @@ func TestWithPickerMatchesAndReasons(t *testing.T) {
 	if results[1].Moved || results[1].Reason != "no match in the pick" {
 		t.Errorf("nomatch result = %+v", results[1])
 	}
-	if results[2].Moved || results[2].Reason != "multiple matches in the pick" {
+	if results[2].Moved || results[2].Reason != "ambiguous duplicate matches in the pick" {
 		t.Errorf("dupe result = %+v", results[2])
 	}
 	if !exists(filepath.Join(root, "nomatch.jpg")) || !exists(filepath.Join(root, "dupe.jpg")) {
@@ -389,5 +395,36 @@ func TestAAESidecarCollisionStaysAndReports(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(root, "2026-11-20", "IMG_3.AAE"))
 	if err != nil || string(data) != "existing sidecar" {
 		t.Errorf("existing sidecar = %q, %v; want untouched", data, err)
+	}
+}
+
+// TestWithPickerDuplicateNamesByCaptureTime: a loose file whose
+// name matches two picked copies (February and July) sorts by the
+// copy its EXIF capture time matches; an equidistant tie stays
+// unsorted as ambiguous.
+func TestWithPickerDuplicateNamesByCaptureTime(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "IMG_0267.HEIC"), "photo")
+	writeFile(t, filepath.Join(root, "tie.jpg"), "photo")
+	loc := time.FixedZone("", -7*3600)
+	stubMetadata(t, map[string]metadata.Metadata{
+		"IMG_0267.HEIC": {HasDateTime: true, DateTime: time.Date(2026, 7, 13, 10, 0, 0, 0, loc)},
+		"tie.jpg":       {HasDateTime: true, DateTime: time.Date(2026, 11, 20, 12, 0, 0, 0, time.FixedZone("", 3600))},
+	})
+	items := []*photos.MediaItem{
+		{ID: "feb", Filename: "IMG_0267.HEIC", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-02-01T18:00:00Z"}},
+		{ID: "jul", Filename: "IMG_0267.HEIC", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-07-13T17:00:00Z"}},
+		{ID: "t1", Filename: "tie.jpg", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-20T11:00:00Z"}},
+		{ID: "t2", Filename: "tie.jpg", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-20T11:00:00Z"}},
+	}
+	results := WithPicker(root, []string{"IMG_0267.HEIC", "tie.jpg"}, items, nil)
+	if !results[0].Moved || results[0].Folder != "2026-07-13" {
+		t.Errorf("duplicate result = %+v, want moved into 2026-07-13 (July copy)", results[0])
+	}
+	if results[1].Moved || results[1].Reason != "ambiguous duplicate matches in the pick" {
+		t.Errorf("tie result = %+v, want ambiguous, unsorted", results[1])
+	}
+	if !exists(filepath.Join(root, "tie.jpg")) {
+		t.Error("tie.jpg should stay at the top level")
 	}
 }

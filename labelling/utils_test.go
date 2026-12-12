@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jastribl/photosync/matching"
 	"github.com/jastribl/photosync/metadata"
 	"github.com/jastribl/photosync/photos"
 )
@@ -141,12 +142,12 @@ func TestFolderInfosForDirsSubset(t *testing.T) {
 func stubExtract(t *testing.T, byPath map[string]metadata.Metadata) *int {
 	t.Helper()
 	calls := 0
-	orig := extractMetadata
-	extractMetadata = func(filePath, filename string) metadata.Metadata {
+	orig := matching.ExtractMetadata
+	matching.ExtractMetadata = func(filePath, filename string) metadata.Metadata {
 		calls++
 		return byPath[filePath]
 	}
-	t.Cleanup(func() { extractMetadata = orig })
+	t.Cleanup(func() { matching.ExtractMetadata = orig })
 	return &calls
 }
 

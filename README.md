@@ -136,7 +136,9 @@ The steps:
    Photos and moves each matching file into its date folder (the
    `sortlocal` logic), and **Sort by dates** uses each file's own
    date with no picking. Whatever is left over stays listed with the
-   reason (no match in the pick, multiple matches, no readable date,
+   reason (no match in the pick, ambiguous duplicate matches —
+   duplicate names are disambiguated by capture time, like
+   labelling, and only a genuine tie stays behind — no readable date,
    name already in the target folder): sort those by hand and hit
    **Refresh** — naming unlocks once nothing loose remains. Moves
    never overwrite an existing file. A matching Apple `.AAE`

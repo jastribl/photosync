@@ -35,6 +35,7 @@ import (
 
 	"github.com/bradfitz/latlong"
 
+	"github.com/jastribl/photosync/matching"
 	"github.com/jastribl/photosync/metadata"
 	"github.com/jastribl/photosync/photos"
 )
@@ -101,26 +102,82 @@ var extractMetadata = metadata.Extract
 
 // WithPicker sorts candidates (filenames at the top level of root)
 // by matching them to picked media items by filename, exactly as
-// sortlocal always has. A file with no match, or with several
-// matches, is left unsorted. logf receives sortlocal's log lines;
-// pass nil to discard them.
+// sortlocal always has. A file with no match is left unsorted. A
+// duplicate name (several picked copies, or several loose files
+// differing only by case) is disambiguated by capture time via the
+// shared matching package — the labelling rule: a clear winner
+// sorts, anything ambiguous stays unsorted with its own reason
+// rather than guessing. A name unique on both sides matches with
+// no time check. logf receives sortlocal's log lines; pass nil to
+// discard them.
 func WithPicker(root string, candidates []string, items []*photos.MediaItem, logf func(format string, args ...any)) []Result {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
 	byFilename := photos.MediaItemsToLowercaseFilenameMap(items)
+	// Group candidates by lowercase name so duplicates (picked
+	// copies and/or case-variant loose files) pair up together.
+	groups := map[string][]int{}
+	var order []string
+	for i, name := range candidates {
+		lower := strings.ToLower(name)
+		if _, ok := groups[lower]; !ok {
+			order = append(order, lower)
+		}
+		groups[lower] = append(groups[lower], i)
+	}
+	matchedItem := make([]*photos.MediaItem, len(candidates))
+	reason := make([]string, len(candidates))
+	for _, lower := range order {
+		idxs := groups[lower]
+		// Dedupe picked copies by media item ID: the same item
+		// listed twice is one copy, not a duplicate.
+		var picked []*photos.MediaItem
+		seenID := map[string]bool{}
+		for _, item := range byFilename[lower] {
+			if item.ID != "" && seenID[item.ID] {
+				continue
+			}
+			seenID[item.ID] = true
+			picked = append(picked, item)
+		}
+		if len(picked) == 0 {
+			for _, i := range idxs {
+				reason[i] = "no match in the pick"
+			}
+			continue
+		}
+		if len(idxs) == 1 && len(picked) == 1 {
+			matchedItem[idxs[0]] = picked[0]
+			continue
+		}
+		locals := make([]matching.Local, len(idxs))
+		for j, i := range idxs {
+			locals[j] = matching.Local{
+				Name:       candidates[i],
+				Path:       filepath.Join(root, candidates[i]),
+				FolderPath: root,
+			}
+		}
+		matched, unpaired, _ := matching.AssignDuplicates(locals, picked)
+		for j, item := range matched {
+			matchedItem[idxs[j]] = item
+		}
+		for _, j := range unpaired {
+			reason[idxs[j]] = "ambiguous duplicate matches in the pick"
+		}
+	}
 	results := make([]Result, 0, len(candidates))
-	for _, name := range candidates {
-		matches, found := byFilename[strings.ToLower(name)]
+	for i, name := range candidates {
 		switch {
-		case !found:
+		case reason[i] == "no match in the pick":
 			logf("Unable to find Google Photos photo '%s', leaving untouched\n", name)
-			results = append(results, Result{Name: name, Reason: "no match in the pick"})
-		case len(matches) > 1:
-			logf("Found multiple media items for '%s', leaving untouched\n", name)
-			results = append(results, Result{Name: name, Reason: "multiple matches in the pick"})
+			results = append(results, Result{Name: name, Reason: reason[i]})
+		case reason[i] != "":
+			logf("Ambiguous duplicate matches for '%s', leaving untouched\n", name)
+			results = append(results, Result{Name: name, Reason: reason[i]})
 		default:
-			date, ok := localDateForFile(filepath.Join(root, name), name, matches[0].MediaMetadata.CreationTime, logf)
+			date, ok := localDateForFile(filepath.Join(root, name), name, matchedItem[i].MediaMetadata.CreationTime, logf)
 			if !ok {
 				results = append(results, Result{Name: name, Reason: "no readable date"})
 				continue

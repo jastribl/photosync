@@ -56,7 +56,7 @@ func main() {
 		// their line inside WithPicker; report the rest (a name
 		// collision, a failed move) here instead of dying on the
 		// first one, as this CLI used to.
-		if !result.Moved && result.Reason != "no match in the pick" && result.Reason != "multiple matches in the pick" {
+		if !result.Moved && result.Reason != "no match in the pick" && result.Reason != "ambiguous duplicate matches in the pick" {
 			log.Printf("Leaving '%s' untouched: %s\n", result.Name, result.Reason)
 		}
 	}
