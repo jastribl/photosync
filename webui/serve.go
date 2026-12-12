@@ -58,8 +58,9 @@ func ServeLabel(cfg suggest.Config, photosClient PhotosClient, port int) error {
 // the folder-choice screen. The last-used folder is remembered in
 // cache/ and offered there. The side tools are hosted in the same
 // server — the album diff tool (findmissing) under /findmissing/
-// and the create-album tool under /createalbum/ — sharing the
-// Photos client; neither needs a folder and neither is a step.
+// as step 3 (never gated; its state survives step switches) and
+// the create-album tool under /createalbum/ as a side tool —
+// sharing the Photos client; neither needs a folder.
 // The create-album tool shares the labelling step's album cache
 // store, so albums it creates (auto-hidden) are labelling's list
 // too.

@@ -40,9 +40,12 @@
 // The frontend uses relative paths throughout (assets, api/ calls,
 // thumbnail URLs), so the same server works standalone at /
 // (cmd/findmissing, the manual backup) and mounted under a subpath
-// in the photosync app (/findmissing/, via http.StripPrefix). It
-// needs no root folder, so in the app it works before a folder is
-// chosen, and it is not a step in the sort/name/label flow. Saved
+// in the photosync app (/findmissing/, via http.StripPrefix),
+// where it is step 3 of the flow (sort, name, album diff, label —
+// it helps add pictures to albums before labelling). It needs no
+// root folder and is never gated, so in the app it works before a
+// folder is chosen and before naming is complete; its state lives
+// in this server, so switching steps and back loses nothing. Saved
 // selections are the shared cache/saved-picker-sessions.json list,
 // same as the labelling page; running standalone and in-app at once
 // has the usual load-once caveat (each loads the list once, so a
@@ -219,9 +222,10 @@ func standaloneRail(theme string) string {
 		`<nav class="step-nav" aria-label="Steps">` +
 		`<a class="step" data-step="sort" href="http://127.0.0.1:8768/sort">1 · Sort</a>` +
 		`<a class="step" data-step="name" href="http://127.0.0.1:8768/name">2 · Name folders</a>` +
-		`<a class="step" data-step="label" href="http://127.0.0.1:8768/label">3 · Label albums</a>` +
+		`<span class="step current" data-step="diff" aria-current="step">3 · Album diff</span>` +
+		`<a class="step" data-step="label" href="http://127.0.0.1:8768/label">4 · Label albums</a>` +
 		`</nav>` +
-		`<div class="rail-tools"><span class="rail-diff current" aria-current="page">Album diff tool</span></div>` +
+		`<div class="rail-tools"><a class="rail-diff" href="http://127.0.0.1:8768/createalbum/" target="_blank" rel="noopener">Create album tool ↗</a></div>` +
 		preferences.ToggleButton(theme) +
 		`</div>`
 }

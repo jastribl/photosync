@@ -22,8 +22,8 @@
 // calls), so the same server works standalone at /
 // (cmd/createalbumui, the manual backup) and mounted under a
 // subpath in the photosync app (/createalbum/, via
-// http.StripPrefix), like the album diff tool. It needs no root
-// folder and is not a step in the sort/name/label flow. The
+// http.StripPrefix). It needs no root folder and is not a step in
+// the sort/name/diff/label flow. The
 // createalbum CLI stays as the manual backup for one-off albums.
 package createalbumui
 
@@ -133,10 +133,10 @@ func standaloneRail(theme string) string {
 		`<nav class="step-nav" aria-label="Steps">` +
 		`<a class="step" data-step="sort" href="http://127.0.0.1:8768/sort">1 · Sort</a>` +
 		`<a class="step" data-step="name" href="http://127.0.0.1:8768/name">2 · Name folders</a>` +
-		`<a class="step" data-step="label" href="http://127.0.0.1:8768/label">3 · Label albums</a>` +
+		`<a class="step" data-step="diff" href="http://127.0.0.1:8768/findmissing/">3 · Album diff</a>` +
+		`<a class="step" data-step="label" href="http://127.0.0.1:8768/label">4 · Label albums</a>` +
 		`</nav>` +
 		`<div class="rail-tools">` +
-		`<a class="rail-diff" href="http://127.0.0.1:8768/findmissing/" target="_blank" rel="noopener">Album diff tool ↗</a>` +
 		`<span class="rail-diff current" aria-current="page">Create album tool</span>` +
 		`</div>` +
 		preferences.ToggleButton(theme) +

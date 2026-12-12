@@ -1,5 +1,6 @@
 // Command photosync is the end-to-end app: one local web app that
-// walks a folder of pictures through sort -> name -> label.
+// walks a folder of pictures through sort -> name -> album diff
+// -> label.
 //
 //   - Sort (/sort): loose pictures at the top level of the folder
 //     are split into YYYY-MM-DD date folders, either with a Picker
@@ -8,6 +9,9 @@
 //     block moving on.
 //   - Name (/name): the suggestnames flow proposes a name for each
 //     date folder from the places near that day's photos.
+//   - Album diff (/findmissing/): which pictures are missing from
+//     an album, to add by hand before labelling. A helper step,
+//     never gated.
 //   - Label (/label): folder names go into albums as labels, the
 //     plan built from each album's Picker pick.
 //
@@ -21,8 +25,8 @@
 //
 // The older single-step tools (sortlocal, suggestnames, labelui,
 // labelphotos, findmissing, createalbum, createalbumui) remain as
-// manual backups. The album diff tool and the create-album tool
-// are also hosted in this app (/findmissing/, /createalbum/).
+// manual backups. The create-album tool is also hosted in this
+// app as a side tool (/createalbum/).
 //
 // Usage:
 //

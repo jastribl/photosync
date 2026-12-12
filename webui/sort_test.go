@@ -352,9 +352,10 @@ func TestStepNavOnPages(t *testing.T) {
 	root := gateRoot(t, []string{"2026-11-19 - Souvla"}, nil)
 	s, _ := newPhotosyncTestServer(t, root)
 	for path, current := range map[string]string{
-		"/sort":  "1 · Sort",
-		"/name":  "2 · Name folders",
-		"/label": "3 · Label albums",
+		"/sort":         "1 · Sort",
+		"/name":         "2 · Name folders",
+		"/findmissing/": "3 · Album diff",
+		"/label":        "4 · Label albums",
 	} {
 		status, _, body := getPage(t, s, path)
 		if status != http.StatusOK {
@@ -387,11 +388,14 @@ func TestStepNavOnPages(t *testing.T) {
 		}
 	}
 
-	// The rail links the side tools in new tabs — not steps, so
-	// no numbers and no aria-current.
+	// The album diff is step 3 in the same tab; only the
+	// create-album tool is a new-tab side link.
 	_, _, body = getPage(t, s, "/label")
-	if !strings.Contains(body, `<a class="rail-diff" href="/findmissing/" target="_blank"`) {
-		t.Error("rail should link the album diff tool in a new tab")
+	if !strings.Contains(body, `<a class="step" data-step="diff" href="/findmissing/">3 · Album diff</a>`) {
+		t.Error("rail should carry the album diff as step 3, same tab")
+	}
+	if strings.Contains(body, `href="/findmissing/" target="_blank"`) {
+		t.Error("the album diff should no longer open in a new tab")
 	}
 	if !strings.Contains(body, `<a class="rail-diff" href="/createalbum/" target="_blank"`) {
 		t.Error("rail should link the create album tool in a new tab")
@@ -416,10 +420,12 @@ func TestStepNavOnPages(t *testing.T) {
 	}
 }
 
-// The album diff tool is hosted in the app under /findmissing/:
-// page, assets, and API serve under the subpath (relative paths
-// inside the tool), the bare path redirects to the trailing-slash
-// form, and it works before a folder is chosen.
+// The album diff tool is step 3 in the app, hosted under
+// /findmissing/: page, assets, and API serve under the subpath
+// (relative paths inside the tool), the bare path redirects to
+// the trailing-slash form, it works before a folder is chosen
+// (never gated), and its server-side state survives switching to
+// another step and back.
 func TestFindmissingMountedInApp(t *testing.T) {
 	s, _ := newPhotosyncTestServer(t, "")
 
@@ -439,6 +445,30 @@ func TestFindmissingMountedInApp(t *testing.T) {
 	// The naming API still owns /api/state at the top level.
 	if status, _, _ := getPage(t, s, "/api/state"); status != http.StatusOK {
 		t.Errorf("GET /api/state = %d, want 200 (naming)", status)
+	}
+	// The diff page carries the app rail with step 3 current, and
+	// the step is not gated even with no folder chosen: on the
+	// folder-choice page Name and Label are disabled, Album diff
+	// is a live link.
+	if !strings.Contains(body, `aria-current="step">3 · Album diff`) {
+		t.Error("diff page rail should mark step 3 current")
+	}
+	_, _, chooseBody := getPage(t, s, "/choose")
+	if !strings.Contains(chooseBody, `<a class="step" data-step="diff" href="/findmissing/">3 · Album diff</a>`) {
+		t.Error("album diff step should be enabled with no folder chosen")
+	}
+	if !strings.Contains(chooseBody, `<span class="step disabled" data-step="label"`) {
+		t.Error("label step should stay gated with no folder chosen")
+	}
+	// State survives a step switch: set an exclusion, visit
+	// another step, come back — the exclusion is still there.
+	if _, body := postJSON(t, s, "/findmissing/api/pictures/exclude", `{"from":"2026-11-01","to":"2026-11-30"}`); !body["ok"].(bool) {
+		t.Fatalf("exclude: %v", body)
+	}
+	getPage(t, s, "/choose")
+	_, diffState := getJSON(t, s, "/findmissing/api/state")
+	if diffState["excludeFrom"] != "2026-11-01" || diffState["excludeTo"] != "2026-11-30" {
+		t.Errorf("diff state after step switch = %v, want the exclusion kept", diffState)
 	}
 }
 

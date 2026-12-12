@@ -34,11 +34,11 @@
   // redirects direct navigation, so this is only the live update.
   window.photosyncUpdateStepGate = function (gate) {
     if (!gate || !gate.endToEnd) return;
-    var hrefs = { sort: "/sort", name: "/name", label: "/label" };
+    var hrefs = { sort: "/sort", name: "/name", diff: "/findmissing/", label: "/label" };
     document.querySelectorAll(".step-nav .step[data-step]").forEach(function (el) {
       var id = el.getAttribute("data-step");
       if (el.classList.contains("current")) return;
-      var enabled = id === "sort" ? true : id === "name" ? gate.nameEnabled : gate.labelEnabled;
+      var enabled = id === "name" ? gate.nameEnabled : id === "label" ? gate.labelEnabled : true;
       var reason = id === "name" ? gate.nameReason : gate.labelReason;
       var wantTag = enabled ? "A" : "SPAN";
       if (el.tagName !== wantTag) {

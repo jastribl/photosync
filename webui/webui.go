@@ -555,16 +555,25 @@ func (s *Server) handlePreferences(w http.ResponseWriter, r *http.Request) {
 func (s *Server) stepNav(current string) string {
 	steps := []struct{ id, label, href string }{}
 	if s.endToEnd {
-		steps = append(steps, struct{ id, label, href string }{"sort", "1 · Sort", "/sort"})
-	}
-	steps = append(steps,
-		struct{ id, label, href string }{"name", "2 · Name folders", "/name"},
-		struct{ id, label, href string }{"label", "3 · Label albums", "/label"},
-	)
-	if !s.endToEnd {
-		// The backup tools keep their old numbering-free labels.
-		steps[0].label = "Name folders"
-		steps[1].label = "Label albums"
+		// The album diff tool is step 3, between naming and
+		// labelling — it helps add pictures to albums before
+		// labelling them (Justin's call). It is a helper step,
+		// never gated: usable before a folder is chosen and
+		// before naming is complete, and the landing route never
+		// auto-routes to it.
+		steps = append(steps,
+			struct{ id, label, href string }{"sort", "1 · Sort", "/sort"},
+			struct{ id, label, href string }{"name", "2 · Name folders", "/name"},
+			struct{ id, label, href string }{"diff", "3 · Album diff", "/findmissing/"},
+			struct{ id, label, href string }{"label", "4 · Label albums", "/label"},
+		)
+	} else {
+		// The backup tools keep their old numbering-free labels
+		// and have no diff step.
+		steps = append(steps,
+			struct{ id, label, href string }{"name", "Name folders", "/name"},
+			struct{ id, label, href string }{"label", "Label albums", "/label"},
+		)
 	}
 	var b strings.Builder
 	b.WriteString(`<div class="rail">`)
@@ -595,15 +604,10 @@ func (s *Server) stepNav(current string) string {
 	}
 	b.WriteString(`</nav>`)
 	if s.endToEnd {
-		// Not steps: the side tools open in a new tab and work
-		// regardless of folder/step state. On a tool's own page it
-		// is the current item instead of a link.
+		// Not a step: the create-album tool opens in a new tab and
+		// works regardless of folder/step state. On its own page
+		// it is the current item instead of a link.
 		b.WriteString(`<div class="rail-tools">`)
-		if current == "diff" {
-			b.WriteString(`<span class="rail-diff current" aria-current="page">Album diff tool</span>`)
-		} else {
-			b.WriteString(`<a class="rail-diff" href="/findmissing/" target="_blank" rel="noopener">Album diff tool ↗</a>`)
-		}
 		if current == "createalbum" {
 			b.WriteString(`<span class="rail-diff current" aria-current="page">Create album tool</span>`)
 		} else {

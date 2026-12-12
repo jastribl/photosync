@@ -2,7 +2,7 @@
 Util to do things with Google Photos
 
 `photosync` is the main end-to-end app: one local web app that walks a
-folder of pictures through sort → name → label. The older single-step
+folder of pictures through sort → name → album diff → label. The older single-step
 tools remain as manual backups (see `AGENTS.md` for a tool-by-tool
 overview): `sortlocal` (sorts local photos into date folders),
 `suggestnames` (proposes names for those folders from the places near
@@ -71,7 +71,8 @@ is skipped instead of added. Dry runs show every label, since they make no
 API calls and nothing is probed.
 
 ## Photosync (the end-to-end app)
-`photosync` is the main entry point: sort → name → label for one folder,
+`photosync` is the main entry point: sort → name → album diff →
+label for one folder,
 in one local web app.
 
 ```
@@ -94,13 +95,9 @@ offered for one-click reopening. Every page has a left rail: the
 current folder and a Change folder link at the top (switching
 re-initializes every step for the new folder), then the steps as a
 vertical tab list, with the main content to the right. Below the
-steps, **Album diff tool ↗** opens the findmissing diff tool in a
-new tab, hosted in this same app at `/findmissing/` and sharing the
-saved-selections list, and **Create album tool ↗** opens the
-album-stock tool at `/createalbum/` (see "Create album stock"
-below) — neither is a step and both work before a folder is
-chosen. The tools carry the same sidebar and styling, so they
-read as part of the app. Everything is dark by default; the
+steps, **Create album tool ↗** opens the album-stock tool in a new
+tab at `/createalbum/` (see "Create album stock" below); it is not
+a step and works before a folder is chosen. Everything is dark by default; the
 theme toggle at the bottom left of the sidebar switches to light.
 The choice is a single server-side value in the general website
 preferences file (`cache/preferences.json`, a JSON object —
@@ -114,11 +111,15 @@ once has the usual load-once caveat for the shared saved list.)
 Steps gate on the folder's state: **Name** stays disabled until a
 folder is chosen and no loose pictures remain in the root, and
 **Label** also requires every date folder to have a name — no bare
-`YYYY-MM-DD` folders, empty or no-GPS ones included. Disabled tabs
-say why on hover, direct navigation redirects to the earliest
-incomplete step, and the landing page routes the same way (loose
-pictures → Sort, bare folders → Name, everything named → Label).
-Non-date directories in the root never block labelling.
+`YYYY-MM-DD` folders, empty or no-GPS ones included. **Album
+diff** is never gated: it is a helper step for adding pictures to
+albums before labelling, usable before a folder is chosen and
+before naming is complete. Disabled tabs say why on hover, direct
+navigation to a gated step redirects to the earliest incomplete
+step, and the landing page routes the same way (loose pictures →
+Sort, bare folders → Name, everything named → Label; the diff
+step is not in the auto-routing). Non-date directories in the
+root never block labelling.
 
 The steps:
 
@@ -146,8 +147,17 @@ The steps:
    `.DS_Store` and other files are ignored.
 2. **Name** (`/name`) — the suggestnames flow below, unchanged.
    Between naming and labelling, add the photos to their albums by
-   hand in Google Photos (the API cannot do that step).
-3. **Label** (`/label`) — the labelling flow below, unchanged.
+   hand in Google Photos (the API cannot do that step); the Album
+   diff step helps find which ones are missing.
+3. **Album diff** (`/findmissing/`) — the findmissing diff tool
+   as a tab in the app: pick an album and a set of pictures, see
+   which pictures are missing from the album, and open them in
+   Google Photos to add them by hand before labelling. It shares
+   the saved-selections list with labelling, and switching steps
+   and back loses nothing (picks and exclusions live server-side).
+   The standalone `findmissing` on 8766 remains as a manual
+   backup.
+4. **Label** (`/label`) — the labelling flow below, unchanged.
 
 ## Suggest folder names
 After `sortlocal` sorts photos into `YYYY-MM-DD` folders, `suggestnames`
