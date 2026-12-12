@@ -128,8 +128,9 @@ type labelState struct {
 	cacheCorrupt   bool
 	albumsLoaded   bool
 	refreshing     bool
-	migrateHidden  bool // absorb cache/hidden-albums.json on first build
-	migratedHidden bool // rename it aside after the cache saves
+	lastRefreshTry time.Time // last background refresh attempt, for staleness
+	migrateHidden  bool      // absorb cache/hidden-albums.json on first build
+	migratedHidden bool      // rename it aside after the cache saves
 	cacheWarning   string
 	refreshWarning string
 	albumsNotice   string
@@ -329,6 +330,13 @@ func (s *Server) labelSetCheckedLocked(albumID, folderID string, checked bool) {
 // background refresh keeps serving the cache with a warning.
 func (s *Server) ensureLabelAlbumsLocked() error {
 	if s.label.albumsLoaded {
+		// A page load long after the list was fetched refreshes it
+		// again in the background; the 3 s state poll does not,
+		// because attempts are at most one per staleness window
+		// (including failed ones, so an API outage is not hammered).
+		if s.label.now().Sub(s.label.lastRefreshTry) > albumRefreshStaleAfter {
+			s.startAlbumRefreshLocked()
+		}
 		return nil
 	}
 	if !s.label.cacheLoaded {
@@ -337,6 +345,7 @@ func (s *Server) ensureLabelAlbumsLocked() error {
 		switch {
 		case err == nil && exists:
 			s.label.cache = cache
+			s.label.lastRefreshTry = cache.UpdatedAt
 			s.rebuildLabelAlbumsLocked()
 			s.label.albumsLoaded = true
 			s.startAlbumRefreshLocked()
@@ -357,9 +366,14 @@ func (s *Server) ensureLabelAlbumsLocked() error {
 	if err != nil {
 		return err
 	}
+	s.label.lastRefreshTry = s.label.now()
 	s.applyAlbumListLocked(albums)
 	return nil
 }
+
+// albumRefreshStaleAfter is how old the album list may get before a
+// state read kicks off another background refresh.
+const albumRefreshStaleAfter = 5 * time.Minute
 
 // startAlbumRefreshLocked refreshes the album list from the Library
 // API in the background (app-created albums only — the API cannot
@@ -372,6 +386,7 @@ func (s *Server) startAlbumRefreshLocked() {
 		return
 	}
 	s.label.refreshing = true
+	s.label.lastRefreshTry = s.label.now()
 	client := s.photos
 	go func() {
 		albums, err := client.GetAllAlbums()

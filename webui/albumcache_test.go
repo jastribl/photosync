@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jastribl/photosync/photos"
 	"github.com/jastribl/photosync/suggest"
@@ -389,5 +390,35 @@ func TestAlbumCacheFileRoundTripAndReconcile(t *testing.T) {
 	entries, removed = reconcileAlbumCache(entries, []*photos.Album{{ID: "album-1", Title: "Trip A renamed"}})
 	if len(entries) != 1 || len(removed) != 2 {
 		t.Errorf("after albums vanish: entries %+v, removed %+v, want 1 kept, 2 removed", entries, removed)
+	}
+}
+
+// A state read long after the list was fetched kicks off another
+// background refresh (a page reload hours into a server run), while
+// the regular state poll inside the staleness window does not.
+func TestAlbumCacheStaleListRefreshesAgain(t *testing.T) {
+	s, stub := newLabelTestServer(t)
+	seedAlbumCache(t, s, []cachedAlbum{{ID: "album-1", Title: "Trip A (cached)"}})
+	waitAlbumsRefreshed(t, s)
+	calls := stub.getAlbumsCalls
+
+	// Inside the window: no new refresh.
+	getLabelState(t, s)
+	if stub.getAlbumsCalls != calls {
+		t.Fatalf("state poll inside the staleness window refreshed again (%d -> %d calls)", calls, stub.getAlbumsCalls)
+	}
+
+	// Past the window: the next state read refreshes in the
+	// background and picks up the API's current list.
+	s.label.mu.Lock()
+	s.label.lastRefreshTry = s.label.now().Add(-albumRefreshStaleAfter - time.Minute)
+	s.label.mu.Unlock()
+	stub.setAlbums([]*photos.Album{{ID: "album-1", Title: "Trip A"}, {ID: "album-2", Title: "Trip B"}})
+	state := waitAlbumsRefreshed(t, s)
+	if stub.getAlbumsCalls <= calls {
+		t.Error("a stale list should refresh again on the next state read")
+	}
+	if albums := state["albums"].([]any); len(albums) != 2 {
+		t.Errorf("albums after stale refresh = %v, want both", albums)
 	}
 }
