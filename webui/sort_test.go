@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jastribl/photosync/albumcache"
 	"github.com/jastribl/photosync/findmissing"
 	"github.com/jastribl/photosync/photos"
 	"github.com/jastribl/photosync/suggest"
@@ -31,8 +32,7 @@ func newPhotosyncTestServer(t *testing.T, root string) (*Server, *stubPhotosClie
 	dir := t.TempDir()
 	s.label = newLabelState(
 		filepath.Join(dir, "saved-picker-sessions.json"),
-		filepath.Join(dir, "albums.json"),
-		filepath.Join(dir, "hidden-albums.json"),
+		albumcache.NewStore(stub, filepath.Join(dir, "albums.json"), filepath.Join(dir, "hidden-albums.json")),
 		filepath.Join(dir, "photos-usage.json"),
 	)
 	s.endToEnd = true

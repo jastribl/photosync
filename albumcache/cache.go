@@ -1,4 +1,14 @@
-package webui
+// Package albumcache is the cached album list shared by the
+// labelling page and the create-album tool: cache/albums.json, the
+// full app-created album list (hidden and shown) in API order, plus
+// each album's hidden flag — the one piece of local state the API
+// does not know about. Listing albums through the Library API is
+// slow enough to notice on every page load, so pages serve this
+// cache immediately and refresh it from the API in the background
+// (see Store). The cache is account-level, not per root dir or per
+// tool: photosync, labelui, and the create-album tool all share it,
+// like the hidden-album list it absorbed.
+package albumcache
 
 import (
 	"encoding/json"
@@ -11,73 +21,67 @@ import (
 	"github.com/jastribl/photosync/photos"
 )
 
-// DefaultAlbumCachePath is where the cached album list lives:
-// cache/albums.json, next to the other local caches. Listing albums
-// through the Library API is slow enough to notice on every page
-// load, so the labelling page serves this cache immediately and
-// refreshes it from the API in the background. The cache is
-// account-level, not per root dir — photosync and labelui share it,
-// like the hidden-album list it absorbed.
-const DefaultAlbumCachePath = "cache/albums.json"
+// DefaultPath is where the cached album list lives:
+// cache/albums.json, next to the other local caches.
+const DefaultPath = "cache/albums.json"
 
-// DefaultHiddenAlbumsPath is the old hidden-album list
+// DefaultHiddenPath is the old hidden-album list
 // (cache/hidden-albums.json). It is only read once, to migrate the
 // hidden flags into the album cache the first time that cache is
 // built; after a successful migration the file is renamed to
 // hidden-albums.json.migrated, so it is preserved but never read
 // again.
-const DefaultHiddenAlbumsPath = "cache/hidden-albums.json"
+const DefaultHiddenPath = "cache/hidden-albums.json"
 
-// cachedAlbum is one album in the cache: what the API last said
-// (title, media count) plus the one piece of local state the API
-// does not know about — whether he hid it. Hidden is keyed by the
+// Album is one album in the cache: what the API last said (title,
+// media count) plus whether he hid it. Hidden is keyed by the
 // (ID, title) pair, not the ID alone (Justin's call): he
 // pre-creates temp albums so they are app-owned and ready, hides
 // them under their temp titles, and renames one when he uses it —
 // so a hidden album whose title changes is renamed, and the
-// refresh unhides it (see reconcileAlbumCache). The stored title
-// is the title the hidden flag belongs to. Album order is the
-// API's order, preserved exactly in the cache and on the page: it
+// refresh unhides it (see Reconcile). The stored title is the
+// title the hidden flag belongs to. Album order is the API's
+// order, preserved exactly in the cache and on the page: it
 // already reads as most-recent-first, so nothing re-sorts it.
-type cachedAlbum struct {
+type Album struct {
 	ID              string `json:"id"`
 	Title           string `json:"title"`
 	MediaItemsCount string `json:"mediaItemsCount,omitempty"`
 	Hidden          bool   `json:"hidden,omitempty"`
 }
 
-// albumCacheFile is the on-disk cache: the full album list (hidden
-// and shown) in API order — the same order the page shows — and
-// when it was last refreshed from the API.
-type albumCacheFile struct {
-	Albums    []cachedAlbum `json:"albums"`
-	UpdatedAt time.Time     `json:"updatedAt,omitempty"`
+// File is the on-disk cache: the full album list (hidden and
+// shown) in API order — the same order the pages show — and when
+// it was last refreshed from the API.
+type File struct {
+	Albums    []Album   `json:"albums"`
+	UpdatedAt time.Time `json:"updatedAt,omitempty"`
 }
 
-// loadAlbumCache reads the cache file. The bool reports whether the
-// file exists: a missing file means the list has never been cached
+// Load reads the cache file. The bool reports whether the file
+// exists: a missing file means the list has never been cached
 // (first run — fetch synchronously), while a file that exists but
 // cannot be read or parsed is an error, so the caller can warn and
 // rebuild without silently destroying possibly recoverable data.
-// Duplicate IDs are collapsed; an entry with no ID is corrupt, since
-// the ID is the key.
-func loadAlbumCache(path string) (albumCacheFile, bool, error) {
+// Duplicate IDs are collapsed; an entry with no ID is corrupt,
+// since the ID is the key.
+func Load(path string) (File, bool, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return albumCacheFile{Albums: []cachedAlbum{}}, false, nil
+		return File{Albums: []Album{}}, false, nil
 	}
 	if err != nil {
-		return albumCacheFile{}, true, err
+		return File{}, true, err
 	}
-	var cache albumCacheFile
+	var cache File
 	if err := json.Unmarshal(data, &cache); err != nil {
-		return albumCacheFile{}, true, err
+		return File{}, true, err
 	}
 	seen := map[string]bool{}
-	albums := make([]cachedAlbum, 0, len(cache.Albums))
+	albums := make([]Album, 0, len(cache.Albums))
 	for _, album := range cache.Albums {
 		if strings.TrimSpace(album.ID) == "" {
-			return albumCacheFile{}, true, fmt.Errorf("cached album entry with no id")
+			return File{}, true, fmt.Errorf("cached album entry with no id")
 		}
 		if seen[album.ID] {
 			continue
@@ -89,11 +93,11 @@ func loadAlbumCache(path string) (albumCacheFile, bool, error) {
 	return cache, true, nil
 }
 
-// save writes the cache atomically (temp file + rename), so a crash
+// Save writes the cache atomically (temp file + rename), so a crash
 // mid-write cannot leave a half-written list behind.
-func (c albumCacheFile) save(path string) error {
+func (c File) Save(path string) error {
 	if c.Albums == nil {
-		c.Albums = []cachedAlbum{}
+		c.Albums = []Album{}
 	}
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
@@ -128,18 +132,18 @@ func atomicWriteFile(path string, data []byte, tmpPattern string) error {
 	return os.Rename(tmpName, path)
 }
 
-// reconcileAlbumCache folds a fresh API album list into the cached
-// entries: titles and counts update, albums the API no longer
-// returns are dropped (and returned as removed, so the caller can
-// surface a note if one was in use), and new albums arrive shown.
-// Hidden flags survive only while the title does: hidden is the
+// Reconcile folds a fresh API album list into the cached entries:
+// titles and counts update, albums the API no longer returns are
+// dropped (and returned as removed, so the caller can surface a
+// note if one was in use), and new albums arrive shown. Hidden
+// flags survive only while the title does: hidden is the
 // (ID, title-at-hide-time) pair, so a hidden album whose API title
 // now differs was renamed and becomes shown (renaming it back
 // later does not re-hide it — the flag is already cleared, and
 // only the Hide button sets it again). The result is in API order,
 // exactly as the API returned it.
-func reconcileAlbumCache(old []cachedAlbum, apiAlbums []*photos.Album) (entries, removed []cachedAlbum) {
-	byID := map[string]cachedAlbum{}
+func Reconcile(old []Album, apiAlbums []*photos.Album) (entries, removed []Album) {
+	byID := map[string]Album{}
 	for _, entry := range old {
 		byID[entry.ID] = entry
 	}
@@ -164,45 +168,45 @@ func reconcileAlbumCache(old []cachedAlbum, apiAlbums []*photos.Album) (entries,
 		}
 	}
 	if entries == nil {
-		entries = []cachedAlbum{}
+		entries = []Album{}
 	}
 	return entries, removed
 }
 
-// hiddenAlbum / hiddenAlbums are the old cache/hidden-albums.json
+// HiddenAlbum / HiddenFile are the old cache/hidden-albums.json
 // format, kept only so its hidden flags can be migrated into the
 // album cache on first build. Nothing writes this file anymore.
-type hiddenAlbum struct {
+type HiddenAlbum struct {
 	ID    string `json:"id"`
 	Title string `json:"title,omitempty"`
 }
 
-type hiddenAlbums struct {
-	Albums []hiddenAlbum `json:"albums"`
+type HiddenFile struct {
+	Albums []HiddenAlbum `json:"albums"`
 }
 
-// loadHiddenAlbums reads the old hidden-album file for migration. A
+// LoadHidden reads the old hidden-album file for migration. A
 // missing file means nothing was hidden. A file that exists but
-// cannot be read or parsed is an error: the caller warns and leaves
-// the file exactly as it is. Duplicate IDs are collapsed; an entry
-// with no ID is corrupt, since the ID is the key.
-func loadHiddenAlbums(path string) (hiddenAlbums, error) {
+// cannot be read or parsed is an error: the caller warns and
+// leaves the file exactly as it is. Duplicate IDs are collapsed;
+// an entry with no ID is corrupt, since the ID is the key.
+func LoadHidden(path string) (HiddenFile, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return hiddenAlbums{Albums: []hiddenAlbum{}}, nil
+		return HiddenFile{Albums: []HiddenAlbum{}}, nil
 	}
 	if err != nil {
-		return hiddenAlbums{}, err
+		return HiddenFile{}, err
 	}
-	var hidden hiddenAlbums
+	var hidden HiddenFile
 	if err := json.Unmarshal(data, &hidden); err != nil {
-		return hiddenAlbums{}, err
+		return HiddenFile{}, err
 	}
 	seen := map[string]bool{}
-	albums := make([]hiddenAlbum, 0, len(hidden.Albums))
+	albums := make([]HiddenAlbum, 0, len(hidden.Albums))
 	for _, album := range hidden.Albums {
 		if strings.TrimSpace(album.ID) == "" {
-			return hiddenAlbums{}, fmt.Errorf("hidden album entry with no id")
+			return HiddenFile{}, fmt.Errorf("hidden album entry with no id")
 		}
 		if seen[album.ID] {
 			continue

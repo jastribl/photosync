@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"syscall"
 
+	"github.com/jastribl/photosync/albumcache"
 	"github.com/jastribl/photosync/findmissing"
 	"github.com/jastribl/photosync/photos"
 	"github.com/jastribl/photosync/savedselections"
@@ -44,7 +45,7 @@ func ServeLabel(cfg suggest.Config, photosClient PhotosClient, port int) error {
 		return err
 	}
 	s.photos = photosClient
-	s.label = newLabelState(savedselections.DefaultPath, DefaultAlbumCachePath, DefaultHiddenAlbumsPath, photos.DefaultUsagePath)
+	s.label = newLabelState(savedselections.DefaultPath, albumcache.NewStore(photosClient, albumcache.DefaultPath, albumcache.DefaultHiddenPath), photos.DefaultUsagePath)
 	return serve(s, port, "Labelui web UI")
 }
 
@@ -71,7 +72,7 @@ func ServePhotosync(cfg suggest.Config, photosClient *photos.Client, port int) e
 	// per request so the folder shown is the current one.
 	diff.SetRailRenderer(func() string { return s.stepNav("diff") })
 	s.mountFindmissing(diff.Handler())
-	s.label = newLabelState(savedselections.DefaultPath, DefaultAlbumCachePath, DefaultHiddenAlbumsPath, photos.DefaultUsagePath)
+	s.label = newLabelState(savedselections.DefaultPath, albumcache.NewStore(photosClient, albumcache.DefaultPath, albumcache.DefaultHiddenPath), photos.DefaultUsagePath)
 	s.sort = newSortState()
 	s.lastFolderPath = DefaultLastFolderPath
 	if root := s.currentRoot(); root != "" {

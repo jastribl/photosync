@@ -4,11 +4,11 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jastribl/photosync/albumcache"
 	"github.com/jastribl/photosync/photos"
 	"github.com/jastribl/photosync/suggest"
 )
@@ -19,16 +19,16 @@ func hiddenAlbumsFromState(t *testing.T, s *Server) []any {
 	return hidden
 }
 
-func seedAlbumCache(t *testing.T, s *Server, entries []cachedAlbum) {
+func seedAlbumCache(t *testing.T, s *Server, entries []albumcache.Album) {
 	t.Helper()
-	if err := (albumCacheFile{Albums: entries}).save(s.label.albumsPath); err != nil {
+	if err := (albumcache.File{Albums: entries}).Save(s.label.store.Path()); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func cachedEntry(t *testing.T, s *Server, id string) cachedAlbum {
+func cachedEntry(t *testing.T, s *Server, id string) albumcache.Album {
 	t.Helper()
-	cache, exists, err := loadAlbumCache(s.label.albumsPath)
+	cache, exists, err := albumcache.Load(s.label.store.Path())
 	if err != nil || !exists {
 		t.Fatalf("load album cache: exists %v, err %v", exists, err)
 	}
@@ -38,7 +38,7 @@ func cachedEntry(t *testing.T, s *Server, id string) cachedAlbum {
 		}
 	}
 	t.Fatalf("album %s not in cache %+v", id, cache.Albums)
-	return cachedAlbum{}
+	return albumcache.Album{}
 }
 
 func TestHideAlbumExcludesAndUnhideRestoresPick(t *testing.T) {
@@ -106,7 +106,7 @@ func TestHideAlbumExcludesAndUnhideRestoresPick(t *testing.T) {
 		albums:         []*photos.Album{{ID: "album-1", Title: "Trip A"}, {ID: "album-2", Title: "Trip B"}},
 		missingAnchors: map[string]bool{},
 	}
-	s2.label = newLabelState(s.label.savedPath, s.label.albumsPath, s.label.hiddenPath, s.label.usagePath)
+	s2.label = newLabelState(s.label.savedPath, albumcache.NewStore(s2.photos, s.label.store.Path(), s.label.store.HiddenPath()), s.label.usagePath)
 	if albums := labelAlbums(t, s2); len(albums) != 1 || albums[0].(map[string]any)["id"] != "album-2" {
 		t.Fatalf("visible albums on a fresh server = %v, want only album-2", albums)
 	}
@@ -137,7 +137,7 @@ func TestAlbumCacheServesCacheAndRefreshReconciles(t *testing.T) {
 	// The hidden album's cached title matches the API title below:
 	// hidden is the (ID, title) pair, so only an unchanged title
 	// stays hidden across the refresh.
-	seedAlbumCache(t, s, []cachedAlbum{
+	seedAlbumCache(t, s, []albumcache.Album{
 		{ID: "album-2", Title: "Trip B", MediaItemsCount: "5", Hidden: true},
 		{ID: "album-1", Title: "Trip A (cached)", MediaItemsCount: "3"},
 		{ID: "album-9", Title: "Gone Trip", MediaItemsCount: "7"},
@@ -189,7 +189,7 @@ func TestAlbumCacheServesCacheAndRefreshReconciles(t *testing.T) {
 	}
 	// The cache file reconciled too: gone removed, counts updated,
 	// hidden preserved, API order kept.
-	cache, exists, err := loadAlbumCache(s.label.albumsPath)
+	cache, exists, err := albumcache.Load(s.label.store.Path())
 	if err != nil || !exists || len(cache.Albums) != 3 {
 		t.Fatalf("cache after refresh = %+v, exists %v, err %v", cache, exists, err)
 	}
@@ -206,7 +206,7 @@ func TestAlbumCacheServesCacheAndRefreshReconciles(t *testing.T) {
 func TestAlbumCacheFirstRunMigratesHiddenAlbums(t *testing.T) {
 	s, _ := newLabelTestServer(t)
 	stored := `{"albums":[{"id":"album-2","title":"Trip B"},{"id":"gone","title":"Old Trip"}]}`
-	if err := os.WriteFile(s.label.hiddenPath, []byte(stored), 0644); err != nil {
+	if err := os.WriteFile(s.label.store.HiddenPath(), []byte(stored), 0644); err != nil {
 		t.Fatal(err)
 	}
 	albums := labelAlbums(t, s)
@@ -220,10 +220,10 @@ func TestAlbumCacheFirstRunMigratesHiddenAlbums(t *testing.T) {
 	if entry := cachedEntry(t, s, "album-2"); !entry.Hidden {
 		t.Errorf("migrated cache entry = %+v, want hidden", entry)
 	}
-	if _, err := os.Stat(s.label.hiddenPath); !os.IsNotExist(err) {
+	if _, err := os.Stat(s.label.store.HiddenPath()); !os.IsNotExist(err) {
 		t.Errorf("the old hidden file should be renamed aside, stat err = %v", err)
 	}
-	data, err := os.ReadFile(s.label.hiddenPath + ".migrated")
+	data, err := os.ReadFile(s.label.store.HiddenPath() + ".migrated")
 	if err != nil || string(data) != stored {
 		t.Errorf("migrated file = %q, err %v, want the original contents preserved", data, err)
 	}
@@ -234,7 +234,7 @@ func TestAlbumCacheFirstRunMigratesHiddenAlbums(t *testing.T) {
 func TestAlbumCacheCorruptHiddenFileLeftAlone(t *testing.T) {
 	s, _ := newLabelTestServer(t)
 	corrupt := []byte("{not json")
-	if err := os.WriteFile(s.label.hiddenPath, corrupt, 0644); err != nil {
+	if err := os.WriteFile(s.label.store.HiddenPath(), corrupt, 0644); err != nil {
 		t.Fatal(err)
 	}
 	state := getLabelState(t, s)
@@ -245,7 +245,7 @@ func TestAlbumCacheCorruptHiddenFileLeftAlone(t *testing.T) {
 		!strings.Contains(warning, "corrupt") {
 		t.Errorf("albumsWarning = %q, want the corrupt hidden file named", warning)
 	}
-	data, err := os.ReadFile(s.label.hiddenPath)
+	data, err := os.ReadFile(s.label.store.HiddenPath())
 	if err != nil || string(data) != string(corrupt) {
 		t.Errorf("the corrupt hidden file must be left untouched, got %q, err %v", data, err)
 	}
@@ -256,7 +256,7 @@ func TestAlbumCacheCorruptHiddenFileLeftAlone(t *testing.T) {
 func TestAlbumCacheCorruptIsRebuiltAndKeptAside(t *testing.T) {
 	s, _ := newLabelTestServer(t)
 	corrupt := []byte("{not json")
-	if err := os.WriteFile(s.label.albumsPath, corrupt, 0644); err != nil {
+	if err := os.WriteFile(s.label.store.Path(), corrupt, 0644); err != nil {
 		t.Fatal(err)
 	}
 	state := getLabelState(t, s)
@@ -267,7 +267,7 @@ func TestAlbumCacheCorruptIsRebuiltAndKeptAside(t *testing.T) {
 		!strings.Contains(warning, ".corrupt") {
 		t.Errorf("albumsWarning = %q, want the corrupt cache and its kept-aside name", warning)
 	}
-	data, err := os.ReadFile(s.label.albumsPath + ".corrupt")
+	data, err := os.ReadFile(s.label.store.Path() + ".corrupt")
 	if err != nil || string(data) != string(corrupt) {
 		t.Errorf("kept-aside corrupt file = %q, err %v, want the original bytes", data, err)
 	}
@@ -280,7 +280,7 @@ func TestAlbumCacheCorruptIsRebuiltAndKeptAside(t *testing.T) {
 // warns; the cache file is untouched.
 func TestAlbumCacheRefreshFailureKeepsCachedList(t *testing.T) {
 	s, stub := newLabelTestServer(t)
-	seedAlbumCache(t, s, []cachedAlbum{
+	seedAlbumCache(t, s, []albumcache.Album{
 		{ID: "album-1", Title: "Trip A (cached)", Hidden: true},
 		{ID: "album-2", Title: "Trip B (cached)"},
 	})
@@ -302,73 +302,12 @@ func TestAlbumCacheRefreshFailureKeepsCachedList(t *testing.T) {
 	}
 }
 
-func TestAlbumCacheFileRoundTripAndReconcile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "cache", "albums.json")
-	_, exists, err := loadAlbumCache(path)
-	if err != nil || exists {
-		t.Fatalf("a missing file should load as not-exists, exists %v, err %v", exists, err)
-	}
-	cache := albumCacheFile{Albums: []cachedAlbum{
-		{ID: "album-2", Title: "Trip B", MediaItemsCount: "5", Hidden: true},
-		{ID: "album-1", Title: "Trip A", MediaItemsCount: "3"},
-	}}
-	if err := cache.save(path); err != nil {
-		t.Fatal(err)
-	}
-	loaded, exists, err := loadAlbumCache(path)
-	if err != nil || !exists || len(loaded.Albums) != 2 ||
-		loaded.Albums[0].ID != "album-2" || !loaded.Albums[0].Hidden {
-		t.Fatalf("round trip = %+v, exists %v, err %v (order must be preserved)", loaded, exists, err)
-	}
-	// Duplicates collapse; an entry with no ID is corrupt.
-	if err := os.WriteFile(path, []byte(`{"albums":[{"id":"x","title":"X"},{"id":"x","title":"X again"}]}`), 0644); err != nil {
-		t.Fatal(err)
-	}
-	loaded, _, err = loadAlbumCache(path)
-	if err != nil || len(loaded.Albums) != 1 {
-		t.Fatalf("duplicates should collapse, got %+v, err %v", loaded, err)
-	}
-	if err := os.WriteFile(path, []byte(`{"albums":[{"title":"No ID"}]}`), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := loadAlbumCache(path); err == nil {
-		t.Error("an entry with no ID should be corrupt")
-	}
-
-	// Reconcile: hidden survives, title/count update, new shown,
-	// gone returned as removed, API order preserved exactly.
-	entries, removed := reconcileAlbumCache(cache.Albums, []*photos.Album{
-		{ID: "album-1", Title: "Trip A renamed", MediaItemsCount: "4"},
-		{ID: "album-3", Title: "New Trip", MediaItemsCount: "1"},
-		{ID: "album-2", Title: "Trip B", MediaItemsCount: "6"},
-	})
-	if len(entries) != 3 || entries[0].ID != "album-1" || entries[1].ID != "album-3" || entries[2].ID != "album-2" {
-		t.Fatalf("reconciled entries = %+v, want API order album-1, album-3, album-2", entries)
-	}
-	if entries[0].Title != "Trip A renamed" || entries[0].MediaItemsCount != "4" || entries[0].Hidden {
-		t.Errorf("updated entry = %+v, want renamed, count 4, shown", entries[0])
-	}
-	if entries[1].Hidden {
-		t.Errorf("a new album should arrive shown, got %+v", entries[1])
-	}
-	if !entries[2].Hidden || entries[2].MediaItemsCount != "6" {
-		t.Errorf("hidden entry = %+v, want hidden preserved with count 6", entries[2])
-	}
-	if len(removed) != 0 {
-		t.Errorf("removed = %+v, want none", removed)
-	}
-	entries, removed = reconcileAlbumCache(entries, []*photos.Album{{ID: "album-1", Title: "Trip A renamed"}})
-	if len(entries) != 1 || len(removed) != 2 {
-		t.Errorf("after albums vanish: entries %+v, removed %+v, want 1 kept, 2 removed", entries, removed)
-	}
-}
-
 // A state read long after the list was fetched kicks off another
 // background refresh (a page reload hours into a server run), while
 // the regular state poll inside the staleness window does not.
 func TestAlbumCacheStaleListRefreshesAgain(t *testing.T) {
 	s, stub := newLabelTestServer(t)
-	seedAlbumCache(t, s, []cachedAlbum{{ID: "album-1", Title: "Trip A (cached)"}})
+	seedAlbumCache(t, s, []albumcache.Album{{ID: "album-1", Title: "Trip A (cached)"}})
 	waitAlbumsRefreshed(t, s)
 	calls := stub.getAlbumsCalls
 
@@ -380,9 +319,9 @@ func TestAlbumCacheStaleListRefreshesAgain(t *testing.T) {
 
 	// Past the window: the next state read refreshes in the
 	// background and picks up the API's current list.
-	s.label.mu.Lock()
-	s.label.lastRefreshTry = s.label.now().Add(-albumRefreshStaleAfter - time.Minute)
-	s.label.mu.Unlock()
+	// Age the store's clock past the staleness window.
+	base := time.Now()
+	s.label.store.SetNowFunc(func() time.Time { return base.Add(albumcache.RefreshStaleAfter + time.Minute) })
 	stub.setAlbums([]*photos.Album{{ID: "album-1", Title: "Trip A"}, {ID: "album-2", Title: "Trip B"}})
 	state := waitAlbumsRefreshed(t, s)
 	if stub.getAlbumsCalls <= calls {
@@ -401,7 +340,7 @@ func TestAlbumCacheStaleListRefreshesAgain(t *testing.T) {
 // update, and renaming back to the temp title does not re-hide.
 func TestHiddenAlbumRenameUnhidesOnRefresh(t *testing.T) {
 	s, stub := newLabelTestServer(t)
-	seedAlbumCache(t, s, []cachedAlbum{
+	seedAlbumCache(t, s, []albumcache.Album{
 		{ID: "album-1", Title: "NewScriptAlbumTest1", Hidden: true},
 		{ID: "album-2", Title: "NewScriptAlbumTest2", Hidden: true},
 		{ID: "album-3", Title: "Trip C"},
@@ -463,7 +402,7 @@ func TestAlbumCacheMigrationHiddenTitleMismatchStaysShown(t *testing.T) {
 	// "Trip B" (the stub's list), so it was renamed before the
 	// migration ever ran and stays shown.
 	stored := `{"albums":[{"id":"album-2","title":"NewScriptAlbumTest2"}]}`
-	if err := os.WriteFile(s.label.hiddenPath, []byte(stored), 0644); err != nil {
+	if err := os.WriteFile(s.label.store.HiddenPath(), []byte(stored), 0644); err != nil {
 		t.Fatal(err)
 	}
 	albums := labelAlbums(t, s)

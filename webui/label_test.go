@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jastribl/photosync/albumcache"
 	"github.com/jastribl/photosync/photos"
 	"github.com/jastribl/photosync/savedselections"
 	"github.com/jastribl/photosync/suggest"
@@ -189,8 +190,7 @@ func newLabelTestServer(t *testing.T) (*Server, *stubPhotosClient) {
 	dir := t.TempDir()
 	s.label = newLabelState(
 		filepath.Join(dir, "saved-picker-sessions.json"),
-		filepath.Join(dir, "albums.json"),
-		filepath.Join(dir, "hidden-albums.json"),
+		albumcache.NewStore(stub, filepath.Join(dir, "albums.json"), filepath.Join(dir, "hidden-albums.json")),
 		filepath.Join(dir, "photos-usage.json"),
 	)
 	return s, stub
@@ -722,7 +722,7 @@ func TestLabelEditedTextSessionOnly(t *testing.T) {
 // read or rewritten.
 func TestLabelLegacySelectionsFileIgnored(t *testing.T) {
 	s, stub := newLabelTestServer(t)
-	legacyPath := filepath.Join(filepath.Dir(s.label.albumsPath), "label-selections.json")
+	legacyPath := filepath.Join(filepath.Dir(s.label.store.Path()), "label-selections.json")
 	legacy := fmt.Sprintf(`{"roots":{%q:{"album-1":["2026-11-21"]}},"texts":{%q:{"album-1":{"2026-11-20":"Beach day"}}}}`,
 		s.rootDir, s.rootDir)
 	if err := os.WriteFile(legacyPath, []byte(legacy), 0644); err != nil {

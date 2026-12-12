@@ -44,8 +44,8 @@
 // stay usable, and loads into different albums run in parallel (a
 // second load into the same album is refused until the first
 // lands).
-// The album list itself is cached in cache/albums.json (see
-// albumcache.go): listing albums through the API is slow, so the
+// The album list itself is cached in cache/albums.json (the
+// albumcache package): listing albums through the API is slow, so the
 // page serves the cache immediately and refreshes it in the
 // background, reconciling new/gone/renamed albums when the refresh
 // lands. The cache also holds each album's hidden flag, and album
@@ -56,7 +56,7 @@
 // labelling set — Clear on the card removes the pick and the
 // plan). Hidden is keyed by the (ID, title) pair:
 // renaming a hidden album unhides it on the next refresh (see
-// albumcache.go).
+// albumcache package).
 package webui
 
 import (
@@ -71,6 +71,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jastribl/photosync/albumcache"
 	"github.com/jastribl/photosync/labelling"
 	"github.com/jastribl/photosync/photos"
 	"github.com/jastribl/photosync/savedselections"
@@ -157,24 +158,18 @@ type labelState struct {
 	savedLoaded  bool
 	savedCorrupt bool
 	savedPath    string
-	// The album cache: entries in API order (display order is
-	// derived), loaded once, refreshed in the background.
-	cache          albumCacheFile
-	cacheLoaded    bool
-	cacheCorrupt   bool
-	albumsLoaded   bool
-	refreshing     bool
-	lastRefreshTry time.Time // last background refresh attempt, for staleness
-	migrateHidden  bool      // absorb cache/hidden-albums.json on first build
-	migratedHidden bool      // rename it aside after the cache saves
-	cacheWarning   string
-	refreshWarning string
-	albumsNotice   string
-	albumsPath     string
-	hiddenPath     string
-	run            *labelRunState
-	usagePath      string
-	now            func() time.Time
+	// store is the shared album cache (cache/albums.json): entries
+	// in API order, loaded once, refreshed in the background. In
+	// the photosync app the create-album tool shares the same
+	// store, so albums it creates (auto-hidden) are this page's
+	// list too. seenVersion is the store version the in-memory
+	// album states were last rebuilt from.
+	store        *albumcache.Store
+	seenVersion  int
+	albumsNotice string
+	run          *labelRunState
+	usagePath    string
+	now          func() time.Time
 }
 
 // labelPlanItem is one row of the plan preview: one folder, its
@@ -201,14 +196,13 @@ type labelPlanItem struct {
 // Photos client attached. The album list loads lazily, on the first
 // state read, so a server started without an album list (or with the
 // Photos API briefly down) still serves the page.
-func newLabelState(savedPath, albumsPath, hiddenPath, usagePath string) *labelState {
+func newLabelState(savedPath string, store *albumcache.Store, usagePath string) *labelState {
 	return &labelState{
-		byID:       map[string]*labelAlbumState{},
-		savedPath:  savedPath,
-		albumsPath: albumsPath,
-		hiddenPath: hiddenPath,
-		usagePath:  usagePath,
-		now:        time.Now,
+		byID:      map[string]*labelAlbumState{},
+		savedPath: savedPath,
+		store:     store,
+		usagePath: usagePath,
+		now:       time.Now,
 	}
 }
 
@@ -246,84 +240,6 @@ func (s *Server) ensureLabelSavedLocked() {
 	s.label.saved = []savedselections.Selection{}
 }
 
-// labelAlbumHiddenLocked is whether an album is hidden from the
-// labelling page, per the album cache.
-func (s *Server) labelAlbumHiddenLocked(id string) bool {
-	for _, entry := range s.label.cache.Albums {
-		if entry.ID == id {
-			return entry.Hidden
-		}
-	}
-	return false
-}
-
-// labelSetAlbumHiddenLocked hides or unhides one album in the cache
-// and saves it, so the choice survives the server stopping and
-// applies in the other app (photosync / labelui) too. The flag
-// belongs to the album's current title (the ID+title pair): a later
-// rename unhides it in the refresh reconcile. On a save failure the
-// in-memory flag is restored, so the page never claims a change
-// that did not land. Unhiding an album that is not in the cache
-// (already gone) is a no-op; hiding one is refused by the caller,
-// which checks the list first.
-func (s *Server) labelSetAlbumHiddenLocked(id string, hidden bool) error {
-	for i := range s.label.cache.Albums {
-		entry := &s.label.cache.Albums[i]
-		if entry.ID != id {
-			continue
-		}
-		if entry.Hidden == hidden {
-			return nil
-		}
-		entry.Hidden = hidden
-		if err := s.saveAlbumCacheLocked(); err != nil {
-			entry.Hidden = !hidden
-			return fmt.Errorf("could not save the album cache: %w", err)
-		}
-		return nil
-	}
-	if !hidden {
-		return nil
-	}
-	return errors.New("that album is not in the list")
-}
-
-// saveAlbumCacheLocked writes the cache atomically. Two kinds of
-// leftovers are handled here so no caller can forget them: a corrupt
-// cache file is renamed aside (cache/albums.json.corrupt, with a
-// timestamp if that name is taken) before the rebuilt cache is
-// written, so recoverable data is never silently destroyed — if the
-// rename fails, nothing is written; and after the old
-// hidden-albums.json has been migrated in, it is renamed to
-// hidden-albums.json.migrated, preserved but never read again.
-func (s *Server) saveAlbumCacheLocked() error {
-	if s.label.cacheCorrupt {
-		aside := s.label.albumsPath + ".corrupt"
-		if _, err := os.Stat(aside); err == nil {
-			aside = fmt.Sprintf("%s.corrupt-%s", s.label.albumsPath, s.label.now().Format("20060102-150405"))
-		}
-		if err := os.Rename(s.label.albumsPath, aside); err != nil {
-			s.label.cacheWarning = fmt.Sprintf("The album cache file is corrupt and could not be moved aside (%v), so it was left untouched and the cache was not written.", err)
-			log.Printf("album cache: cannot move corrupt file %s aside: %v", s.label.albumsPath, err)
-			return err
-		}
-		s.label.cacheCorrupt = false
-		s.label.cacheWarning = fmt.Sprintf("The album cache file was corrupt and has been rebuilt from Google Photos. The corrupt file is kept as %s.", aside)
-	}
-	if err := s.label.cache.save(s.label.albumsPath); err != nil {
-		s.label.cacheWarning = fmt.Sprintf("Could not save the album cache (%v) — the album list, hidden choices, and ordering may not persist.", err)
-		log.Printf("album cache: cannot save %s: %v", s.label.albumsPath, err)
-		return err
-	}
-	if s.label.migratedHidden {
-		s.label.migratedHidden = false
-		if err := os.Rename(s.label.hiddenPath, s.label.hiddenPath+".migrated"); err != nil {
-			log.Printf("album cache: cannot rename migrated %s aside: %v", s.label.hiddenPath, err)
-		}
-	}
-	return nil
-}
-
 // labelVisibleAlbumLocked returns one album by ID, refusing a hidden
 // one: a hidden album cannot be picked, planned, or run
 // until it is unhidden.
@@ -332,134 +248,34 @@ func (s *Server) labelVisibleAlbumLocked(id string) (*labelAlbumState, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.labelAlbumHiddenLocked(id) {
+	if s.label.store.Hidden(id) {
 		return nil, errors.New("that album is hidden — unhide it first")
 	}
 	return album, nil
 }
 
 // ensureLabelAlbumsLocked makes sure the album list is available,
-// under the labelling mutex. With a cache on disk it serves the
-// cache immediately and refreshes from the API in the background —
-// the page polls state, so the refreshed list appears on its own.
-// Without a usable cache (first run, or a corrupt cache file) it
-// fetches synchronously, as the page always did, and builds the
-// cache. A failed synchronous fetch is an error; a failed
-// background refresh keeps serving the cache with a warning.
+// under the labelling mutex: the shared store serves the cache
+// immediately (refreshing in the background) or fetches
+// synchronously on first run, and syncLabelAlbumsLocked folds any
+// change since the last read into the in-memory album states.
 func (s *Server) ensureLabelAlbumsLocked() error {
-	if s.label.albumsLoaded {
-		// A page load long after the list was fetched refreshes it
-		// again in the background; the 3 s state poll does not,
-		// because attempts are at most one per staleness window
-		// (including failed ones, so an API outage is not hammered).
-		if s.label.now().Sub(s.label.lastRefreshTry) > albumRefreshStaleAfter {
-			s.startAlbumRefreshLocked()
-		}
-		return nil
-	}
-	if !s.label.cacheLoaded {
-		s.label.cacheLoaded = true
-		cache, exists, err := loadAlbumCache(s.label.albumsPath)
-		switch {
-		case err == nil && exists:
-			s.label.cache = cache
-			s.label.lastRefreshTry = cache.UpdatedAt
-			s.rebuildLabelAlbumsLocked()
-			s.label.albumsLoaded = true
-			s.startAlbumRefreshLocked()
-			return nil
-		case err != nil:
-			// Corrupt: warn and rebuild from the API below. The
-			// corrupt file is moved aside before anything is
-			// written (saveAlbumCacheLocked), never overwritten.
-			s.label.cacheCorrupt = true
-			s.label.cacheWarning = "The album cache file (cache/albums.json) is corrupt — rebuilding it from Google Photos."
-			log.Printf("album cache file %s is unreadable (%v); rebuilding it from the API", s.label.albumsPath, err)
-		}
-		// No usable cache: the first successful build absorbs the
-		// old hidden-albums.json, if there is one.
-		s.label.migrateHidden = true
-	}
-	albums, err := s.photos.GetAllAlbums()
-	if err != nil {
-		return err
-	}
-	s.label.lastRefreshTry = s.label.now()
-	s.applyAlbumListLocked(albums)
-	return nil
+	err := s.label.store.EnsureLoaded()
+	s.syncLabelAlbumsLocked()
+	return err
 }
 
-// albumRefreshStaleAfter is how old the album list may get before a
-// state read kicks off another background refresh.
-const albumRefreshStaleAfter = 5 * time.Minute
-
-// startAlbumRefreshLocked refreshes the album list from the Library
-// API in the background (app-created albums only — the API cannot
-// list any others). One refresh at a time; the state carries
-// albumsRefreshing while it runs, and the page's state poll picks
-// the reconciled list up when it lands. A failed refresh leaves the
-// cached list serving, with a warning on the page.
-func (s *Server) startAlbumRefreshLocked() {
-	if s.label.refreshing || s.photos == nil {
+// syncLabelAlbumsLocked rebuilds the in-memory album states when
+// the shared store has changed since the last sync — a background
+// refresh landed, a hide/unhide, or the create-album tool created
+// albums. Each surviving album keeps its pick. An album the API
+// stopped returning that was in use — picked, or mid-pick — gets a
+// note on the page instead of silently vanishing.
+func (s *Server) syncLabelAlbumsLocked() {
+	if s.label.store.Version() == s.label.seenVersion {
 		return
 	}
-	s.label.refreshing = true
-	s.label.lastRefreshTry = s.label.now()
-	client := s.photos
-	go func() {
-		albums, err := client.GetAllAlbums()
-		s.label.mu.Lock()
-		defer s.label.mu.Unlock()
-		s.label.refreshing = false
-		if err != nil {
-			s.label.refreshWarning = fmt.Sprintf("Could not refresh the album list (%v) — showing the cached list.", err)
-			log.Printf("album cache: background refresh failed: %v", err)
-			return
-		}
-		s.label.refreshWarning = ""
-		s.applyAlbumListLocked(albums)
-	}()
-}
-
-// applyAlbumListLocked folds a fresh API album list into the cache
-// and the in-memory list: new albums arrive shown, gone albums are
-// removed from cache and page, titles/counts update, and hidden
-// flags survive (unless the album was renamed — see
-// reconcileAlbumCache). Each album's pick survives too, hidden or
-// not. If a removed album was in use — picked,
-// or mid-pick — a note on the page says so instead of it silently
-// vanishing. On the first build, the old hidden-albums.json is
-// absorbed (its flags migrate in; the file is renamed aside once
-// the cache saves).
-func (s *Server) applyAlbumListLocked(apiAlbums []*photos.Album) {
-	entries, removed := reconcileAlbumCache(s.label.cache.Albums, apiAlbums)
-	if s.label.migrateHidden {
-		s.label.migrateHidden = false
-		if _, err := os.Stat(s.label.hiddenPath); err == nil {
-			hidden, err := loadHiddenAlbums(s.label.hiddenPath)
-			if err != nil {
-				s.label.cacheWarning = "The old hidden albums file (cache/hidden-albums.json) is corrupt, so its hidden choices could not be carried into the album cache. The file was left untouched."
-				log.Printf("hidden albums file %s is unreadable (%v); leaving it untouched", s.label.hiddenPath, err)
-			} else {
-				// Hidden is the (ID, title) pair: a flag migrates
-				// only if the album still carries the title it was
-				// hidden under. A renamed temp album stays shown.
-				// An old entry with no stored title cannot be
-				// checked, so its flag migrates as before.
-				hiddenTitles := map[string]string{}
-				for _, entry := range hidden.Albums {
-					hiddenTitles[entry.ID] = entry.Title
-				}
-				for i := range entries {
-					if title, ok := hiddenTitles[entries[i].ID]; ok && (title == "" || title == entries[i].Title) {
-						entries[i].Hidden = true
-					}
-				}
-				s.label.migratedHidden = true
-			}
-		}
-	}
-	for _, entry := range removed {
+	for _, entry := range s.label.store.DrainRemoved() {
 		prev, ok := s.label.byID[entry.ID]
 		if ok && (len(prev.items) > 0 || (prev.sessionID != "" && !prev.done)) {
 			note := fmt.Sprintf("%q is no longer in your album list, so it was removed from this page.", entry.Title)
@@ -471,20 +287,17 @@ func (s *Server) applyAlbumListLocked(apiAlbums []*photos.Album) {
 			}
 		}
 	}
-	s.label.cache.Albums = entries
-	s.label.cache.UpdatedAt = s.label.now()
-	_ = s.saveAlbumCacheLocked() // failures warn on the page; the list still serves
-	s.rebuildLabelAlbumsLocked()
-	s.label.albumsLoaded = true
+	s.rebuildLabelAlbumsLocked(s.label.store.Albums())
+	s.label.seenVersion = s.label.store.Version()
 }
 
 // rebuildLabelAlbumsLocked rebuilds the in-memory album list from
 // the cache entries in cache order (the API's order, preserved
 // exactly), keeping each surviving album's pick.
-func (s *Server) rebuildLabelAlbumsLocked() {
+func (s *Server) rebuildLabelAlbumsLocked(entries []albumcache.Album) {
 	kept := map[string]*labelAlbumState{}
-	albums := make([]*labelAlbumState, 0, len(s.label.cache.Albums))
-	for _, entry := range s.label.cache.Albums {
+	albums := make([]*labelAlbumState, 0, len(entries))
+	for _, entry := range entries {
 		album, ok := s.label.byID[entry.ID]
 		if !ok {
 			album = &labelAlbumState{id: entry.ID}
@@ -513,11 +326,13 @@ func (s *Server) resetLabelForRootLocked() {
 	s.label.run = nil
 	s.label.albumsNotice = ""
 	s.label.byID = map[string]*labelAlbumState{}
-	if s.label.albumsLoaded {
-		s.rebuildLabelAlbumsLocked()
+	_ = s.label.store.DrainRemoved() // notices belong to the old root's page
+	if s.label.store.Loaded() {
+		s.rebuildLabelAlbumsLocked(s.label.store.Albums())
 	} else {
 		s.label.albums = nil
 	}
+	s.label.seenVersion = s.label.store.Version()
 }
 
 // labelAlbumLocked returns one album by ID, loading the list first
@@ -1096,8 +911,12 @@ func (s *Server) labelStateViewLocked() labelStateView {
 		Root:   s.rootDir,
 		Albums: []labelAlbumView{},
 	}
+	hiddenByID := map[string]bool{}
+	for _, entry := range s.label.store.Albums() {
+		hiddenByID[entry.ID] = entry.Hidden
+	}
 	for _, album := range s.label.albums {
-		if s.labelAlbumHiddenLocked(album.id) {
+		if hiddenByID[album.id] {
 			continue
 		}
 		av := labelAlbumView{
@@ -1125,20 +944,14 @@ func (s *Server) labelStateViewLocked() labelStateView {
 	// The hidden section, collapsed at the bottom: hidden albums in
 	// the same (API) order as the visible list.
 	for _, album := range s.label.albums {
-		if s.labelAlbumHiddenLocked(album.id) {
+		if hiddenByID[album.id] {
 			view.HiddenAlbums = append(view.HiddenAlbums, labelHiddenAlbumView{
 				ID: album.id, Title: album.title,
 			})
 		}
 	}
-	view.AlbumsRefreshing = s.label.refreshing
-	view.AlbumsWarning = s.label.cacheWarning
-	if s.label.refreshWarning != "" {
-		if view.AlbumsWarning != "" {
-			view.AlbumsWarning += " "
-		}
-		view.AlbumsWarning += s.label.refreshWarning
-	}
+	view.AlbumsRefreshing = s.label.store.Refreshing()
+	view.AlbumsWarning = s.label.store.Warning()
 	view.AlbumsNotice = s.label.albumsNotice
 	view.Saved = savedselections.Metas(s.label.saved)
 	view.SavedCorrupt = s.label.savedCorrupt
@@ -1186,7 +999,7 @@ func (s *Server) handleLabelState(w http.ResponseWriter, r *http.Request) {
 	// error response; a corrupt cache with the API down still
 	// serves state, carrying the warning, so the page can say what
 	// happened and offer Refresh.
-	if err := s.ensureLabelAlbumsLocked(); err != nil && s.label.cacheWarning == "" {
+	if err := s.ensureLabelAlbumsLocked(); err != nil && s.label.store.CacheWarning() == "" {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": fmt.Sprintf("could not list albums: %v", err)})
 		return
 	}
@@ -1203,11 +1016,11 @@ func (s *Server) handleLabelAlbumsRefresh(w http.ResponseWriter, r *http.Request
 	}
 	s.label.mu.Lock()
 	defer s.label.mu.Unlock()
-	if err := s.ensureLabelAlbumsLocked(); err != nil && s.label.cacheWarning == "" {
+	if err := s.ensureLabelAlbumsLocked(); err != nil && s.label.store.CacheWarning() == "" {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": fmt.Sprintf("could not list albums: %v", err)})
 		return
 	}
-	s.startAlbumRefreshLocked()
+	s.label.store.RefreshAsync()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": s.labelStateViewLocked()})
 }
 
@@ -1271,11 +1084,11 @@ func (s *Server) handleLabelAlbumHidden(w http.ResponseWriter, r *http.Request) 
 			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		if err := s.labelSetAlbumHiddenLocked(album.id, true); err != nil {
+		if err := s.label.store.SetHidden(album.id, true); err != nil {
 			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-	} else if err := s.labelSetAlbumHiddenLocked(id, false); err != nil {
+	} else if err := s.label.store.SetHidden(id, false); err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
