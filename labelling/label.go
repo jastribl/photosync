@@ -45,17 +45,36 @@ func AddLabelWithFallback(adder EnrichmentAdder, albumID string, placement Label
 		_, err := adder.AddTextEnrichmentToAlbum(albumID, anchor, placement.Text)
 		if err == nil {
 			if i > 0 {
-				logf("Label '%s' fell back to anchor '%s'", placement.Text, anchor.Filename)
+				logf("Label '%s' fell back to anchor '%s'%s", placement.Text, anchor.Filename, anchorDateSuffix(anchor))
 			} else {
-				logf("Added label '%s' after '%s'", placement.Text, anchor.Filename)
+				logf("Added label '%s' after '%s'%s", placement.Text, anchor.Filename, anchorDateSuffix(anchor))
 			}
 			return nil
 		}
 		if photos.IsInvalidMediaItemID(err) {
-			logf("Not in album: '%s' (anchor %d of %d for label '%s')", anchor.Filename, i+1, len(placement.Anchors), placement.Text)
+			logf("Not in album: '%s'%s (anchor %d of %d for label '%s')", anchor.Filename, anchorDateSuffix(anchor), i+1, len(placement.Anchors), placement.Text)
 			knownMissing[anchor.ID] = true
 		}
 		lastErr = err
 	}
 	return lastErr
+}
+
+// AnchorDate is an anchor photo's capture date (YYYY-MM-DD, from
+// its CreationTime), or "" when unknown. Log lines and the UI show
+// it beside the filename so same-name anchors — duplicate
+// filenames from different days — are distinguishable:
+// "Added label '...' after 'IMG_0267.HEIC' (2026-07-13)".
+func AnchorDate(item *photos.MediaItem) string {
+	if item == nil || len(item.MediaMetadata.CreationTime) < 10 {
+		return ""
+	}
+	return item.MediaMetadata.CreationTime[:10]
+}
+
+func anchorDateSuffix(item *photos.MediaItem) string {
+	if date := AnchorDate(item); date != "" {
+		return " (" + date + ")"
+	}
+	return ""
 }

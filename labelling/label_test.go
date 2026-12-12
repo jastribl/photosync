@@ -82,3 +82,20 @@ func TestAddLabelWithFallbackFront(t *testing.T) {
 		t.Errorf("the front placement should be one call with no anchor, got %v", adder.calls)
 	}
 }
+
+// Anchor log lines carry the anchor's date so same-name anchors
+// from different days are distinguishable.
+func TestAddLabelLogIncludesAnchorDate(t *testing.T) {
+	adder := &stubAdder{missing: map[string]bool{}}
+	var lines []string
+	logf := func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+	anchor := &photos.MediaItem{ID: "jul", Filename: "IMG_0267.HEIC", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-07-13T17:00:00Z"}}
+	placement := LabelPlacement{Text: "2026-02-01", Anchors: []*photos.MediaItem{anchor}}
+	if err := AddLabelWithFallback(adder, "album-1", placement, map[string]bool{}, logf); err != nil {
+		t.Fatal(err)
+	}
+	want := "Added label '2026-02-01' after 'IMG_0267.HEIC' (2026-07-13)"
+	if len(lines) != 1 || lines[0] != want {
+		t.Errorf("log = %v, want [%s]", lines, want)
+	}
+}

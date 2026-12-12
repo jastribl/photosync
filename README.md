@@ -420,6 +420,19 @@ album ID + title pair: pre-created temp albums can be hidden under
 their temp titles, and renaming one (in Google Photos) unhides it
 on the next refresh; renaming it back does not re-hide it.
 
+Matching is by filename, with duplicate names disambiguated by
+capture time: a name unique on both sides matches with no time
+check (edited times and missing EXIF keep working), while a name
+shared by several folders and/or several picked copies pairs each
+local file with the copy whose capture time clearly matches —
+EXIF offset first, then the GPS timezone, then the folder date.
+Anything genuinely ambiguous counts for no folder and is noted on
+its plan row ("N photos couldn't be matched unambiguously")
+instead of being guessed. Anchor lines show the anchor's date
+("after 'IMG_0267.HEIC' (2026-07-13)") so same-name anchors are
+distinguishable. The CLI gets the same matching and reports
+ambiguous duplicates as a warning line.
+
 The placement rules are exactly the CLI's: a label goes after the
 next folder's photos (oldest first), the last folder's label goes at
 the front, a label with no working anchor is left out rather than

@@ -778,14 +778,17 @@ function planRow(a, item, result, locked) {
   const editedMark = edit !== undefined
     ? ` <span class="plan-edited" title="Edited for this album — the folder name is unchanged">edited</span>`
     : "";
+  const ambiguousNote = item.ambiguous
+    ? ` <span class="plan-note plan-ambiguous">${item.ambiguous} photo${item.ambiguous === 1 ? "" : "s"} couldn't be matched unambiguously (duplicate filename)</span>`
+    : "";
   const statusChip = result
     ? ` <span class="run-chip run-chip-${esc(result.status)}">${result.status === "added" ? "✓ added" : esc(result.status)}${result.note ? " — " + esc(result.note) : ""}</span>`
     : "";
   if (!item.labelable) {
-    return `<li class="plan-row plan-disabled"><input type="checkbox" disabled aria-label="Label ${esc(item.text)} into ${esc(a.title)} (no photos from this folder are in the album)"><span class="plan-text">${esc(item.text)}</span> <span class="plan-note">${esc(item.skipReason)}</span></li>`;
+    return `<li class="plan-row plan-disabled"><input type="checkbox" disabled aria-label="Label ${esc(item.text)} into ${esc(a.title)} (no photos from this folder are in the album)"><span class="plan-text">${esc(item.text)}</span> <span class="plan-note">${esc(item.skipReason)}</span>${ambiguousNote}</li>`;
   }
   if (planUnchecked[key]) {
-    return `<li class="plan-row plan-disabled"><input type="checkbox" data-action="toggle-plan-folder" data-folder="${esc(item.folderId)}" ${locked ? "disabled" : ""} aria-label="Label ${esc(item.text)} into ${esc(a.title)}"><span class="plan-text">${esc(displayText)}</span>${editedMark} <span class="plan-note">not enabled for this run</span></li>`;
+    return `<li class="plan-row plan-disabled"><input type="checkbox" data-action="toggle-plan-folder" data-folder="${esc(item.folderId)}" ${locked ? "disabled" : ""} aria-label="Label ${esc(item.text)} into ${esc(a.title)}"><span class="plan-text">${esc(displayText)}</span>${editedMark} <span class="plan-note">not enabled for this run</span>${ambiguousNote}</li>`;
   }
   // The server preview always carries the folder name; the
   // session edit (if any) overlays it here.
@@ -795,8 +798,8 @@ function planRow(a, item, result, locked) {
     : esc(item.anchor);
   const note = item.front
     ? "at the front of the album"
-    : `after ${anchor}${item.fallbacks ? ` (${item.fallbacks} fallback${item.fallbacks === 1 ? "" : "s"} if that photo is missing)` : ""}`;
-  return `<li class="plan-row"><input type="checkbox" data-action="toggle-plan-folder" data-folder="${esc(item.folderId)}" checked ${locked ? "disabled" : ""} aria-label="Label ${esc(item.text)} into ${esc(a.title)}"><input type="text" class="plan-text-input" data-album="${esc(a.id)}" data-folder="${esc(item.folderId)}" value="${esc(value)}" ${locked ? "disabled" : ""} aria-label="Label text for ${esc(item.folderId)} in ${esc(a.title)}">${editedMark}${edit !== undefined && !locked ? ` <button type="button" class="plan-reset" data-action="reset-label-text" data-folder="${esc(item.folderId)}" title="Reset to the folder name">Reset</button>` : ""} <span class="plan-note">${note}</span>${statusChip}</li>`;
+    : `after ${anchor}${item.anchorDate ? ` (${esc(item.anchorDate)})` : ""}${item.fallbacks ? ` (${item.fallbacks} fallback${item.fallbacks === 1 ? "" : "s"} if that photo is missing)` : ""}`;
+  return `<li class="plan-row"><input type="checkbox" data-action="toggle-plan-folder" data-folder="${esc(item.folderId)}" checked ${locked ? "disabled" : ""} aria-label="Label ${esc(item.text)} into ${esc(a.title)}"><input type="text" class="plan-text-input" data-album="${esc(a.id)}" data-folder="${esc(item.folderId)}" value="${esc(value)}" ${locked ? "disabled" : ""} aria-label="Label text for ${esc(item.folderId)} in ${esc(a.title)}">${editedMark}${edit !== undefined && !locked ? ` <button type="button" class="plan-reset" data-action="reset-label-text" data-folder="${esc(item.folderId)}" title="Reset to the folder name">Reset</button>` : ""} <span class="plan-note">${note}</span>${ambiguousNote}${statusChip}</li>`;
 }
 
 async function refreshPlans() {

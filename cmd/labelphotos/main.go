@@ -71,6 +71,12 @@ func main() {
 	}
 
 	listOfFolderInfo := labelling.GetTopLevelFolderInfo(rootPicturesDir, client, mediaItems)
+	for _, folderInfo := range listOfFolderInfo {
+		if folderInfo.AmbiguousDuplicates > 0 {
+			log.Printf("Warning: %d duplicate-named photo(s) in '%s' could not be matched unambiguously and count for no folder: %s",
+				folderInfo.AmbiguousDuplicates, folderInfo.Path, strings.Join(folderInfo.AmbiguousNames, ", "))
+		}
+	}
 
 	// Build the whole label plan before writing anything, so a failure
 	// part-way through cannot leave the remaining labels unplanned.
@@ -132,11 +138,11 @@ func main() {
 
 func describePlacement(placement labelling.LabelPlacement) {
 	if len(placement.Anchors) > 0 {
-		fmt.Printf(
-			"Would add '%s' after '%s'",
-			placement.Text,
-			placement.Anchors[0].Filename,
-		)
+		anchor := placement.Anchors[0]
+		fmt.Printf("Would add '%s' after '%s'", placement.Text, anchor.Filename)
+		if date := labelling.AnchorDate(anchor); date != "" {
+			fmt.Printf(" (%s)", date)
+		}
 		if len(placement.Anchors) > 1 {
 			fmt.Printf(" (with %d fallback anchor(s))", len(placement.Anchors)-1)
 		}

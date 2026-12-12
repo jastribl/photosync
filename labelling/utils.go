@@ -5,7 +5,6 @@ import (
 	"os"
 	"sort"
 
-	"github.com/jastribl/photosync/files"
 	"github.com/jastribl/photosync/photos"
 )
 
@@ -17,6 +16,14 @@ type FolderInfo struct {
 	// MediaItems[0] is LastMediaItem. BuildLabelPlan uses this list as
 	// the folder's anchor candidates, oldest first.
 	MediaItems []*photos.MediaItem
+	// AmbiguousDuplicates counts this folder's duplicate-named
+	// photos that could not be matched to a picked copy
+	// unambiguously (see match.go): they count for no folder's
+	// membership or anchoring, and callers report them — a plan-row
+	// note in the UI, a log line in the CLI. AmbiguousNames lists
+	// the filenames for that report.
+	AmbiguousDuplicates int
+	AmbiguousNames      []string
 }
 
 func GetTopLevelFolderInfo(
@@ -52,9 +59,14 @@ func GetTopLevelFolderInfo(
 //
 // A folder's picked photos come back oldest first, so MediaItems[0]
 // is the folder's oldest photo — the one a label anchors after, and
-// the one BuildLabelPlan uses as the folder's anchor candidates. A
-// picked photo can match more than one local file with the same name,
-// so it is deduped by media item ID.
+// the one BuildLabelPlan uses as the folder's anchor candidates.
+//
+// Duplicate filenames are disambiguated by capture time (match.go):
+// a name unique on both sides matches with no time check, exactly
+// as before; a duplicate name pairs each local file with the picked
+// copy whose capture time clearly matches, each picked copy going
+// to at most one folder, and anything ambiguous counts for no
+// folder and is reported in AmbiguousDuplicates/AmbiguousNames.
 func FolderInfosForDirs(dirs []string, allMediaItems []*photos.MediaItem) []*FolderInfo {
 	sort.Slice(allMediaItems, func(i, j int) bool {
 		return allMediaItems[i].MediaMetadata.CreationTime > allMediaItems[j].MediaMetadata.CreationTime
@@ -69,33 +81,22 @@ func FolderInfosForDirs(dirs []string, allMediaItems []*photos.MediaItem) []*Fol
 		indexByID[item.ID] = i
 	}
 
-	listOfFolderInfo := []*FolderInfo{}
-	for _, fullPathWithRoot := range dirs {
-		lowercaseFileNamesInDir := files.GetAllLowercaseFilenamesInDir(fullPathWithRoot)
+	perFolder := collectLocalFiles(dirs)
+	matchedByFolder, ambiguousByFolder := matchPickedToFolders(dirs, perFolder, lowercaseFilenameToAlbumMediaMap)
 
-		// Collect the folder's picked photos, oldest first. The picked
-		// list is sorted newest first, so oldest means the highest
-		// index in it. A picked photo can match more than one local
-		// file with the same name, so dedupe by media item ID.
-		seen := map[string]bool{}
-		var folderItems []*photos.MediaItem
-		for _, lowercaseFilename := range lowercaseFileNamesInDir {
-			for _, item := range lowercaseFilenameToAlbumMediaMap[lowercaseFilename] {
-				if seen[item.ID] {
-					continue
-				}
-				seen[item.ID] = true
-				folderItems = append(folderItems, item)
-			}
-		}
+	listOfFolderInfo := []*FolderInfo{}
+	for i, fullPathWithRoot := range dirs {
+		folderItems := matchedByFolder[i]
 		sort.Slice(folderItems, func(a, b int) bool {
 			return indexByID[folderItems[a].ID] > indexByID[folderItems[b].ID]
 		})
 
 		folderInfo := &FolderInfo{
-			Path:          fullPathWithRoot,
-			NumMediaItems: len(folderItems),
-			MediaItems:    folderItems,
+			Path:                fullPathWithRoot,
+			NumMediaItems:       len(folderItems),
+			MediaItems:          folderItems,
+			AmbiguousDuplicates: len(ambiguousByFolder[i]),
+			AmbiguousNames:      ambiguousByFolder[i],
 		}
 		if len(folderItems) > 0 {
 			folderInfo.LastMediaItem = folderItems[0]

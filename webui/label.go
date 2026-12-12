@@ -186,10 +186,16 @@ type labelPlanItem struct {
 	Anchor    string `json:"anchor,omitempty"`
 	// AnchorID is the anchor photo's media item ID, so the page can
 	// fetch its thumbnail for the hover preview.
-	AnchorID   string `json:"anchorId,omitempty"`
+	AnchorID string `json:"anchorId,omitempty"`
+	// AnchorDate is the anchor photo's capture date, shown beside
+	// its filename so same-name anchors are distinguishable.
+	AnchorDate string `json:"anchorDate,omitempty"`
 	Fallbacks  int    `json:"fallbacks"`
 	Front      bool   `json:"front"`
 	SkipReason string `json:"skipReason,omitempty"`
+	// Ambiguous counts this folder's duplicate-named photos that
+	// could not be matched unambiguously; the plan row notes them.
+	Ambiguous int `json:"ambiguous,omitempty"`
 }
 
 // newLabelState builds the labelling state for a server that has a
@@ -409,9 +415,11 @@ func (s *Server) labelPlanDataLocked(album *labelAlbumState, edits map[string]st
 		byText[p.Text] = p
 	}
 	itemsByFolder := map[string][]*photos.MediaItem{}
+	ambiguousByFolder := map[string]int{}
 	for _, info := range infos {
 		label := strings.TrimSuffix(strings.TrimPrefix(info.Path, s.labelRootSlash()), string(filepath.Separator))
 		itemsByFolder[label] = info.MediaItems
+		ambiguousByFolder[label] = info.AmbiguousDuplicates
 	}
 	for _, f := range folders {
 		p, labelable := byText[f.name]
@@ -424,13 +432,15 @@ func (s *Server) labelPlanDataLocked(album *labelAlbumState, edits map[string]st
 				Text:       f.name,
 				FolderID:   f.id,
 				SkipReason: "no photos from this folder are in the album",
+				Ambiguous:  ambiguousByFolder[f.name],
 			})
 			continue
 		}
-		item := labelPlanItem{Text: f.name, FolderID: f.id, Labelable: true}
+		item := labelPlanItem{Text: f.name, FolderID: f.id, Labelable: true, Ambiguous: ambiguousByFolder[f.name]}
 		if len(p.Anchors) > 0 {
 			item.Anchor = p.Anchors[0].Filename
 			item.AnchorID = p.Anchors[0].ID
+			item.AnchorDate = labelling.AnchorDate(p.Anchors[0])
 			item.Fallbacks = len(p.Anchors) - 1
 		} else {
 			item.Front = true
