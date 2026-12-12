@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/jastribl/photosync/metadata"
+	"github.com/jastribl/photosync/preferences"
 	"github.com/jastribl/photosync/suggest"
 )
 
@@ -139,6 +140,12 @@ type Server struct {
 	// number, no gating on folder or step state. Nil in the
 	// backup tools.
 	diff http.Handler
+
+	// prefsPath is the shared website-preferences file
+	// (cache/preferences.json — theme today, extensible). One
+	// value for every tool and origin, not per-website browser
+	// storage. Tests point it at a temp file.
+	prefsPath string
 }
 
 // mountFindmissing hosts the album diff tool under /findmissing/,
@@ -251,10 +258,11 @@ func NewServer(cfg suggest.Config) (*Server, error) {
 		}
 	}
 	s := &Server{
-		cfg:     cfg,
-		rootDir: rootDir,
-		mux:     http.NewServeMux(),
-		byID:    map[string]*folderState{},
+		cfg:       cfg,
+		rootDir:   rootDir,
+		mux:       http.NewServeMux(),
+		byID:      map[string]*folderState{},
+		prefsPath: preferences.DefaultPath,
 	}
 	s.usagePath = cfg.UsagePath
 	if s.usagePath == "" {
@@ -470,6 +478,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /app.js", s.handleJS)
 	s.mux.HandleFunc("GET /style.css", s.handleCSS)
 	s.mux.HandleFunc("GET /theme.js", s.handleThemeJS)
+	s.mux.HandleFunc("GET /api/preferences", s.handlePreferences)
+	s.mux.HandleFunc("POST /api/preferences", s.handlePreferences)
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/refresh", s.handleRefresh)
 	s.mux.HandleFunc("GET /api/usage", s.handleUsage)
@@ -531,8 +541,18 @@ func (s *Server) currentRoot() string {
 // photosync app gets the folder block plus Sort/Name/Label).
 func (s *Server) servePage(w http.ResponseWriter, page []byte, current string) {
 	html := strings.Replace(string(page), "<!--STEP_NAV-->", s.stepNav(current), 1)
+	// Stamp the stored theme on <html> so the first paint is
+	// already right — no flash of the wrong theme.
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write([]byte(html))
+	w.Write(preferences.InjectTheme([]byte(html), s.prefsPath))
+}
+
+// handlePreferences serves the shared website preferences
+// (cache/preferences.json): GET the object, POST merges into it.
+// The theme toggle posts here; every tool reads the same file, so
+// the choice is one value across app, diff tool, and backups.
+func (s *Server) handlePreferences(w http.ResponseWriter, r *http.Request) {
+	preferences.Handler(s.prefsPath)(w, r)
 }
 
 // stepNav renders the left rail: in the photosync app the current
@@ -591,8 +611,9 @@ func (s *Server) stepNav(current string) string {
 		}
 	}
 	// Theme toggle at the bottom left of the sidebar: dark is the
-	// default, light is remembered in localStorage (theme.js).
-	b.WriteString(`<div class="rail-theme"><button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false">☀ Light theme</button></div>`)
+	// default; the choice is the shared preferences file's single
+	// theme value (theme.js posts the toggle there).
+	b.WriteString(preferences.ToggleButton(preferences.Theme(s.prefsPath)))
 	b.WriteString(`</div>`)
 	return b.String()
 }

@@ -69,6 +69,7 @@ import (
 	"time"
 
 	"github.com/jastribl/photosync/photos"
+	"github.com/jastribl/photosync/preferences"
 	"github.com/jastribl/photosync/savedselections"
 )
 
@@ -162,12 +163,17 @@ type Server struct {
 	// steps, theme toggle); standalone, a matching rail links back
 	// to the app's steps.
 	railRenderer func() string
+	// prefsPath is the shared website-preferences file
+	// (cache/preferences.json — theme today, extensible), the same
+	// one the app reads, so the theme is a single value across
+	// mounted and standalone. Tests point it at a temp file.
+	prefsPath string
 }
 
 // NewServer builds the web UI around an already-authenticated Photos
 // client.
 func NewServer(client *photos.Client) *Server {
-	s := &Server{client: client, mux: http.NewServeMux(), media: map[string]mediaRef{}, savedPath: savedselections.DefaultPath}
+	s := &Server{client: client, mux: http.NewServeMux(), media: map[string]mediaRef{}, savedPath: savedselections.DefaultPath, prefsPath: preferences.DefaultPath}
 	s.fetchMedia = func(req *http.Request) (*http.Response, error) {
 		return client.DoWithAuth(req)
 	}
@@ -198,10 +204,17 @@ func (s *Server) SetRailRenderer(render func() string) {
 	s.railRenderer = render
 }
 
+// SetPreferencesPath points the tool at a specific website-
+// preferences file. The photosync app passes its own path so the
+// mounted diff tool and the app share the one theme value.
+func (s *Server) SetPreferencesPath(path string) {
+	s.prefsPath = path
+}
+
 // standaloneRail is the sidebar when the tool runs on its own port:
 // the same rail shape as the app, with the steps linking to the
 // photosync app and the diff tool marked current.
-func standaloneRail() string {
+func standaloneRail(theme string) string {
 	return `<div class="rail">` +
 		`<nav class="step-nav" aria-label="Steps">` +
 		`<a class="step" data-step="sort" href="http://127.0.0.1:8768/sort">1 · Sort</a>` +
@@ -209,7 +222,7 @@ func standaloneRail() string {
 		`<a class="step" data-step="label" href="http://127.0.0.1:8768/label">3 · Label albums</a>` +
 		`</nav>` +
 		`<div class="rail-tools"><span class="rail-diff current" aria-current="page">Album diff tool</span></div>` +
-		`<div class="rail-theme"><button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false">☀ Light theme</button></div>` +
+		preferences.ToggleButton(theme) +
 		`</div>`
 }
 
@@ -218,6 +231,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /app.js", s.handleJS)
 	s.mux.HandleFunc("GET /style.css", s.handleCSS)
 	s.mux.HandleFunc("GET /theme.js", s.handleThemeJS)
+	s.mux.HandleFunc("GET /api/preferences", s.handlePreferences)
+	s.mux.HandleFunc("POST /api/preferences", s.handlePreferences)
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("GET /api/thumb", s.handleThumb)
 	s.mux.HandleFunc("GET /api/video", s.handleVideo)
@@ -237,13 +252,23 @@ func (s *Server) routes() {
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	rail := standaloneRail()
+	rail := standaloneRail(preferences.Theme(s.prefsPath))
 	if s.railRenderer != nil {
 		rail = s.railRenderer()
 	}
 	html := strings.Replace(string(indexHTML), "<!--STEP_NAV-->", rail, 1)
+	// Stamp the stored theme on <html> so the first paint is
+	// already right — no flash of the wrong theme.
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write([]byte(html))
+	w.Write(preferences.InjectTheme([]byte(html), s.prefsPath))
+}
+
+// handlePreferences serves the shared website preferences
+// (cache/preferences.json): GET the object, POST merges into it.
+// Same file the app uses, so the theme toggle here and there are
+// one value.
+func (s *Server) handlePreferences(w http.ResponseWriter, r *http.Request) {
+	preferences.Handler(s.prefsPath)(w, r)
 }
 
 func (s *Server) handleThemeJS(w http.ResponseWriter, r *http.Request) {

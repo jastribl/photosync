@@ -76,6 +76,7 @@ func newTestServer(t *testing.T, root string, places suggest.PlacesClient) *Serv
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
+	s.prefsPath = filepath.Join(t.TempDir(), "preferences.json")
 	t.Cleanup(func() { s.Cleanup() })
 	return s
 }

@@ -65,6 +65,7 @@ func ServePhotosync(cfg suggest.Config, photosClient *photos.Client, port int) e
 	s.photos = photosClient
 	s.endToEnd = true
 	diff := findmissing.NewServer(photosClient)
+	diff.SetPreferencesPath(s.prefsPath)
 	// The diff page carries the same left rail as the app pages
 	// (folder block, steps linking back, theme toggle), rendered
 	// per request so the folder shown is the current one.

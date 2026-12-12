@@ -36,7 +36,10 @@ func newPhotosyncTestServer(t *testing.T, root string) (*Server, *stubPhotosClie
 		filepath.Join(dir, "photos-usage.json"),
 	)
 	s.endToEnd = true
-	s.mountFindmissing(findmissing.NewServer(nil).Handler())
+	s.prefsPath = filepath.Join(dir, "preferences.json")
+	diff := findmissing.NewServer(nil)
+	diff.SetPreferencesPath(s.prefsPath)
+	s.mountFindmissing(diff.Handler())
 	s.sort = newSortState()
 	s.lastFolderPath = filepath.Join(dir, "photosync-last-folder.txt")
 	return s, stub
