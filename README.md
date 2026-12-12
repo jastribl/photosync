@@ -90,26 +90,43 @@ offered for one-click reopening. Every page has a left rail: the
 current folder and a Change folder link at the top (switching
 re-initializes every step for the new folder), then the steps as a
 vertical tab list, with the main content to the right. Below the
-steps, **Album diff ↗** opens the findmissing diff tool in a new
-tab, hosted in this same app at `/findmissing/` and sharing the
+steps, **Album diff tool ↗** opens the findmissing diff tool in a
+new tab, hosted in this same app at `/findmissing/` and sharing the
 saved-selections list — it is not a step and works before a folder
-is chosen. (The standalone `findmissing` on 8766 remains as a
-manual backup; running both at once has the usual load-once caveat
-for the shared saved list.)
+is chosen. The diff tool carries the same sidebar and styling, so
+it reads as part of the app. Everything is dark by default; the
+theme toggle at the bottom left of the sidebar switches to light
+and remembers the choice in the browser (`localStorage`). (The
+standalone `findmissing` on 8766 remains as a manual backup, with
+the same sidebar linking back to the app steps; running both at
+once has the usual load-once caveat for the shared saved list.)
+
+Steps gate on the folder's state: **Name** stays disabled until a
+folder is chosen and no loose pictures remain in the root, and
+**Label** also requires every date folder to have a name — no bare
+`YYYY-MM-DD` folders, empty or no-GPS ones included. Disabled tabs
+say why on hover, direct navigation redirects to the earliest
+incomplete step, and the landing page routes the same way (loose
+pictures → Sort, bare folders → Name, everything named → Label).
+Non-date directories in the root never block labelling.
 
 The steps:
 
-1. **Sort** (`/sort`) — only when pictures sit loose at the top level
-   of the folder (not yet split into `YYYY-MM-DD` date folders);
-   otherwise the app goes straight to naming. Two buttons, both
+1. **Sort** (`/sort`) — pictures sitting loose at the top level
+   of the folder (not yet split into `YYYY-MM-DD` date folders).
+   Two buttons, both
    available: **Sort with Picker** picks the new photos in Google
    Photos and moves each matching file into its date folder (the
    `sortlocal` logic), and **Sort by dates** uses each file's own
    date with no picking. Whatever is left over stays listed with the
    reason (no match in the pick, multiple matches, no readable date,
-   name already in the target folder): sort those by hand, hit
-   **Refresh**, or just continue — leftovers never block the next
-   step. Moves never overwrite an existing file. If a named folder
+   name already in the target folder): sort those by hand and hit
+   **Refresh** — naming unlocks once nothing loose remains. Moves
+   never overwrite an existing file. A matching Apple `.AAE`
+   sidecar moves with its photo (in both sort methods and in
+   `sortlocal`); if the target folder already has that sidecar
+   name, it stays in the root and the sort results say so. Orphan
+   `.AAE` files are ignored and never count as loose pictures. If a named folder
    for the date already exists (`2026-11-01 - Souvla, Dim Sum
    King`), sorted files go into it instead of a bare date folder
    beside it, so an already-named day is never split in two; with
@@ -298,12 +315,20 @@ The flow, per album:
    loaded again later from the **Load saved** dialog on each
    album, which lists the same saved selections findmissing uses
    (`cache/saved-picker-sessions.json`) — so a batch labelled into
-   several albums is not re-picked every time. Choosing one closes
-   the dialog right away and loads in the background (a spinner on
-   that album's card), so another album can be loaded in parallel
-   meanwhile; a failed load's message lands on the card. Stale
-   saves are removed with the trash control in that dialog; there
-   is no saved section on the page itself.
+   several albums is not re-picked every time. Saved selections
+   record whether they are an entire album or a random selection:
+   this dialog lists album picks (plus older untagged saves, badged
+   **Untagged**, which load anywhere), findmissing's Load as album /
+   Load as pictures filter the same way, and every row carries a
+   type badge. Saving over an existing name + type asks first —
+   overwrite, add new, or cancel — in both tools. Choosing one
+   closes the dialog right away and loads in the background (a
+   spinner on that album's card), so another album can be loaded
+   in parallel meanwhile; a failed load's message lands on the
+   card. Stale saves are removed with the trash control in that
+   dialog, after a confirmation; there is no saved section on the
+   page itself. **Refresh albums** sits right-aligned on the
+   Albums heading line.
 2. Read the plan before writing anything: every folder is a row
    with a checkbox. A folder with photos in the album starts
    checked; unticking it greys the row ("not enabled for this
@@ -321,10 +346,14 @@ The flow, per album:
    the page session only, never cached: they travel with the run
    request, and reloading the page (or switching folders) forgets
    them, back to the membership defaults. **View visualization**
-   opens a new tab showing the picked photos newest-first with
-   label banners at their planned positions (unchecked rows
-   ghosted), read-only. The preview always shows exactly the text
-   the run will write.
+   opens a modal showing the picked photos newest-first with label
+   banners at their planned positions (unchecked rows ghosted),
+   read-only; close it with the ×, Escape, or a backdrop click.
+   Its labelled-range filter (on by default) shows only the photos
+   from the first to the last labelled folder — including photos
+   from folders not being labelled in between — and unticking it
+   shows the whole album. The preview always shows exactly the
+   text the run will write.
 3. Run it: one label at a time, in plan order, with per-label results
    and the same log lines the CLI prints. Stop finishes the current
    label, then stops — the labels already added stay.
