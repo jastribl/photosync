@@ -10,8 +10,17 @@
 const $ = (id) => document.getElementById(id);
 
 let state = null;
-let creating = false;
+// The two create operations share the server's create mutex, so
+// controls disable while either runs — but each section shows
+// only its own spinner: named creation in the named-create form,
+// create-missing in the stock section.
+let creatingNamed = false;
+let creatingMissing = false;
 let pollTimer = null;
+
+function anyCreating() {
+  return creatingNamed || creatingMissing;
+}
 
 function esc(s) {
   return String(s ?? "")
@@ -94,10 +103,10 @@ function render() {
   if (!state) return;
   $("summary").textContent = `${state.ready} of ${state.total} ready`;
   $("refreshing").hidden = !state.refreshing;
-  $("refresh").disabled = !!state.refreshing || creating;
-  $("create-named").disabled = creating;
-  $("named-title").disabled = creating;
-  $("creating-named").hidden = !creating;
+  $("refresh").disabled = !!state.refreshing || anyCreating();
+  $("create-named").disabled = anyCreating();
+  $("named-title").disabled = anyCreating();
+  $("creating-named").hidden = !creatingNamed;
   const warning = $("warning");
   warning.textContent = state.warning || "";
   warning.hidden = !state.warning;
@@ -113,10 +122,10 @@ function render() {
   const missing = state.missing || [];
   const button = $("create-missing");
   button.hidden = missing.length === 0;
-  button.disabled = creating;
+  button.disabled = anyCreating();
   button.textContent = `Create missing albums (${missing.length})`;
   $("all-ready").hidden = missing.length !== 0;
-  $("creating").hidden = !creating;
+  $("creating").hidden = !creatingMissing;
 }
 
 // Poll while a background refresh is in flight so the refreshed
@@ -185,8 +194,8 @@ function renderResult(data) {
 }
 
 async function createMissing() {
-  if (creating) return;
-  creating = true;
+  if (anyCreating()) return;
+  creatingMissing = true;
   showError("");
   render();
   try {
@@ -200,7 +209,7 @@ async function createMissing() {
   } catch (err) {
     showError(`Could not reach the server: ${err.message}`);
   } finally {
-    creating = false;
+    creatingMissing = false;
     render();
     schedulePoll();
   }
@@ -214,7 +223,7 @@ async function createMissing() {
 // the input so the name is not lost.
 async function createNamed(event) {
   event.preventDefault();
-  if (creating) return;
+  if (anyCreating()) return;
   const input = $("named-title");
   const title = input.value.trim();
   const result = $("named-result");
@@ -223,7 +232,7 @@ async function createNamed(event) {
     input.focus();
     return;
   }
-  creating = true;
+  creatingNamed = true;
   showError("");
   render();
   try {
@@ -258,7 +267,7 @@ async function createNamed(event) {
   } catch (err) {
     result.innerHTML = `<p class="error-inline">Could not reach the server: ${esc(err.message)}</p>`;
   } finally {
-    creating = false;
+    creatingNamed = false;
     render();
     schedulePoll();
   }
