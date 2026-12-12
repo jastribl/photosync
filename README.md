@@ -95,8 +95,12 @@ new tab, hosted in this same app at `/findmissing/` and sharing the
 saved-selections list — it is not a step and works before a folder
 is chosen. The diff tool carries the same sidebar and styling, so
 it reads as part of the app. Everything is dark by default; the
-theme toggle at the bottom left of the sidebar switches to light
-and remembers the choice in the browser (`localStorage`). (The
+theme toggle at the bottom left of the sidebar switches to light.
+The choice is a single server-side value in the general website
+preferences file (`cache/preferences.json`, a JSON object —
+`{"theme": "dark"}` today, extensible with future keys preserved),
+shared by the app, the diff tool, and the backup tools, so it is
+the same on every page and port. (The
 standalone `findmissing` on 8766 remains as a manual backup, with
 the same sidebar linking back to the app steps; running both at
 once has the usual load-once caveat for the shared saved list.)
@@ -321,7 +325,9 @@ The flow, per album:
    **Untagged**, which load anywhere), findmissing's Load as album /
    Load as pictures filter the same way, and every row carries a
    type badge. Saving over an existing name + type asks first —
-   overwrite, add new, or cancel — in both tools. Choosing one
+   overwrite, add new, or cancel — in both tools, and a successful
+   save shows a transient green "✓ Saved!" beside the Save button
+   (in findmissing's save rows too; never on failure). Choosing one
    closes the dialog right away and loads in the background (a
    spinner on that album's card), so another album can be loaded
    in parallel meanwhile; a failed load's message lands on the
