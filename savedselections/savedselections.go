@@ -45,6 +45,40 @@ import (
 // not a document — gitignored with the rest of cache/.
 const DefaultPath = "cache/saved-picker-sessions.json"
 
+// Selection kinds: whether a saved pick is an entire album or a
+// random selection of pictures. The kind is set by the save context
+// (an album pick saves as KindAlbum, a pictures pick as KindRandom)
+// and filters loading: an album context only offers album selections,
+// a pictures context only random ones. Selections saved before kinds
+// existed have Kind "" (legacy/untagged) and load in both contexts,
+// so existing saves are never hidden.
+const (
+	KindAlbum  = "album"
+	KindRandom = "random"
+)
+
+// KindForSide maps a save/load side to its selection kind: the album
+// side is an album, the pictures side is a random selection.
+func KindForSide(side string) string {
+	if side == "album" {
+		return KindAlbum
+	}
+	return KindRandom
+}
+
+// MatchesKind reports whether a selection of kind selKind may load
+// into a context wanting kind: exact match, or legacy untagged.
+func MatchesKind(selKind, kind string) bool {
+	return selKind == "" || selKind == kind
+}
+
+// Save decisions for a duplicate (same name and kind already saved):
+// the user is asked, never auto-overwritten.
+const (
+	DecisionOverwrite = "overwrite"
+	DecisionAddNew    = "add-new"
+)
+
 // Selection is one named pick: the items as they were picked, and the
 // Picker session they came from (for a fresh re-fetch while it is
 // still alive), with that session's expiry so a load can tell whether
@@ -52,20 +86,75 @@ const DefaultPath = "cache/saved-picker-sessions.json"
 type Selection struct {
 	ID             string              `json:"id"`
 	Name           string              `json:"name"`
+	Kind           string              `json:"kind,omitempty"`
 	SavedAt        time.Time           `json:"savedAt"`
 	SessionID      string              `json:"sessionId"`
 	SessionExpires time.Time           `json:"sessionExpires,omitempty"`
 	Items          []*photos.MediaItem `json:"items"`
 }
 
-// Meta is what a page lists: the name, when it was saved, and how
-// many photos are in it. The items themselves travel only on load.
+// Meta is what a page lists: the name, kind, when it was saved, and
+// how many photos are in it. The items themselves travel only on load.
 type Meta struct {
 	ID             string    `json:"id"`
 	Name           string    `json:"name"`
+	Kind           string    `json:"kind,omitempty"`
 	SavedAt        time.Time `json:"savedAt"`
 	Count          int       `json:"count"`
 	SessionExpired bool      `json:"sessionExpired,omitempty"`
+}
+
+// MetaOf is one selection's display form.
+func MetaOf(sel Selection) Meta {
+	return Meta{
+		ID:             sel.ID,
+		Name:           sel.Name,
+		Kind:           sel.Kind,
+		SavedAt:        sel.SavedAt,
+		Count:          len(sel.Items),
+		SessionExpired: !sel.SessionExpires.IsZero() && time.Now().After(sel.SessionExpires),
+	}
+}
+
+// FindDuplicate returns the index of the newest selection with the
+// same name and kind, or -1. Legacy untagged selections are not the
+// same kind as a typed save, so they never trigger the prompt.
+func FindDuplicate(selections []Selection, name, kind string) int {
+	best := -1
+	for i, sel := range selections {
+		if sel.Name != name || sel.Kind != kind {
+			continue
+		}
+		if best < 0 || !sel.SavedAt.Before(selections[best].SavedAt) {
+			best = i
+		}
+	}
+	return best
+}
+
+// PrepareSave applies a save to the list. When a selection with the
+// same name and kind already exists and decision is empty, it
+// returns that duplicate and no next list — the caller asks the user
+// (overwrite, add new, or cancel) and retries with the decision.
+// Overwrite replaces the duplicate in place, keeping its ID; add-new
+// (and no duplicate) appends. The input list is not mutated.
+func PrepareSave(selections []Selection, sel Selection, decision string) (next []Selection, saved Selection, duplicate *Selection) {
+	if idx := FindDuplicate(selections, sel.Name, sel.Kind); idx >= 0 {
+		switch decision {
+		case DecisionOverwrite:
+			sel.ID = selections[idx].ID
+			next = append([]Selection{}, selections...)
+			next[idx] = sel
+			return next, sel, nil
+		case DecisionAddNew:
+			// fall through to append
+		default:
+			dup := selections[idx]
+			return nil, sel, &dup
+		}
+	}
+	next = append(append([]Selection{}, selections...), sel)
+	return next, sel, nil
 }
 
 type file struct {
@@ -134,13 +223,7 @@ func NewID() string {
 func Metas(selections []Selection) []Meta {
 	metas := make([]Meta, 0, len(selections))
 	for _, sel := range selections {
-		metas = append(metas, Meta{
-			ID:             sel.ID,
-			Name:           sel.Name,
-			SavedAt:        sel.SavedAt,
-			Count:          len(sel.Items),
-			SessionExpired: !sel.SessionExpires.IsZero() && time.Now().After(sel.SessionExpires),
-		})
+		metas = append(metas, MetaOf(sel))
 	}
 	sort.SliceStable(metas, func(i, j int) bool {
 		return metas[i].SavedAt.After(metas[j].SavedAt)

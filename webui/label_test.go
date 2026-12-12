@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jastribl/photosync/photos"
+	"github.com/jastribl/photosync/savedselections"
 	"github.com/jastribl/photosync/suggest"
 )
 
@@ -787,5 +788,49 @@ func TestLabelPickClear(t *testing.T) {
 	}
 	if _, body := postJSON(t, s, "/api/label/albums/album-2/pick/clear", "{}"); body["ok"].(bool) {
 		t.Error("clearing while a pick is in flight should be refused")
+	}
+}
+
+func TestLabelSavedKindOverwriteAndRandomRefused(t *testing.T) {
+	s, _ := newLabelTestServer(t)
+	pickAlbum(t, s, "album-1", 3)
+	_, body := postJSON(t, s, "/api/label/albums/album-1/pick/save", `{"name":"Trip"}`)
+	saved := body["saved"].(map[string]any)
+	if saved["kind"] != "album" {
+		t.Fatalf("labelling save kind = %v, want album", saved["kind"])
+	}
+	savedID := saved["id"].(string)
+
+	// Same name + kind, no decision: duplicate prompt data, no write.
+	_, body = postJSON(t, s, "/api/label/albums/album-1/pick/save", `{"name":"Trip"}`)
+	if body["ok"].(bool) || body["duplicate"] != true {
+		t.Fatalf("duplicate save = %v, want duplicate prompt", body)
+	}
+	if existing := body["existing"].(map[string]any); existing["id"] != savedID {
+		t.Errorf("existing = %v, want %s", existing, savedID)
+	}
+	// Overwrite keeps the ID; add-new keeps both.
+	_, body = postJSON(t, s, "/api/label/albums/album-1/pick/save", `{"name":"Trip","decision":"overwrite"}`)
+	if !body["ok"].(bool) || body["saved"].(map[string]any)["id"] != savedID {
+		t.Fatalf("overwrite = %v, want same ID", body)
+	}
+	_, body = postJSON(t, s, "/api/label/albums/album-1/pick/save", `{"name":"Trip","decision":"add-new"}`)
+	if !body["ok"].(bool) || body["saved"].(map[string]any)["id"] == savedID {
+		t.Fatalf("add-new = %v, want a new ID", body)
+	}
+
+	// A random selection in the shared list cannot load as an album;
+	// a legacy untagged one can.
+	s.label.mu.Lock()
+	s.label.saved = append(s.label.saved,
+		savedselections.Selection{ID: "rand-1", Name: "Random", Kind: savedselections.KindRandom, Items: labelItems()},
+		savedselections.Selection{ID: "legacy-1", Name: "Legacy", Items: labelItems()},
+	)
+	s.label.mu.Unlock()
+	if _, body := postJSON(t, s, "/api/label/albums/album-2/pick/load", `{"savedId":"rand-1"}`); body["ok"].(bool) {
+		t.Errorf("random selection should not load into an album: %v", body)
+	}
+	if _, body := postJSON(t, s, "/api/label/albums/album-2/pick/load", `{"savedId":"legacy-1"}`); !body["ok"].(bool) {
+		t.Errorf("legacy selection should load into an album: %v", body)
 	}
 }

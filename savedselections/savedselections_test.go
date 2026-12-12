@@ -98,3 +98,60 @@ func TestDefaultName(t *testing.T) {
 		t.Errorf("pictures default name, got %q", got)
 	}
 }
+
+func TestKindsAndLegacyMatching(t *testing.T) {
+	if KindForSide("album") != KindAlbum || KindForSide("pictures") != KindRandom {
+		t.Errorf("side kinds = %q/%q", KindForSide("album"), KindForSide("pictures"))
+	}
+	for _, tc := range []struct {
+		sel, want string
+		ok        bool
+	}{
+		{KindAlbum, KindAlbum, true},
+		{KindAlbum, KindRandom, false},
+		{KindRandom, KindAlbum, false},
+		{KindRandom, KindRandom, true},
+		{"", KindAlbum, true},
+		{"", KindRandom, true},
+	} {
+		if got := MatchesKind(tc.sel, tc.want); got != tc.ok {
+			t.Errorf("MatchesKind(%q,%q) = %v, want %v", tc.sel, tc.want, got, tc.ok)
+		}
+	}
+}
+
+func TestPrepareSaveDuplicateDecisions(t *testing.T) {
+	old := Selection{ID: "old", Name: "Trip", Kind: KindAlbum, SavedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Items: []*photos.MediaItem{testItem("a.jpg", "u1")}}
+	legacy := Selection{ID: "legacy", Name: "Trip", SavedAt: time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)}
+	randomSameName := Selection{ID: "rand", Name: "Trip", Kind: KindRandom, SavedAt: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)}
+	list := []Selection{old, legacy, randomSameName}
+	fresh := Selection{ID: "fresh", Name: "Trip", Kind: KindAlbum, SavedAt: time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC), Items: []*photos.MediaItem{testItem("b.jpg", "u2"), testItem("c.jpg", "u3")}}
+
+	// Undecided: duplicate reported, nothing applied. Legacy and
+	// random same-name selections do not count as duplicates.
+	next, _, dup := PrepareSave(list, fresh, "")
+	if next != nil || dup == nil || dup.ID != "old" {
+		t.Fatalf("undecided = next %v dup %+v, want duplicate old", next, dup)
+	}
+	// Overwrite: same ID, fresh items/date, list size unchanged.
+	next, saved, dup := PrepareSave(list, fresh, DecisionOverwrite)
+	if dup != nil || len(next) != 3 || saved.ID != "old" || len(saved.Items) != 2 || !saved.SavedAt.Equal(fresh.SavedAt) {
+		t.Errorf("overwrite = saved %+v next %d, want ID old with fresh contents", saved, len(next))
+	}
+	if list[0].ID != "old" || len(list[0].Items) != 1 {
+		t.Errorf("input list mutated: %+v", list[0])
+	}
+	// Add new: both kept.
+	next, saved, dup = PrepareSave(list, fresh, DecisionAddNew)
+	if dup != nil || len(next) != 4 || saved.ID != "fresh" {
+		t.Errorf("add-new = saved %+v next %d, want fresh appended", saved, len(next))
+	}
+	// No duplicate: appends without a decision.
+	next, _, dup = PrepareSave(list, Selection{ID: "x", Name: "Other", Kind: KindAlbum}, "")
+	if dup != nil || len(next) != 4 {
+		t.Errorf("no-duplicate save = next %d dup %+v", len(next), dup)
+	}
+	if meta := MetaOf(fresh); meta.Kind != KindAlbum {
+		t.Errorf("meta kind = %q, want album", meta.Kind)
+	}
+}

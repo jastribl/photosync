@@ -435,3 +435,85 @@ func TestSavedLoadUnknownIs404(t *testing.T) {
 		t.Errorf("loading an unknown id should be 404, got %d", rec.Code)
 	}
 }
+
+func TestSavedKindsOverwriteAndLoadFiltering(t *testing.T) {
+	s := testSavedServer(t)
+	s.album = pickState{sessionID: "sess-album", items: testSavedItems(2), done: true}
+	if rec := postJSON(t, s, "/api/saved", `{"name":"Trip","side":"album"}`); rec.Code != 200 {
+		t.Fatalf("album save = %d: %s", rec.Code, rec.Body.String())
+	}
+	saved := getState(t, s).Saved
+	if len(saved) != 1 || saved[0].Kind != savedselections.KindAlbum {
+		t.Fatalf("album save kind = %+v", saved)
+	}
+	albumID := saved[0].ID
+
+	// Same name + kind without a decision: 409 duplicate, no write.
+	s.album = pickState{sessionID: "sess-album-2", items: testSavedItems(3), done: true}
+	rec := postJSON(t, s, "/api/saved", `{"name":"Trip","side":"album"}`)
+	if rec.Code != 409 || !strings.Contains(rec.Body.String(), `"duplicate":true`) {
+		t.Fatalf("duplicate save = %d %s, want 409 duplicate", rec.Code, rec.Body.String())
+	}
+	if got := getState(t, s).Saved; len(got) != 1 || got[0].Count != 2 {
+		t.Fatalf("undecided duplicate changed the list: %+v", got)
+	}
+	// Overwrite keeps the ID and takes the new items.
+	if rec := postJSON(t, s, "/api/saved", `{"name":"Trip","side":"album","decision":"overwrite"}`); rec.Code != 200 {
+		t.Fatalf("overwrite = %d: %s", rec.Code, rec.Body.String())
+	}
+	saved = getState(t, s).Saved
+	if len(saved) != 1 || saved[0].ID != albumID || saved[0].Count != 3 {
+		t.Fatalf("overwrite result = %+v, want same ID with 3", saved)
+	}
+	// Add new keeps both.
+	if rec := postJSON(t, s, "/api/saved", `{"name":"Trip","side":"album","decision":"add-new"}`); rec.Code != 200 {
+		t.Fatalf("add-new = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := getState(t, s).Saved; len(got) != 2 {
+		t.Fatalf("add-new list = %+v, want 2", got)
+	}
+	// Same name, pictures side: random kind, no duplicate prompt.
+	s.pictures = pickState{sessionID: "sess-pics", items: testSavedItems(1), done: true}
+	if rec := postJSON(t, s, "/api/saved", `{"name":"Trip","side":"pictures"}`); rec.Code != 200 {
+		t.Fatalf("random same-name save = %d: %s", rec.Code, rec.Body.String())
+	}
+	var randomID string
+	for _, meta := range getState(t, s).Saved {
+		if meta.Kind == savedselections.KindRandom {
+			randomID = meta.ID
+		}
+	}
+	if randomID == "" {
+		t.Fatalf("pictures save should be random kind: %+v", getState(t, s).Saved)
+	}
+	// Load filtering is enforced server-side.
+	if rec := postJSON(t, s, "/api/saved/load", fmt.Sprintf(`{"id":%q,"side":"pictures"}`, albumID)); rec.Code != 400 {
+		t.Errorf("album selection as pictures = %d, want 400", rec.Code)
+	}
+	if rec := postJSON(t, s, "/api/saved/load", fmt.Sprintf(`{"id":%q,"side":"album"}`, randomID)); rec.Code != 400 {
+		t.Errorf("random selection as album = %d, want 400", rec.Code)
+	}
+	if rec := postJSON(t, s, "/api/saved/load", fmt.Sprintf(`{"id":%q,"side":"pictures"}`, randomID)); rec.Code != 200 {
+		t.Errorf("random selection as pictures = %d, want 200", rec.Code)
+	}
+}
+
+func TestSavedLegacyLoadsInBothContexts(t *testing.T) {
+	s := testSavedServer(t)
+	legacy := savedselections.Selection{
+		ID: "legacy-1", Name: "Old save", SavedAt: time.Now(),
+		Items: testSavedItems(1),
+	}
+	if err := savedselections.Write(s.savedPath, []savedselections.Selection{legacy}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := postJSON(t, s, "/api/saved/load", `{"id":"legacy-1","side":"album"}`); rec.Code != 200 {
+		t.Errorf("legacy as album = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := postJSON(t, s, "/api/saved/load", `{"id":"legacy-1","side":"pictures"}`); rec.Code != 200 {
+		t.Errorf("legacy as pictures = %d: %s", rec.Code, rec.Body.String())
+	}
+	if meta := getState(t, s).Saved[0]; meta.Kind != "" {
+		t.Errorf("legacy kind = %q, want untagged", meta.Kind)
+	}
+}

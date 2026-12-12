@@ -229,6 +229,21 @@ button.primary:hover:not(:disabled) { background: var(--accent-hover); }
 }
 
 .saved-actions { display: flex; gap: 6px; flex-wrap: nowrap; flex-shrink: 0; }
+.saved-kind { flex-shrink: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--badge-text); background: var(--badge-bg); border-radius: 999px; padding: 2px 7px; }
+button.danger { color: var(--danger); border-color: var(--danger-border); }
+button.danger:hover:not(:disabled) { color: var(--danger); border-color: var(--danger); }
+#saved-action-dialog {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  background: var(--surface);
+  color: var(--text);
+  padding: 18px 20px;
+  width: min(560px, calc(100vw - 48px));
+}
+#saved-action-dialog::backdrop { background: rgba(17, 24, 39, 0.45); }
+#saved-action-dialog h2 { font-size: 16px; margin: 0 0 10px; overflow-wrap: anywhere; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 
 /* Icon-only buttons in the saved rows: the rename pencil is a ghost
    icon beside the name, and the remove trash keeps the normal button

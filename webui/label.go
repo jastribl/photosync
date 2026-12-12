@@ -744,16 +744,16 @@ func (s *Server) labelPollStep(album *labelAlbumState) (done bool, count int, ph
 // it can be reloaded instead of re-picked. A blank name defaults to
 // "<album title> - yyyy/mm/dd" with today's date, the same default
 // the page pre-fills.
-func (s *Server) labelPickSaveLocked(album *labelAlbumState, name string) (*savedselections.Selection, error) {
+func (s *Server) labelPickSaveLocked(album *labelAlbumState, name, decision string) (*savedselections.Selection, *savedselections.Selection, error) {
 	if album.loading {
-		return nil, errors.New("a saved pick is loading into this album — wait for it to finish")
+		return nil, nil, errors.New("a saved pick is loading into this album — wait for it to finish")
 	}
 	if len(album.items) == 0 {
-		return nil, errors.New("nothing picked to save yet")
+		return nil, nil, errors.New("nothing picked to save yet")
 	}
 	s.ensureLabelSavedLocked()
 	if s.label.savedCorrupt {
-		return nil, errors.New("the saved selections file is corrupt — fix or delete it before saving, so nothing is overwritten")
+		return nil, nil, errors.New("the saved selections file is corrupt — fix or delete it before saving, so nothing is overwritten")
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -762,16 +762,25 @@ func (s *Server) labelPickSaveLocked(album *labelAlbumState, name string) (*save
 	saved := savedselections.Selection{
 		ID:             savedselections.NewID(),
 		Name:           name,
+		Kind:           savedselections.KindAlbum,
 		SavedAt:        time.Now(),
 		SessionID:      album.sessionID,
 		SessionExpires: album.sessionExpires,
 		Items:          album.items,
 	}
-	s.label.saved = append([]savedselections.Selection{saved}, s.label.saved...)
-	if err := savedselections.Write(s.label.savedPath, s.label.saved); err != nil {
-		return nil, err
+	// Same name + kind already saved: ask first (the page prompts
+	// overwrite / add new / cancel) — never auto-overwrite.
+	next, saved, duplicate := savedselections.PrepareSave(s.label.saved, saved, decision)
+	if duplicate != nil {
+		return nil, duplicate, nil
 	}
-	return &saved, nil
+	previous := s.label.saved
+	s.label.saved = next
+	if err := savedselections.Write(s.label.savedPath, s.label.saved); err != nil {
+		s.label.saved = previous
+		return nil, nil, err
+	}
+	return &saved, nil, nil
 }
 
 // labelPickLoad loads a saved selection as one album's pick. A live
@@ -813,6 +822,10 @@ func (s *Server) labelPickLoad(albumID, savedID string) (stale string, count int
 	if !found {
 		s.label.mu.Unlock()
 		return "", 0, errors.New("that saved selection is gone")
+	}
+	if !savedselections.MatchesKind(saved.Kind, savedselections.KindAlbum) {
+		s.label.mu.Unlock()
+		return "", 0, errors.New("that saved selection is a random selection, not an album pick")
 	}
 	album.loading = true
 	s.label.mu.Unlock()
@@ -1323,7 +1336,8 @@ func (s *Server) handleLabelPickSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name string `json:"name"`
+		Name     string `json:"name"`
+		Decision string `json:"decision"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "bad request"})
@@ -1336,12 +1350,16 @@ func (s *Server) handleLabelPickSave(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	saved, err := s.labelPickSaveLocked(album, req.Name)
+	saved, duplicate, err := s.labelPickSaveLocked(album, req.Name, req.Decision)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "saved": savedselections.Metas([]savedselections.Selection{*saved})[0]})
+	if duplicate != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "duplicate": true, "existing": savedselections.MetaOf(*duplicate)})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "saved": savedselections.MetaOf(*saved)})
 }
 
 func (s *Server) handleLabelPickLoad(w http.ResponseWriter, r *http.Request) {

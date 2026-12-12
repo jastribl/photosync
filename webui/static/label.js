@@ -31,6 +31,7 @@ let planUnchecked = {}; // "albumID|folderID" -> true when unchecked
 let labelRoot = null; // root the session plan state belongs to
 let savedDialogAlbumId = null; // album the Load saved dialog loads into
 let savedDialogError = "";
+let pendingSavedAction = null; // overwrite prompt or delete confirmation awaiting a choice
 // Saved-pick loads run in the background: choosing one closes the
 // dialog at once, the album card shows a spinner, and another album
 // can be loaded in parallel meanwhile. loadingAlbums tracks the
@@ -246,6 +247,12 @@ function renderAlbums() {
 // is seen (rename stays in findmissing).
 const ICON_TRASH = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>';
 
+function savedKindLabel(kind) {
+  if (kind === "album") return "Album";
+  if (kind === "random") return "Random";
+  return "Untagged";
+}
+
 function fmtSavedDate(iso) {
   const d = new Date(iso);
   if (isNaN(d)) return "";
@@ -259,20 +266,24 @@ function renderSavedDialog(force) {
   const err = $("saved-dialog-error");
   err.hidden = !savedDialogError;
   err.textContent = savedDialogError;
-  const saved = (state && state.saved) || [];
+  const allSaved = (state && state.saved) || [];
+  // Album context: album selections plus legacy untagged ones
+  // (saved before types existed — never hide existing saves).
+  const saved = allSaved.filter((sel) => !sel.kind || sel.kind === "album");
   let html = "";
   if (state && state.savedCorrupt) {
     html = `<p class="error-inline">The saved selections file is corrupt — the list is empty and saves are refused, so nothing is overwritten. Fix or delete <code>cache/saved-picker-sessions.json</code> to save again.</p>`;
   } else if (saved.length === 0) {
-    html = `<p class="hint dialog-hint">No saved picks yet — pick an album's photos, then Save the pick to load it again later.</p>`;
+    html = `<p class="hint dialog-hint">No saved album picks yet — pick an album's photos, then Save the pick to load it again later.</p>`;
   } else {
     html = `<ul class="saved-list">`;
     for (const sel of saved) {
       html += `<li class="saved-row" title="${esc(sel.name)}">
         <span class="saved-name">${esc(sel.name)}</span>
+        <span class="saved-kind">${savedKindLabel(sel.kind)}</span>
         <span class="saved-meta">${sel.count} photo${sel.count === 1 ? "" : "s"} · ${esc(fmtSavedDate(sel.savedAt))}${sel.sessionExpired ? " · session expired" : ""}</span>
         <button type="button" data-action="saved-load" data-saved="${esc(sel.id)}" data-name="${esc(sel.name)}">Load</button>
-        <button type="button" class="icon-only" data-action="saved-remove" data-saved="${esc(sel.id)}" title="Remove" aria-label="Remove saved pick ${esc(sel.name)}">${ICON_TRASH}</button>
+        <button type="button" class="icon-only" data-action="saved-remove" data-saved="${esc(sel.id)}" data-name="${esc(sel.name)}" title="Remove" aria-label="Remove saved pick ${esc(sel.name)}">${ICON_TRASH}</button>
       </li>`;
     }
     html += "</ul>";
@@ -302,6 +313,54 @@ function closeSavedDialog() {
     dlg.removeAttribute("open");
   }
   savedDialogAlbumId = null;
+}
+
+// Overwrite prompt and delete confirmation share one small dialog.
+// It stacks above the Load saved dialog when opened from there.
+function openSavedActionDialog(action) {
+  pendingSavedAction = action;
+  const dlg = $("saved-action-dialog");
+  $("saved-action-title").textContent = action.title;
+  $("saved-action-message").textContent = action.message;
+  dlg.querySelector('[data-action="saved-action-overwrite"]').hidden = action.type !== "overwrite";
+  dlg.querySelector('[data-action="saved-action-add-new"]').hidden = action.type !== "overwrite";
+  dlg.querySelector('[data-action="saved-action-delete"]').hidden = action.type !== "delete";
+  if (typeof dlg.showModal === "function") {
+    if (!dlg.open) dlg.showModal();
+  } else {
+    dlg.setAttribute("open", "");
+  }
+}
+
+function closeSavedActionDialog() {
+  const dlg = $("saved-action-dialog");
+  if (typeof dlg.close === "function" && dlg.open) {
+    dlg.close();
+  } else {
+    dlg.removeAttribute("open");
+  }
+  pendingSavedAction = null;
+}
+
+async function savePick(albumId, name, decision) {
+  const data = await postJSON(`/api/label/albums/${encodeURIComponent(albumId)}/pick/save`, { name, decision: decision || "" });
+  if (data.duplicate && !decision) {
+    const existing = data.existing || {};
+    openSavedActionDialog({
+      type: "overwrite",
+      albumId,
+      name,
+      title: "Saved pick already exists",
+      message: `An album saved pick named "${existing.name || name}" already exists (${existing.count || 0} photos, saved ${fmtSavedDate(existing.savedAt)}). Overwrite it with this pick, or add a new saved pick?`,
+    });
+    return;
+  }
+  if (!data.ok) {
+    showError(data.error || "Could not save the pick.");
+  } else {
+    delete saveNameDrafts[albumId];
+  }
+  await loadState();
 }
 
 // Choosing a saved pick closes the dialog immediately; the load
@@ -583,7 +642,30 @@ document.addEventListener("click", async (e) => {
     return;
   }
   if (action === "saved-remove") {
-    await removeSaved(target.dataset.saved);
+    openSavedActionDialog({
+      type: "delete",
+      savedId: target.dataset.saved,
+      title: "Delete saved pick?",
+      message: `Delete the saved pick "${target.dataset.name || ""}"? This cannot be undone.`,
+    });
+    return;
+  }
+  if (action === "saved-action-cancel") {
+    closeSavedActionDialog();
+    return;
+  }
+  if (action === "saved-action-overwrite" || action === "saved-action-add-new") {
+    const pending = pendingSavedAction;
+    closeSavedActionDialog();
+    if (pending && pending.type === "overwrite") {
+      await savePick(pending.albumId, pending.name, action === "saved-action-overwrite" ? "overwrite" : "add-new");
+    }
+    return;
+  }
+  if (action === "saved-action-delete") {
+    const pending = pendingSavedAction;
+    closeSavedActionDialog();
+    if (pending && pending.type === "delete") await removeSaved(pending.savedId);
     return;
   }
   if (!albumId) return;
@@ -610,13 +692,7 @@ document.addEventListener("click", async (e) => {
   }
   if (action === "save-pick") {
     const nameInput = albumEl.querySelector(".save-name");
-    const data = await postJSON(`/api/label/albums/${encodeURIComponent(albumId)}/pick/save`, { name: nameInput ? nameInput.value.trim() : "" });
-    if (!data.ok) {
-      showError(data.error || "Could not save the pick.");
-    } else {
-      delete saveNameDrafts[albumId];
-    }
-    await loadState();
+    await savePick(albumId, nameInput ? nameInput.value.trim() : "");
     return;
   }
   if (action === "open-saved-dialog") {
@@ -752,8 +828,16 @@ $("saved-dialog").addEventListener("click", (e) => {
 $("saved-dialog").addEventListener("close", () => {
   savedDialogAlbumId = null;
 });
+$("saved-action-dialog").addEventListener("click", (e) => {
+  if (e.target === e.currentTarget) closeSavedActionDialog();
+});
+$("saved-action-dialog").addEventListener("close", () => {
+  pendingSavedAction = null;
+});
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && $("saved-dialog").open) closeSavedDialog();
+  if (e.key !== "Escape") return;
+  if ($("saved-action-dialog").open) closeSavedActionDialog();
+  else if ($("saved-dialog").open) closeSavedDialog();
 });
 
 loadState();

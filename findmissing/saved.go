@@ -66,8 +66,9 @@ func (s *Server) savedMetasLocked() []savedselections.Meta {
 }
 
 type saveSelectionRequest struct {
-	Name string `json:"name"`
-	Side string `json:"side"`
+	Name     string `json:"name"`
+	Side     string `json:"side"`
+	Decision string `json:"decision"`
 }
 
 // handleSavedSave saves the side's current pick under a name. A blank
@@ -101,25 +102,37 @@ func (s *Server) handleSavedSave(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "nothing picked to save yet", http.StatusBadRequest)
 		return
 	}
-	name := req.Name
+	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		name = savedselections.DefaultName(req.Side, len(items))
 	}
 	sel := savedselections.Selection{
 		ID:             savedselections.NewID(),
 		Name:           name,
+		Kind:           savedselections.KindForSide(req.Side),
 		SavedAt:        time.Now(),
 		SessionID:      sessionID,
 		SessionExpires: sessionExpires,
 		Items:          items,
 	}
-	next := append(append([]savedselections.Selection{}, s.saved...), sel)
+	// Same name + kind already saved: ask first (the page prompts
+	// overwrite / add new / cancel) — never auto-overwrite. The
+	// conflict travels as JSON so the page can prompt and retry.
+	next, saved, duplicate := savedselections.PrepareSave(s.saved, sel, req.Decision)
+	if duplicate != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok": false, "duplicate": true, "existing": savedselections.MetaOf(*duplicate),
+		})
+		return
+	}
 	if err := savedselections.Write(s.savedPath, next); err != nil {
 		http.Error(w, fmt.Sprintf("could not save the selection: %v", err), http.StatusInternalServerError)
 		return
 	}
 	s.saved = next
-	writeJSON(w, map[string]bool{"ok": true})
+	writeJSON(w, map[string]any{"ok": true, "saved": savedselections.MetaOf(saved)})
 }
 
 type loadSelectionRequest struct {
@@ -158,6 +171,15 @@ func (s *Server) handleSavedLoad(w http.ResponseWriter, r *http.Request) {
 	if sel == nil {
 		s.mu.Unlock()
 		http.Error(w, "no saved selection with that id", http.StatusNotFound)
+		return
+	}
+	if !savedselections.MatchesKind(sel.Kind, savedselections.KindForSide(req.Side)) {
+		s.mu.Unlock()
+		if req.Side == "album" {
+			http.Error(w, "that saved selection is a random selection, not an album pick", http.StatusBadRequest)
+		} else {
+			http.Error(w, "that saved selection is an album pick, not a random selection", http.StatusBadRequest)
+		}
 		return
 	}
 	sessionID := sel.SessionID

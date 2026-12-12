@@ -34,6 +34,16 @@
     <button type="button" data-action="close-saved-dialog">Cancel</button>
   </div>
 </dialog>
+<dialog id="saved-action-dialog" aria-labelledby="saved-action-title">
+  <h2 id="saved-action-title"></h2>
+  <p id="saved-action-message" class="dialog-hint"></p>
+  <div class="dialog-actions">
+    <button type="button" data-action="saved-action-cancel">Cancel</button>
+    <button type="button" data-action="saved-action-add-new">Add new</button>
+    <button type="button" class="primary" data-action="saved-action-overwrite">Overwrite</button>
+    <button type="button" class="danger" data-action="saved-action-delete">Delete</button>
+  </div>
+</dialog>
 </div>
 </div>
 <script src="/label.js"></script>

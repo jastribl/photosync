@@ -237,6 +237,38 @@ let savedError = '';
 // rename would otherwise wipe what was typed.
 let renamingId = null;
 let renamingDraft = null;
+let pendingSavedAction = null; // overwrite prompt or delete confirmation awaiting a choice
+
+function savedKindLabel(kind) {
+  if (kind === 'album') return 'Album';
+  if (kind === 'random') return 'Random';
+  return 'Untagged';
+}
+
+function openSavedActionDialog(action) {
+  pendingSavedAction = action;
+  const dlg = $('saved-action-dialog');
+  $('saved-action-title').textContent = action.title;
+  $('saved-action-message').textContent = action.message;
+  $('saved-action-overwrite').hidden = action.type !== 'overwrite';
+  $('saved-action-add-new').hidden = action.type !== 'overwrite';
+  $('saved-action-delete').hidden = action.type !== 'delete';
+  if (typeof dlg.showModal === 'function') {
+    if (!dlg.open) dlg.showModal();
+  } else {
+    dlg.setAttribute('open', '');
+  }
+}
+
+function closeSavedActionDialog() {
+  const dlg = $('saved-action-dialog');
+  if (typeof dlg.close === 'function' && dlg.open) {
+    dlg.close();
+  } else {
+    dlg.removeAttribute('open');
+  }
+  pendingSavedAction = null;
+}
 
 // renderSaved rebuilds the saved-selections list: name, size and when
 // it was saved, with Load as album, Load as pictures, Rename and
@@ -293,7 +325,10 @@ function renderSaved() {
       renameBtn.setAttribute('aria-label', `Rename ${s.name}`);
       renameBtn.innerHTML = ICON_PENCIL;
       renameBtn.disabled = loadingAlbum || loadingPictures;
-      nameRow.append(name, renameBtn);
+      const kind = document.createElement('span');
+      kind.className = 'saved-kind';
+      kind.textContent = savedKindLabel(s.kind);
+      nameRow.append(name, kind, renameBtn);
       const sub = document.createElement('span');
       sub.className = 'saved-sub hint';
       let subText = `${s.count} photo${s.count === 1 ? '' : 's'} · saved ${formatSavedAt(s.savedAt)}`;
@@ -318,7 +353,10 @@ function renderSaved() {
       // Only the side being loaded is disabled on this row — the
       // other side can still load the same selection at the same
       // time.
-      for (const [action, label] of [['load-album', 'Load as album'], ['load-pictures', 'Load as pictures']]) {
+      const loadButtons = [];
+      if (!s.kind || s.kind === 'album') loadButtons.push(['load-album', 'Load as album']);
+      if (!s.kind || s.kind === 'random') loadButtons.push(['load-pictures', 'Load as pictures']);
+      for (const [action, label] of loadButtons) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.dataset.action = action;
@@ -341,6 +379,7 @@ function renderSaved() {
       removeBtn.className = 'icon-only';
       removeBtn.dataset.action = 'remove';
       removeBtn.dataset.id = s.id;
+      removeBtn.dataset.name = s.name;
       removeBtn.title = 'Remove';
       removeBtn.setAttribute('aria-label', `Remove ${s.name}`);
       removeBtn.innerHTML = ICON_TRASH;
@@ -763,15 +802,31 @@ async function reselectPictures() {
 // cleared on success so the next save starts fresh. A failure shows
 // in the saved card, where the list is — not in the step's status
 // line, which the next render would overwrite.
-async function saveSelection(side) {
+async function saveSelection(side, decision, nameOverride) {
   const input = side === 'album' ? $('album-save-name') : $('pictures-save-name');
+  const name = nameOverride !== undefined ? nameOverride : input.value.trim();
   const res = await fetch('api/saved', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: input.value.trim(), side }),
+    body: JSON.stringify({ name, side, decision: decision || '' }),
   });
   if (!res.ok) {
-    savedError = 'Could not save: ' + (await res.text());
+    const text = await res.text();
+    let data = null;
+    try { data = JSON.parse(text); } catch (e) { /* plain-text error */ }
+    if (data && data.duplicate && !decision) {
+      const existing = data.existing || {};
+      const kindLabel = side === 'album' ? 'album' : 'random';
+      openSavedActionDialog({
+        type: 'overwrite',
+        side,
+        name,
+        title: 'Saved selection already exists',
+        message: `A ${kindLabel} saved selection named "${existing.name || name}" already exists (${existing.count || 0} photos, saved ${formatSavedAt(existing.savedAt)}). Overwrite it with this selection, or add a new saved selection?`,
+      });
+      return;
+    }
+    savedError = 'Could not save: ' + text;
     renderSaved();
     return;
   }
@@ -980,7 +1035,14 @@ $('saved-list').addEventListener('click', (e) => {
   if (!btn) return;
   if (btn.dataset.action === 'load-album') loadSaved(btn.dataset.id, 'album');
   else if (btn.dataset.action === 'load-pictures') loadSaved(btn.dataset.id, 'pictures');
-  else if (btn.dataset.action === 'remove') deleteSaved(btn.dataset.id);
+  else if (btn.dataset.action === 'remove') {
+    openSavedActionDialog({
+      type: 'delete',
+      id: btn.dataset.id,
+      title: 'Delete saved selection?',
+      message: `Delete the saved selection "${btn.dataset.name || ''}"? This cannot be undone.`,
+    });
+  }
   else if (btn.dataset.action === 'rename') {
     const s = (state.saved || []).find((x) => x.id === btn.dataset.id);
     renamingId = btn.dataset.id;
@@ -1023,5 +1085,29 @@ $('copy-selected').addEventListener('click', copySelected);
 $('open-selected').addEventListener('click', openSelected);
 $('start-over').addEventListener('click', startOver);
 $('select-all-check').addEventListener('change', toggleSelectAll);
+
+$('saved-action-cancel').addEventListener('click', closeSavedActionDialog);
+$('saved-action-overwrite').addEventListener('click', () => {
+  const pending = pendingSavedAction;
+  closeSavedActionDialog();
+  if (pending && pending.type === 'overwrite') saveSelection(pending.side, 'overwrite', pending.name);
+});
+$('saved-action-add-new').addEventListener('click', () => {
+  const pending = pendingSavedAction;
+  closeSavedActionDialog();
+  if (pending && pending.type === 'overwrite') saveSelection(pending.side, 'add-new', pending.name);
+});
+$('saved-action-delete').addEventListener('click', () => {
+  const pending = pendingSavedAction;
+  closeSavedActionDialog();
+  if (pending && pending.type === 'delete') deleteSaved(pending.id);
+});
+$('saved-action-dialog').addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) closeSavedActionDialog();
+});
+$('saved-action-dialog').addEventListener('close', () => { pendingSavedAction = null; });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('saved-action-dialog').open) closeSavedActionDialog();
+});
 
 loadState();

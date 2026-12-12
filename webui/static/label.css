@@ -195,7 +195,7 @@ input[type="text"], select {
 
 /* Load saved dialog: one picker for the shared saved selections,
    opened from an album instead of a dropdown on every album. */
-#saved-dialog {
+#saved-dialog, #saved-action-dialog {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
@@ -204,10 +204,12 @@ input[type="text"], select {
   padding: 18px 20px;
   width: min(640px, calc(100vw - 48px));
 }
-#saved-dialog::backdrop { background: rgba(17, 24, 39, 0.45); }
-#saved-dialog h2 { font-size: 16px; margin: 0 0 10px; overflow-wrap: anywhere; }
-#saved-dialog .dialog-hint { margin: 8px 0; }
-.dialog-actions { display: flex; justify-content: flex-end; margin-top: 14px; }
+#saved-dialog::backdrop, #saved-action-dialog::backdrop { background: rgba(17, 24, 39, 0.45); }
+#saved-dialog h2, #saved-action-dialog h2 { font-size: 16px; margin: 0 0 10px; overflow-wrap: anywhere; }
+#saved-dialog .dialog-hint, #saved-action-dialog .dialog-hint { margin: 8px 0; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+button.danger { color: var(--danger); border-color: var(--danger-border); }
+button.danger:hover:not(:disabled) { color: var(--danger); border-color: var(--danger); }
 .saved-row button { flex-shrink: 0; }
 .saved-row .icon-only { padding: 6px 8px; line-height: 0; }
 
@@ -235,6 +237,7 @@ input[type="text"], select {
 .saved-row:last-child { border-bottom: none; }
 .saved-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .saved-meta { flex-shrink: 0; color: var(--muted); font-size: 12px; }
+.saved-kind { flex-shrink: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--badge-text); background: var(--badge-bg); border-radius: 999px; padding: 2px 7px; }
 
 /* Plans: one card per selected album, every folder a row with a
    checkbox. A folder with no photos in the album, or unchecked
