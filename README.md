@@ -1,12 +1,14 @@
 # photosync
 Util to do things with Google Photos
 
-A set of small Go CLIs (see `AGENTS.md` for a tool-by-tool overview). The
-most-used ones are `labelphotos` (adds folder-name labels inside an album),
-`createalbum`, and `sortlocal` (sorts local photos into date folders).
-`suggestnames` proposes names for those date folders from the places near
-where each day's photos were taken, and `labelui` is the web UI that
-names folders and then labels albums from the same page.
+`photosync` is the main end-to-end app: one local web app that walks a
+folder of pictures through sort → name → label. The older single-step
+tools remain as manual backups (see `AGENTS.md` for a tool-by-tool
+overview): `sortlocal` (sorts local photos into date folders),
+`suggestnames` (proposes names for those folders from the places near
+where each day's photos were taken), `labelui` (names folders, then
+labels albums, from the same page), `labelphotos` (adds folder-name
+labels inside an album), `createalbum`, and `findmissing`.
 There is no database — local state is just
 `config/config.json` + `config/token.json` and the `cache/` folder.
 
@@ -22,7 +24,7 @@ listing the app's albums); if your token predates that scope, delete
 
 ## Build
 ```
-make build_all   # builds all 6 tools into bin/
+make build_all   # builds all 7 tools into bin/
 go vet ./...     # vet everything
 ```
 
@@ -43,7 +45,10 @@ go run cmd/createalbum/main.go "Album name"
 // Find which pictures are missing from an album:
 go run cmd/findmissing/main.go
 
-// Name folders, then label albums, in one web app:
+// The end-to-end app (sort, name, label); folder arg optional:
+./bin/photosync [/path/to/photos]
+
+// Name folders, then label albums, in one web app (backup):
 go run cmd/labelui/main.go /path/to/date/folders
 ```
 
@@ -60,6 +65,50 @@ at the front of the album. On `--create` runs, failed anchors are tracked:
 a label whose folder's picked photos are all proven missing from the album
 is skipped instead of added. Dry runs show every label, since they make no
 API calls and nothing is probed.
+
+## Photosync (the end-to-end app)
+`photosync` is the main entry point: sort → name → label for one folder,
+in one local web app.
+
+```
+./bin/photosync [/path/to/photos]
+```
+
+(or `go run cmd/photosync/main.go [/path/to/photos]`). Served at
+http://127.0.0.1:8768 by default (`--port` to change it; 8765
+suggestnames, 8766 findmissing, 8767 labelui, so it can run alongside
+the backup tools). It needs a Photos client and a Places API key at
+startup, like `labelui`.
+
+The folder argument is optional. With one, the app goes straight into
+the flow. Without one, it starts on a folder-choice screen: "Choose
+folder…" opens the native macOS folder dialog (the server opens it
+itself via `osascript`, because the browser cannot hand over a folder
+path — Chrome obfuscates it), pasting a path works too, and the
+last-used folder is remembered (`cache/photosync-last-folder.txt`) and
+offered for one-click reopening. The current folder shows in the page
+header, with a Change folder link; switching re-initializes every
+step for the new folder.
+
+The steps, with navigation between them at the top of every page:
+
+1. **Sort** (`/sort`) — only when pictures sit loose at the top level
+   of the folder (not yet split into `YYYY-MM-DD` date folders);
+   otherwise the app goes straight to naming. Two buttons, both
+   available: **Sort with Picker** picks the new photos in Google
+   Photos and moves each matching file into its date folder (the
+   `sortlocal` logic), and **Sort by dates** uses each file's own
+   date with no picking. Whatever is left over stays listed with the
+   reason (no match in the pick, multiple matches, no readable date,
+   name already in the target folder): sort those by hand, hit
+   **Refresh**, or just continue — leftovers never block the next
+   step. Moves never overwrite an existing file. Only picture/video
+   files count as unsorted (`.jpg`, `.heic`, `.png`, `.mov`, …);
+   `.DS_Store` and other files are ignored.
+2. **Name** (`/name`) — the suggestnames flow below, unchanged.
+   Between naming and labelling, add the photos to their albums by
+   hand in Google Photos (the API cannot do that step).
+3. **Label** (`/label`) — the labelling flow below, unchanged.
 
 ## Suggest folder names
 After `sortlocal` sorts photos into `YYYY-MM-DD` folders, `suggestnames`
@@ -203,6 +252,8 @@ thumbnails and are cleaned up on exit.
 that covers naming (`/`, the suggestnames flow) and then labelling
 (`/label`) for the same root dir of date folders. It is the same
 labelling as the `labelphotos` CLI, as a page instead of a command.
+(The `photosync` app above includes this same labelling page as its
+third step; `labelui` remains as a manual backup.)
 
 ```
 ./bin/labelui /path/to/date/folders
