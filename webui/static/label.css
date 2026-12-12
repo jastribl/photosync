@@ -119,6 +119,12 @@ input[type="text"], select {
   color: var(--text);
 }
 
+/* Albums heading row: Refresh sits right-aligned on the same line
+   as the heading instead of crowding the line underneath it. */
+.albums-heading-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.albums-heading-row h2 { margin: 16px 0 6px; }
+.albums-refresh { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+
 /* Albums: one card per album, with its pick status and actions. */
 .album-list { list-style: none; margin: 0; padding: 0; }
 .album {

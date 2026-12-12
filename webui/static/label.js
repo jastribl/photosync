@@ -176,19 +176,18 @@ function renderAlbums() {
   const refreshing = state.albumsRefreshing
     ? ` <span class="pick-waiting">Refreshing the album list…</span>`
     : "";
+  const albumsHeading = `<div class="albums-heading-row"><h2>Albums</h2><div class="albums-refresh"><button type="button" data-action="refresh-albums" ${state.albumsRefreshing ? "disabled" : ""}>↻ Refresh albums</button>${refreshing}</div></div>`;
   if (albums.length === 0) {
     const hint = hidden.length
       ? "Every album is hidden. Unhide one below to label it."
       : state.albumsRefreshing
         ? "Loading albums…"
         : "No albums yet — create one with <code>createalbum</code>, then press Refresh.";
-    el.innerHTML = `<h2>Albums</h2>${warning}${notice}<p class="hint">${hint}</p>
-      <button type="button" data-action="refresh-albums" ${state.albumsRefreshing ? "disabled" : ""}>↻ Refresh albums</button>${refreshing}
+    el.innerHTML = `${albumsHeading}${warning}${notice}<p class="hint">${hint}</p>
       ${renderHiddenAlbums(hidden, hiddenOpen)}`;
     return;
   }
-  let html = `<h2>Albums</h2>${warning}${notice}
-    <button type="button" data-action="refresh-albums" ${state.albumsRefreshing ? "disabled" : ""}>↻ Refresh albums</button>${refreshing}<ul class="album-list">`;
+  let html = `${albumsHeading}${warning}${notice}<ul class="album-list">`;
   for (const a of albums) {
     const phase = a.pickPhase || "";
     let status = "";
