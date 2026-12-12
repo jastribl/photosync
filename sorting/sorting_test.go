@@ -56,6 +56,7 @@ func TestUnsortedFilesTopLevelOnly(t *testing.T) {
 	writeFile(t, filepath.Join(root, ".DS_Store"), "x")
 	writeFile(t, filepath.Join(root, "notes.txt"), "x")
 	writeFile(t, filepath.Join(root, "2026-11-20", "c.jpg"), "x")
+	writeFile(t, filepath.Join(root, "2026-11-01 - Souvla, Dim Sum King", "d.jpg"), "x")
 
 	got, err := UnsortedFiles(root)
 	if err != nil {
@@ -105,6 +106,107 @@ func TestByDatesNeverOverwrites(t *testing.T) {
 		t.Errorf("result = %+v, want collision reason", results[0])
 	}
 	data, err := os.ReadFile(filepath.Join(root, "2026-11-20", "a.jpg"))
+	if err != nil || string(data) != "existing" {
+		t.Errorf("existing file = %q, %v; want untouched", data, err)
+	}
+	if !exists(filepath.Join(root, "a.jpg")) {
+		t.Error("colliding file should stay unsorted")
+	}
+}
+
+func TestByDatesPrefersNamedFolder(t *testing.T) {
+	root := t.TempDir()
+	named := "2026-11-01 - Souvla, Dim Sum King"
+	writeFile(t, filepath.Join(root, named, "already.jpg"), "photo")
+	writeFile(t, filepath.Join(root, "loose.jpg"), "photo")
+	stubMetadata(t, map[string]metadata.Metadata{
+		"loose.jpg": {HasDateTime: true, DateTime: time.Date(2026, 11, 1, 15, 0, 0, 0, time.UTC)},
+	})
+
+	results := ByDates(root, []string{"loose.jpg"})
+	if !results[0].Moved || results[0].Folder != named {
+		t.Errorf("result = %+v, want moved into %q", results[0], named)
+	}
+	if !exists(filepath.Join(root, named, "loose.jpg")) {
+		t.Error("loose.jpg not in the named folder")
+	}
+	if exists(filepath.Join(root, "2026-11-01")) {
+		t.Error("bare date folder should not be created beside the named one")
+	}
+}
+
+func TestByDatesNamedFolderWinsOverBare(t *testing.T) {
+	root := t.TempDir()
+	named := "2026-11-01 - Souvla, Dim Sum King"
+	writeFile(t, filepath.Join(root, "2026-11-01", "bare.jpg"), "photo")
+	writeFile(t, filepath.Join(root, named, "already.jpg"), "photo")
+	writeFile(t, filepath.Join(root, "loose.jpg"), "photo")
+	stubMetadata(t, map[string]metadata.Metadata{
+		"loose.jpg": {HasDateTime: true, DateTime: time.Date(2026, 11, 1, 15, 0, 0, 0, time.UTC)},
+	})
+
+	results := ByDates(root, []string{"loose.jpg"})
+	if !results[0].Moved || results[0].Folder != named {
+		t.Errorf("result = %+v, want moved into %q", results[0], named)
+	}
+	// Existing contents are not merged or moved.
+	if !exists(filepath.Join(root, "2026-11-01", "bare.jpg")) {
+		t.Error("bare folder contents should be left alone")
+	}
+}
+
+func TestByDatesBareFolderOnlyUnchanged(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "2026-11-20", "already.jpg"), "photo")
+	writeFile(t, filepath.Join(root, "loose.jpg"), "photo")
+	stubMetadata(t, map[string]metadata.Metadata{
+		"loose.jpg": {HasDateTime: true, DateTime: time.Date(2026, 11, 20, 15, 0, 0, 0, time.UTC)},
+	})
+
+	results := ByDates(root, []string{"loose.jpg"})
+	if !results[0].Moved || results[0].Folder != "2026-11-20" {
+		t.Errorf("result = %+v, want moved into 2026-11-20", results[0])
+	}
+	if !exists(filepath.Join(root, "2026-11-20", "loose.jpg")) {
+		t.Error("loose.jpg not in the bare date folder")
+	}
+}
+
+func TestByDatesMultipleNamedFoldersLeftUnsorted(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "2026-11-01 - Souvla", "a.jpg"), "photo")
+	writeFile(t, filepath.Join(root, "2026-11-01 - Dim Sum King", "b.jpg"), "photo")
+	writeFile(t, filepath.Join(root, "loose.jpg"), "photo")
+	stubMetadata(t, map[string]metadata.Metadata{
+		"loose.jpg": {HasDateTime: true, DateTime: time.Date(2026, 11, 1, 15, 0, 0, 0, time.UTC)},
+	})
+
+	results := ByDates(root, []string{"loose.jpg"})
+	if results[0].Moved || !strings.Contains(results[0].Reason, "multiple named folders for 2026-11-01") {
+		t.Errorf("result = %+v, want multiple-named-folders reason", results[0])
+	}
+	if !exists(filepath.Join(root, "loose.jpg")) {
+		t.Error("loose.jpg should stay unsorted for manual handling")
+	}
+	if exists(filepath.Join(root, "2026-11-01")) {
+		t.Error("bare date folder should not be created when the target is ambiguous")
+	}
+}
+
+func TestByDatesCollisionInNamedFolder(t *testing.T) {
+	root := t.TempDir()
+	named := "2026-11-01 - Souvla, Dim Sum King"
+	writeFile(t, filepath.Join(root, named, "a.jpg"), "existing")
+	writeFile(t, filepath.Join(root, "a.jpg"), "new")
+	stubMetadata(t, map[string]metadata.Metadata{
+		"a.jpg": {HasDateTime: true, DateTime: time.Date(2026, 11, 1, 15, 0, 0, 0, time.UTC)},
+	})
+
+	results := ByDates(root, []string{"a.jpg"})
+	if results[0].Moved || !strings.Contains(results[0].Reason, "already exists in "+named) {
+		t.Errorf("result = %+v, want collision reason naming the named folder", results[0])
+	}
+	data, err := os.ReadFile(filepath.Join(root, named, "a.jpg"))
 	if err != nil || string(data) != "existing" {
 		t.Errorf("existing file = %q, %v; want untouched", data, err)
 	}
@@ -177,6 +279,26 @@ func TestWithPickerEXIFFallbackAndNoDate(t *testing.T) {
 	}
 	if results[1].Moved || results[1].Reason != "no readable date" {
 		t.Errorf("nodate result = %+v, want no-date reason", results[1])
+	}
+}
+
+func TestWithPickerPrefersNamedFolder(t *testing.T) {
+	root := t.TempDir()
+	named := "2026-11-01 - Souvla, Dim Sum King"
+	writeFile(t, filepath.Join(root, named, "already.jpg"), "photo")
+	writeFile(t, filepath.Join(root, "loose.jpg"), "photo")
+	stubMetadata(t, map[string]metadata.Metadata{}) // no GPS, no EXIF: UTC-date fallback
+	items := []*photos.MediaItem{item("loose.jpg", "2026-11-01T15:04:05Z")}
+
+	results := WithPicker(root, []string{"loose.jpg"}, items, nil)
+	if !results[0].Moved || results[0].Folder != named {
+		t.Errorf("result = %+v, want moved into %q", results[0], named)
+	}
+	if !exists(filepath.Join(root, named, "loose.jpg")) {
+		t.Error("loose.jpg not in the named folder")
+	}
+	if exists(filepath.Join(root, "2026-11-01")) {
+		t.Error("bare date folder should not be created beside the named one")
 	}
 }
 

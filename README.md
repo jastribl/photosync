@@ -102,7 +102,12 @@ The steps, with navigation between them at the top of every page:
    reason (no match in the pick, multiple matches, no readable date,
    name already in the target folder): sort those by hand, hit
    **Refresh**, or just continue — leftovers never block the next
-   step. Moves never overwrite an existing file. Only picture/video
+   step. Moves never overwrite an existing file. If a named folder
+   for the date already exists (`2026-11-01 - Souvla, Dim Sum
+   King`), sorted files go into it instead of a bare date folder
+   beside it, so an already-named day is never split in two; with
+   several named folders for one date the file is left over rather
+   than guessed into one of them. Only picture/video
    files count as unsorted (`.jpg`, `.heic`, `.png`, `.mov`, …);
    `.DS_Store` and other files are ignored.
 2. **Name** (`/name`) — the suggestnames flow below, unchanged.

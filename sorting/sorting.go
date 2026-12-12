@@ -15,7 +15,10 @@
 // Moves are safe: a file is never overwritten (a name collision in the
 // target folder leaves the file unsorted, with the reason reported),
 // date folders are created as needed, and one file failing never
-// aborts the rest — every candidate gets a Result.
+// aborts the rest — every candidate gets a Result. When a named folder
+// for the date already exists ("YYYY-MM-DD - places", as the naming
+// step produces), sorted files go into it rather than a bare date
+// folder beside it, so an already-named day is never split in two.
 package sorting
 
 import (
@@ -33,7 +36,8 @@ import (
 )
 
 // Result is the outcome for one candidate file: either it moved into
-// Folder (a YYYY-MM-DD name under the root), or it stayed unsorted
+// Folder (the folder name under the root — the bare YYYY-MM-DD, or
+// the existing named folder for that date), or it stayed unsorted
 // for Reason.
 type Result struct {
 	Name   string `json:"name"`
@@ -133,29 +137,67 @@ func ByDates(root string, candidates []string) []Result {
 	return results
 }
 
-// moveIntoDateFolder moves root/name into root/date/name, creating
-// the date folder if needed. It never overwrites: if a file with
-// that name already sits in the folder, the candidate stays put.
+// targetFolderForDate resolves which folder under root a file dated
+// date should move into. If exactly one named folder for the date
+// exists ("YYYY-MM-DD - places", as the naming step produces), that
+// is the target: sorting more photos of an already-named day must
+// not split them into a bare date folder beside it — even when a
+// bare date folder also exists, new sorts go to the named one (its
+// existing contents are left alone either way). With no named
+// folder the target is the bare date folder. With several named
+// folders for the date there is no safe guess, so reason is set and
+// the file is left unsorted for manual handling.
+func targetFolderForDate(root, date string) (folder, reason string) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return "", fmt.Sprintf("could not check for a named folder for %s: %v", date, err)
+	}
+	prefix := date + " - "
+	var named []string
+	for _, entry := range entries {
+		if entry.IsDir() && strings.HasPrefix(entry.Name(), prefix) {
+			named = append(named, entry.Name())
+		}
+	}
+	switch len(named) {
+	case 0:
+		return date, ""
+	case 1:
+		return named[0], ""
+	default:
+		sort.Strings(named)
+		return "", fmt.Sprintf("multiple named folders for %s (%s)", date, strings.Join(named, ", "))
+	}
+}
+
+// moveIntoDateFolder moves root/name into the folder for date under
+// root (see targetFolderForDate), creating the bare date folder if
+// needed. It never overwrites: if a file with that name already
+// sits in the folder, the candidate stays put.
 func moveIntoDateFolder(root, name, date string, logf func(format string, args ...any)) Result {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	folderPath := filepath.Join(root, date)
+	folder, reason := targetFolderForDate(root, date)
+	if reason != "" {
+		return Result{Name: name, Reason: reason}
+	}
+	folderPath := filepath.Join(root, folder)
 	if _, err := os.Stat(folderPath); os.IsNotExist(err) {
 		if err := os.Mkdir(folderPath, 0777); err != nil {
-			return Result{Name: name, Reason: fmt.Sprintf("could not create folder %s: %v", date, err)}
+			return Result{Name: name, Reason: fmt.Sprintf("could not create folder %s: %v", folder, err)}
 		}
 		logf("Created folder: %s\n", folderPath+string(filepath.Separator))
 	}
 	dest := filepath.Join(folderPath, name)
 	if _, err := os.Lstat(dest); err == nil {
-		return Result{Name: name, Reason: fmt.Sprintf("a file named %s already exists in %s", name, date)}
+		return Result{Name: name, Reason: fmt.Sprintf("a file named %s already exists in %s", name, folder)}
 	}
 	logf("Moved '%s' into folder '%s'\n", name, folderPath+string(filepath.Separator))
 	if err := os.Rename(filepath.Join(root, name), dest); err != nil {
 		return Result{Name: name, Reason: fmt.Sprintf("could not move: %v", err)}
 	}
-	return Result{Name: name, Moved: true, Folder: date}
+	return Result{Name: name, Moved: true, Folder: folder}
 }
 
 // localDateForFile is sortlocal's date logic: the picked item's
