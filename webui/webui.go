@@ -31,6 +31,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jastribl/photosync/createalbumui"
 	"github.com/jastribl/photosync/metadata"
 	"github.com/jastribl/photosync/preferences"
 	"github.com/jastribl/photosync/suggest"
@@ -549,6 +550,26 @@ func (s *Server) handlePreferences(w http.ResponseWriter, r *http.Request) {
 	preferences.Handler(s.prefsPath)(w, r)
 }
 
+// stockStatus is the pre-created album stock as the rail warning
+// needs it: how many of the NewScriptAlbum1–10 slots the album
+// cache fills, whether that count is known yet (cache loaded at
+// least once — before that, no warning), and whether it is below
+// the low-stock threshold. A refresh failure keeps the last known
+// count, since the cache keeps serving it. Pages that never read
+// albums still warm the cache in the background so the warning
+// can appear on a later render.
+func (s *Server) stockStatus() (ready int, known, low bool) {
+	if s.label == nil || s.label.store == nil {
+		return 0, false, false
+	}
+	if !s.label.store.Loaded() {
+		s.label.store.EnsureLoadedAsync()
+		return 0, false, false
+	}
+	ready = createalbumui.ReadyCount(s.label.store.Albums())
+	return ready, true, createalbumui.StockLow(ready, true)
+}
+
 // stepNav renders the left rail: in the photosync app the current
 // folder and a change-folder link at the top, then the steps as a
 // vertical tab list, the current one marked.
@@ -612,6 +633,19 @@ func (s *Server) stepNav(current string) string {
 			b.WriteString(`<span class="rail-diff current" aria-current="page">Create album tool</span>`)
 		} else {
 			b.WriteString(`<a class="rail-diff" href="/createalbum/" target="_blank" rel="noopener">Create album tool ↗</a>`)
+			// Low-stock warning beside the link, visible from
+			// every step: the check is automated (recomputed
+			// from the album cache, so every refresh re-checks
+			// it), creation is not — Justin rejected
+			// auto-creation as risky. The label page also
+			// updates the badge live from its state poll; other
+			// steps pick it up on the next render. The
+			// create-album page itself shows the stock
+			// prominently, so no badge there.
+			if ready, _, low := s.stockStatus(); low {
+				fmt.Fprintf(&b, `<a class="rail-stock-warning" href="/createalbum/" target="_blank" rel="noopener" title="Only %d of %d pre-created albums left — create more">⚠ %d/%d</a>`,
+					ready, createalbumui.StockSize, ready, createalbumui.StockSize)
+			}
 		}
 		b.WriteString(`</div>`)
 	}

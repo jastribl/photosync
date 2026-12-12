@@ -149,6 +149,7 @@ async function loadState() {
       refreshPlans();
     }
     renderUsage();
+    renderStockWarning();
     // A run already in flight (page reloaded mid-run) keeps its
     // progress polling; recordRunOutcome folds a finished run
     // into the session's done marks either way.
@@ -174,6 +175,31 @@ function renderUsage() {
   $("usage-fill").style.width = Math.min(100, (u.today / u.limit) * 100) + "%";
   $("usage-fill").classList.toggle("warn", u.today >= u.limit * 0.8);
   $("usage-since").textContent = u.since ? `counting since ${u.since}` : "";
+}
+
+// The rail's low-stock badge beside the Create album tool link,
+// updated live from the state poll: a cache refresh that drops
+// the pre-created stock below the threshold warns here without a
+// page reload. Hidden at/above the threshold and while the count
+// is unknown. (Other steps render the badge server-side.)
+function renderStockWarning() {
+  const tools = document.querySelector(".rail-tools");
+  if (!tools) return;
+  let badge = tools.querySelector(".rail-stock-warning");
+  if (!state.stockLow || state.stockReady === undefined || state.stockReady === null) {
+    if (badge) badge.remove();
+    return;
+  }
+  if (!badge) {
+    badge = document.createElement("a");
+    badge.className = "rail-stock-warning";
+    badge.href = "/createalbum/";
+    badge.target = "_blank";
+    badge.rel = "noopener";
+    tools.appendChild(badge);
+  }
+  badge.textContent = `⚠ ${state.stockReady}/10`;
+  badge.title = `Only ${state.stockReady} of 10 pre-created albums left — create more`;
 }
 
 function render() {

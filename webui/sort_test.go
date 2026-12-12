@@ -537,3 +537,62 @@ func TestCreateAlbumMountedInApp(t *testing.T) {
 		t.Fatalf("visible albums in labelling = %v, want Trip A and NewScriptAlbum2", visible)
 	}
 }
+
+// The rail's low-stock warning: beside the Create album tool link
+// on every step when the cached stock is below the threshold,
+// hidden at/above it and while the count is unknown. The label
+// state carries the count so its page can update the badge live.
+func TestRailLowStockWarning(t *testing.T) {
+	root := sortRoot(t)
+	s, stub := newPhotosyncTestServer(t, root)
+	stock := func(n int) []*photos.Album {
+		albums := []*photos.Album{{ID: "album-1", Title: "Trip A"}}
+		for i := 1; i <= n; i++ {
+			albums = append(albums, &photos.Album{ID: "stock-" + string(rune('0'+i)), Title: createalbumui.StockTitle(i)})
+		}
+		return albums
+	}
+	// Unknown count (cache never loaded, no client to load from):
+	// no warning.
+	s.label.store = albumcache.NewStore(nil, filepath.Join(t.TempDir(), "albums.json"), filepath.Join(t.TempDir(), "hidden.json"))
+	_, _, body := getPage(t, s, "/sort")
+	if strings.Contains(body, "rail-stock-warning") {
+		t.Error("unknown stock count should not warn")
+	}
+	// 7 of 10 ready: warning beside the link, with count + tooltip.
+	s, stub = newPhotosyncTestServer(t, root)
+	stub.setAlbums(stock(7))
+	if err := s.label.store.EnsureLoaded(); err != nil {
+		t.Fatal(err)
+	}
+	_, _, body = getPage(t, s, "/sort")
+	if !strings.Contains(body, `class="rail-stock-warning"`) || !strings.Contains(body, "⚠ 7/10") ||
+		!strings.Contains(body, "Only 7 of 10 pre-created albums left") {
+		t.Error("7/10 stock should warn in the rail")
+	}
+	// The label state carries the count for the live badge update.
+	_, stateBody := getJSON(t, s, "/api/label/state")
+	state := stateBody["state"].(map[string]any)
+	if state["stockReady"].(float64) != 7 || state["stockLow"] != true {
+		t.Errorf("label state stock = %v/%v, want 7/true", state["stockReady"], state["stockLow"])
+	}
+	// 8 of 10: at the threshold, no warning.
+	stub.setAlbums(stock(8))
+	if err := s.label.store.RefreshSync(); err != nil {
+		t.Fatal(err)
+	}
+	_, _, body = getPage(t, s, "/sort")
+	if strings.Contains(body, "rail-stock-warning") {
+		t.Error("8/10 stock should not warn")
+	}
+	// The create-album page itself shows the stock, so no badge
+	// there even when low.
+	stub.setAlbums(stock(3))
+	if err := s.label.store.RefreshSync(); err != nil {
+		t.Fatal(err)
+	}
+	_, _, body = getPage(t, s, "/createalbum/")
+	if strings.Contains(body, "rail-stock-warning") {
+		t.Error("create-album page should not carry the badge")
+	}
+}

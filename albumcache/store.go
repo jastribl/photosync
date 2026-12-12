@@ -49,6 +49,7 @@ type Store struct {
 	cacheLoaded    bool
 	cacheCorrupt   bool
 	albumsLoaded   bool
+	loadInFlight   bool // an EnsureLoadedAsync goroutine is running
 	refreshing     bool
 	lastRefreshTry time.Time // last background refresh attempt, for staleness
 	migrateHidden  bool      // absorb cache/hidden-albums.json on first build
@@ -144,6 +145,28 @@ func (s *Store) EnsureLoaded() error {
 	}
 	s.mu.Unlock()
 	return s.RefreshSync()
+}
+
+// EnsureLoadedAsync kicks off EnsureLoaded in the background if
+// the list is not loaded yet — for callers that only want the
+// cache warm soon (the app rail's low-stock check on pages that
+// otherwise never read albums) and must not block a page render
+// on a first synchronous fetch. One load at a time; a failed load
+// can be retried by a later call.
+func (s *Store) EnsureLoadedAsync() {
+	s.mu.Lock()
+	if s.albumsLoaded || s.loadInFlight {
+		s.mu.Unlock()
+		return
+	}
+	s.loadInFlight = true
+	s.mu.Unlock()
+	go func() {
+		_ = s.EnsureLoaded()
+		s.mu.Lock()
+		s.loadInFlight = false
+		s.mu.Unlock()
+	}()
 }
 
 // RefreshAsync refreshes the album list from the Library API in

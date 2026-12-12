@@ -482,3 +482,12 @@ stock it reads "All 10 ready". Take a stock album at random,
 rename it in Google Photos, and top the stock back up here
 whenever. The `createalbum` CLI remains for one-off albums with
 any title.
+
+In the app, the rail warns when stock runs low: below 8 of 10
+ready, a **⚠ N/10** badge appears beside the Create album tool
+link on every step, linking to the tool. The count is recomputed
+from the album cache, so every cache refresh re-checks it (the
+label page updates the badge live; a failed refresh keeps the
+last known count; no warning before the cache first loads). The
+check is automated, creation is not — nothing is ever created
+without pressing the button.

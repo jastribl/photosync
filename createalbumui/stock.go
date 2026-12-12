@@ -17,6 +17,13 @@ import (
 // and are ignored here.
 const StockSize = 10
 
+// LowStockThreshold is the ready count below which the app rail
+// warns that stock is running low (Justin: warn under 8 of 10).
+// The check is automated; creation is not — he rejected
+// auto-creation as risky (a logic bug could endlessly create
+// albums), so the warning only links to this tool.
+const LowStockThreshold = 8
+
 // StockTitle is the title of stock slot n (1-based).
 func StockTitle(n int) string {
 	return fmt.Sprintf("NewScriptAlbum%d", n)
@@ -86,4 +93,19 @@ func readyCount(slots []slot) int {
 		}
 	}
 	return ready
+}
+
+// ReadyCount is how many stock slots the album list fills — the
+// one definition of the pattern, shared by this tool's page and
+// the app rail's low-stock warning.
+func ReadyCount(entries []albumcache.Album) int {
+	return readyCount(computeSlots(entries))
+}
+
+// StockLow reports whether the ready count should warn: known and
+// below LowStockThreshold. An unknown count (no cache loaded yet)
+// never warns, and a refresh failure keeps the last known count
+// because the cache keeps serving it.
+func StockLow(ready int, known bool) bool {
+	return known && ready < LowStockThreshold
 }

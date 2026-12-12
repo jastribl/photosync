@@ -928,6 +928,12 @@ type labelStateView struct {
 		Since string `json:"since"`
 	} `json:"usage"`
 	Run *labelRunView `json:"run,omitempty"`
+	// StockReady is the pre-created album stock count from the
+	// cache (nil while unknown), StockLow whether it is below the
+	// warning threshold — the page updates the rail badge live
+	// from its state poll as refreshes land.
+	StockReady *int `json:"stockReady,omitempty"`
+	StockLow   bool `json:"stockLow,omitempty"`
 }
 
 func (s *Server) labelStateViewLocked() labelStateView {
@@ -989,6 +995,10 @@ func (s *Server) labelStateViewLocked() labelStateView {
 	view.Usage.Limit = limit
 	view.Usage.Since = photos.LoadUsage(s.label.usagePath).SinceDisplay()
 	view.Run = s.labelRunViewLocked()
+	if ready, known, low := s.stockStatus(); known {
+		view.StockReady = &ready
+		view.StockLow = low
+	}
 	return view
 }
 

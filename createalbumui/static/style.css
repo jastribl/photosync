@@ -219,7 +219,14 @@ button.primary:hover:not(:disabled) { background: var(--accent-hover); }
   color: var(--text); font-weight: 600; background: var(--accent-soft);
   box-shadow: inset 3px 0 0 var(--accent);
 }
-.rail-tools { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); }
+.rail-tools { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 6px; }
+.rail-tools .rail-diff { flex: 1; }
+.rail-stock-warning {
+  flex-shrink: 0; padding: 3px 8px; border-radius: 999px;
+  background: var(--danger); color: #fff; font-size: 12px;
+  font-weight: 700; text-decoration: none; white-space: nowrap;
+}
+.rail-stock-warning:hover { opacity: 0.85; }
 .rail-diff { display: block; padding: 7px 10px; border-radius: 8px; color: var(--accent); text-decoration: none; }
 .rail-diff:hover { background: var(--accent-soft); }
 .rail-diff.current {
