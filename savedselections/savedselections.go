@@ -49,9 +49,8 @@ const DefaultPath = "cache/saved-picker-sessions.json"
 // random selection of pictures. The kind is set by the save context
 // (an album pick saves as KindAlbum, a pictures pick as KindRandom)
 // and filters loading: an album context only offers album selections,
-// a pictures context only random ones. Selections saved before kinds
-// existed have Kind "" (legacy/untagged) and load in both contexts,
-// so existing saves are never hidden.
+// a pictures context only random ones. An entry with no kind (or an
+// unknown one) is ignored: never listed, never loadable.
 const (
 	KindAlbum  = "album"
 	KindRandom = "random"
@@ -67,9 +66,15 @@ func KindForSide(side string) string {
 }
 
 // MatchesKind reports whether a selection of kind selKind may load
-// into a context wanting kind: exact match, or legacy untagged.
+// into a context wanting kind: exact match only.
 func MatchesKind(selKind, kind string) bool {
-	return selKind == "" || selKind == kind
+	return selKind == kind
+}
+
+// KnownKind reports whether kind is a real selection kind. Entries
+// without one are ignored everywhere.
+func KnownKind(kind string) bool {
+	return kind == KindAlbum || kind == KindRandom
 }
 
 // Save decisions for a duplicate (same name and kind already saved):
@@ -117,8 +122,7 @@ func MetaOf(sel Selection) Meta {
 }
 
 // FindDuplicate returns the index of the newest selection with the
-// same name and kind, or -1. Legacy untagged selections are not the
-// same kind as a typed save, so they never trigger the prompt.
+// same name and kind, or -1.
 func FindDuplicate(selections []Selection, name, kind string) int {
 	best := -1
 	for i, sel := range selections {
@@ -216,13 +220,17 @@ func NewID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// Metas turns a list into its display form, newest first, so the
+// Metas turns a list into its display form, newest first (entries
+// with no known kind are ignored), so the
 // selection just saved is at the top of the list instead of the
 // bottom. The on-disk order is untouched — only the display order
 // changes.
 func Metas(selections []Selection) []Meta {
 	metas := make([]Meta, 0, len(selections))
 	for _, sel := range selections {
+		if !KnownKind(sel.Kind) {
+			continue
+		}
 		metas = append(metas, MetaOf(sel))
 	}
 	sort.SliceStable(metas, func(i, j int) bool {

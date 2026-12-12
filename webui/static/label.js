@@ -416,8 +416,7 @@ const ICON_TRASH = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" 
 
 function savedKindLabel(kind) {
   if (kind === "album") return "Album";
-  if (kind === "random") return "Random";
-  return "Untagged";
+  return "Random";
 }
 
 function fmtSavedDate(iso) {
@@ -434,9 +433,8 @@ function renderSavedDialog(force) {
   err.hidden = !savedDialogError;
   err.textContent = savedDialogError;
   const allSaved = (state && state.saved) || [];
-  // Album context: album selections plus legacy untagged ones
-  // (saved before types existed — never hide existing saves).
-  const saved = allSaved.filter((sel) => !sel.kind || sel.kind === "album");
+  // Album context: album selections only.
+  const saved = allSaved.filter((sel) => sel.kind === "album");
   let html = "";
   if (state && state.savedCorrupt) {
     html = `<p class="error-inline">The saved selections file is corrupt — the list is empty and saves are refused, so nothing is overwritten. Fix or delete <code>cache/saved-picker-sessions.json</code> to save again.</p>`;

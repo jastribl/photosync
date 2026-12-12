@@ -352,8 +352,7 @@ The flow, per album:
    (`cache/saved-picker-sessions.json`) — so a batch labelled into
    several albums is not re-picked every time. Saved selections
    record whether they are an entire album or a random selection:
-   this dialog lists album picks (plus older untagged saves, badged
-   **Untagged**, which load anywhere), findmissing's Load as album /
+   this dialog lists album picks only, findmissing's Load as album /
    Load as pictures filter the same way, and every row carries a
    type badge. Saving over an existing name + type asks first —
    overwrite, add new, or cancel — in both tools, and a successful

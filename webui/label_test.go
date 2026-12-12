@@ -874,7 +874,7 @@ func TestLabelSavedKindOverwriteAndRandomRefused(t *testing.T) {
 	}
 
 	// A random selection in the shared list cannot load as an album;
-	// a legacy untagged one can.
+	// neither can an untagged one (ignored since Dec 12, 2026).
 	s.label.mu.Lock()
 	s.label.saved = append(s.label.saved,
 		savedselections.Selection{ID: "rand-1", Name: "Random", Kind: savedselections.KindRandom, Items: labelItems()},
@@ -884,7 +884,7 @@ func TestLabelSavedKindOverwriteAndRandomRefused(t *testing.T) {
 	if _, body := postJSON(t, s, "/api/label/albums/album-2/pick/load", `{"savedId":"rand-1"}`); body["ok"].(bool) {
 		t.Errorf("random selection should not load into an album: %v", body)
 	}
-	if _, body := postJSON(t, s, "/api/label/albums/album-2/pick/load", `{"savedId":"legacy-1"}`); !body["ok"].(bool) {
-		t.Errorf("legacy selection should load into an album: %v", body)
+	if _, body := postJSON(t, s, "/api/label/albums/album-2/pick/load", `{"savedId":"legacy-1"}`); body["ok"].(bool) {
+		t.Errorf("untagged selection should not load into an album: %v", body)
 	}
 }

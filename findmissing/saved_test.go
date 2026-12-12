@@ -290,7 +290,7 @@ func TestSavedCorruptFile(t *testing.T) {
 
 func TestSavedLoadEmptySelection(t *testing.T) {
 	s := testSavedServer(t)
-	if err := savedselections.Write(s.savedPath, []savedselections.Selection{{ID: "empty-1", Name: "Empty", SavedAt: time.Now()}}); err != nil {
+	if err := savedselections.Write(s.savedPath, []savedselections.Selection{{ID: "empty-1", Name: "Empty", Kind: savedselections.KindAlbum, SavedAt: time.Now()}}); err != nil {
 		t.Fatal(err)
 	}
 	rec := postJSON(t, s, "/api/saved/load", `{"id":"empty-1","side":"album"}`)
@@ -395,8 +395,8 @@ func TestSavedLoadMergesMultiBatch(t *testing.T) {
 func TestSavedMetasNewestFirst(t *testing.T) {
 	s := testSavedServer(t)
 	if err := savedselections.Write(s.savedPath, []savedselections.Selection{
-		{ID: "old", Name: "Older", SavedAt: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC), Items: testSavedItems(1)},
-		{ID: "new", Name: "Newer", SavedAt: time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC), Items: testSavedItems(1)},
+		{ID: "old", Name: "Older", Kind: savedselections.KindRandom, SavedAt: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC), Items: testSavedItems(1)},
+		{ID: "new", Name: "Newer", Kind: savedselections.KindRandom, SavedAt: time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC), Items: testSavedItems(1)},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -498,22 +498,21 @@ func TestSavedKindsOverwriteAndLoadFiltering(t *testing.T) {
 	}
 }
 
-func TestSavedLegacyLoadsInBothContexts(t *testing.T) {
+func TestSavedUntaggedIsIgnored(t *testing.T) {
 	s := testSavedServer(t)
-	legacy := savedselections.Selection{
+	untagged := savedselections.Selection{
 		ID: "legacy-1", Name: "Old save", SavedAt: time.Now(),
 		Items: testSavedItems(1),
 	}
-	if err := savedselections.Write(s.savedPath, []savedselections.Selection{legacy}); err != nil {
+	if err := savedselections.Write(s.savedPath, []savedselections.Selection{untagged}); err != nil {
 		t.Fatal(err)
 	}
-	if rec := postJSON(t, s, "/api/saved/load", `{"id":"legacy-1","side":"album"}`); rec.Code != 200 {
-		t.Errorf("legacy as album = %d: %s", rec.Code, rec.Body.String())
+	for _, side := range []string{"album", "pictures"} {
+		if rec := postJSON(t, s, "/api/saved/load", `{"id":"legacy-1","side":"`+side+`"}`); rec.Code == 200 {
+			t.Errorf("untagged as %s = 200, want refusal", side)
+		}
 	}
-	if rec := postJSON(t, s, "/api/saved/load", `{"id":"legacy-1","side":"pictures"}`); rec.Code != 200 {
-		t.Errorf("legacy as pictures = %d: %s", rec.Code, rec.Body.String())
-	}
-	if meta := getState(t, s).Saved[0]; meta.Kind != "" {
-		t.Errorf("legacy kind = %q, want untagged", meta.Kind)
+	if saved := getState(t, s).Saved; len(saved) != 0 {
+		t.Errorf("saved list = %+v, want untagged entry not shown", saved)
 	}
 }

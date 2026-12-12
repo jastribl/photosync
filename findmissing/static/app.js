@@ -241,8 +241,7 @@ let pendingSavedAction = null; // overwrite prompt or delete confirmation awaiti
 
 function savedKindLabel(kind) {
   if (kind === 'album') return 'Album';
-  if (kind === 'random') return 'Random';
-  return 'Untagged';
+  return 'Random';
 }
 
 function openSavedActionDialog(action) {
@@ -354,8 +353,8 @@ function renderSaved() {
       // other side can still load the same selection at the same
       // time.
       const loadButtons = [];
-      if (!s.kind || s.kind === 'album') loadButtons.push(['load-album', 'Load as album']);
-      if (!s.kind || s.kind === 'random') loadButtons.push(['load-pictures', 'Load as pictures']);
+      if (s.kind === 'album') loadButtons.push(['load-album', 'Load as album']);
+      if (s.kind === 'random') loadButtons.push(['load-pictures', 'Load as pictures']);
       for (const [action, label] of loadButtons) {
         const btn = document.createElement('button');
         btn.type = 'button';

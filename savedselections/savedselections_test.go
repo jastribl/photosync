@@ -60,8 +60,8 @@ func TestReadCorruptFile(t *testing.T) {
 
 func TestMetasNewestFirst(t *testing.T) {
 	sels := []Selection{
-		{ID: "old", Name: "Older", SavedAt: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC), Items: []*photos.MediaItem{testItem("IMG_2001.HEIC", "https://example.com/1")}},
-		{ID: "new", Name: "Newer", SavedAt: time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC), SessionExpires: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Items: []*photos.MediaItem{testItem("IMG_2002.HEIC", "https://example.com/2")}},
+		{ID: "old", Name: "Older", Kind: KindRandom, SavedAt: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC), Items: []*photos.MediaItem{testItem("IMG_2001.HEIC", "https://example.com/1")}},
+		{ID: "new", Name: "Newer", Kind: KindRandom, SavedAt: time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC), SessionExpires: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Items: []*photos.MediaItem{testItem("IMG_2002.HEIC", "https://example.com/2")}},
 	}
 	metas := Metas(sels)
 	if len(metas) != 2 || metas[0].ID != "new" || metas[1].ID != "old" {
@@ -99,7 +99,7 @@ func TestDefaultName(t *testing.T) {
 	}
 }
 
-func TestKindsAndLegacyMatching(t *testing.T) {
+func TestKindsMatching(t *testing.T) {
 	if KindForSide("album") != KindAlbum || KindForSide("pictures") != KindRandom {
 		t.Errorf("side kinds = %q/%q", KindForSide("album"), KindForSide("pictures"))
 	}
@@ -111,8 +111,8 @@ func TestKindsAndLegacyMatching(t *testing.T) {
 		{KindAlbum, KindRandom, false},
 		{KindRandom, KindAlbum, false},
 		{KindRandom, KindRandom, true},
-		{"", KindAlbum, true},
-		{"", KindRandom, true},
+		{"", KindAlbum, false},
+		{"", KindRandom, false},
 	} {
 		if got := MatchesKind(tc.sel, tc.want); got != tc.ok {
 			t.Errorf("MatchesKind(%q,%q) = %v, want %v", tc.sel, tc.want, got, tc.ok)
@@ -127,7 +127,7 @@ func TestPrepareSaveDuplicateDecisions(t *testing.T) {
 	list := []Selection{old, legacy, randomSameName}
 	fresh := Selection{ID: "fresh", Name: "Trip", Kind: KindAlbum, SavedAt: time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC), Items: []*photos.MediaItem{testItem("b.jpg", "u2"), testItem("c.jpg", "u3")}}
 
-	// Undecided: duplicate reported, nothing applied. Legacy and
+	// Undecided: duplicate reported, nothing applied. Untagged and
 	// random same-name selections do not count as duplicates.
 	next, _, dup := PrepareSave(list, fresh, "")
 	if next != nil || dup == nil || dup.ID != "old" {
@@ -153,5 +153,21 @@ func TestPrepareSaveDuplicateDecisions(t *testing.T) {
 	}
 	if meta := MetaOf(fresh); meta.Kind != KindAlbum {
 		t.Errorf("meta kind = %q, want album", meta.Kind)
+	}
+}
+
+func TestMetasIgnoresUntagged(t *testing.T) {
+	metas := Metas([]Selection{
+		{ID: "a", Name: "Album", Kind: KindAlbum},
+		{ID: "u", Name: "Untagged"},
+		{ID: "r", Name: "Random", Kind: KindRandom},
+	})
+	if len(metas) != 2 {
+		t.Fatalf("metas = %+v, want album + random only", metas)
+	}
+	for _, m := range metas {
+		if m.ID == "u" {
+			t.Errorf("untagged selection listed: %+v", metas)
+		}
 	}
 }
