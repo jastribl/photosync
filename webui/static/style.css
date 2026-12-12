@@ -373,3 +373,15 @@ button:disabled { opacity: 0.5; cursor: default; }
   .lightbox-nav.prev { left: 4px; }
   .lightbox-nav.next { right: 4px; }
 }
+
+/* Step navigation: Sort -> Name -> Label, current step marked; the
+   current root folder and change-folder link sit at the right.
+   (Same rules in sort.css for the sort/choose pages.) */
+.step-nav { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 8px; font-size: 13px; }
+.step-nav .step { color: var(--accent); text-decoration: none; }
+.step-nav a.step:hover { text-decoration: underline; }
+.step-nav .step.current { color: var(--text); font-weight: 600; }
+.step-nav .step-root {
+  margin-left: auto; color: var(--muted); max-width: 45%;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}

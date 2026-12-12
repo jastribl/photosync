@@ -2,13 +2,14 @@ export MAKEFLAGS="-j 16"
 
 # The targets are phony: findmissing is also a package directory, and
 # without this make would see the directory and call the target done.
-.PHONY: build_all clean createalbum findmissing labelphotos labelui sortlocal suggestnames check
+.PHONY: build_all clean createalbum findmissing labelphotos labelui photosync sortlocal suggestnames check
 
 build_all: \
 	createalbum \
 	findmissing \
 	labelphotos \
 	labelui \
+	photosync \
 	sortlocal \
 	suggestnames
 
@@ -26,6 +27,9 @@ labelphotos:
 	go build -o bin/$@ cmd/$@/main.go
 
 labelui:
+	go build -o bin/$@ cmd/$@/main.go
+
+photosync:
 	go build -o bin/$@ cmd/$@/main.go
 
 sortlocal:

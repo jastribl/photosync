@@ -47,6 +47,29 @@ func ServeLabel(cfg suggest.Config, photosClient PhotosClient, port int) error {
 	return serve(s, port, "Labelui web UI")
 }
 
+// ServePhotosync starts the end-to-end app (cmd/photosync): folder
+// choice, then sort -> name -> label for one root dir, on
+// 127.0.0.1:port — 8768 by default, next to the backup tools
+// (8765 suggestnames, 8766 findmissing, 8767 labelui) so it can run
+// alongside them. cfg.RootDir may be empty: the app then starts on
+// the folder-choice screen. The last-used folder is remembered in
+// cache/ and offered there.
+func ServePhotosync(cfg suggest.Config, photosClient PhotosClient, port int) error {
+	s, err := NewServer(cfg)
+	if err != nil {
+		return err
+	}
+	s.photos = photosClient
+	s.label = newLabelState(savedselections.DefaultPath, DefaultLabelSelectionsPath, photos.DefaultUsagePath)
+	s.endToEnd = true
+	s.sort = newSortState()
+	s.lastFolderPath = DefaultLastFolderPath
+	if root := s.currentRoot(); root != "" {
+		s.rememberFolder(root)
+	}
+	return serve(s, port, "Photosync")
+}
+
 func serve(s *Server, port int, name string) error {
 	// Thumbnails live in a per-run temp dir; delete it on every exit,
 	// including an interrupted run.
@@ -59,6 +82,13 @@ func serve(s *Server, port int, name string) error {
 	fmt.Printf("%s running at %s\n", name, url)
 	if name == "Labelui web UI" {
 		fmt.Printf("Label albums at %s/label\n", url)
+	}
+	if name == "Photosync" {
+		if root := s.currentRoot(); root != "" {
+			fmt.Printf("Folder: %s\n", root)
+		} else {
+			fmt.Println("No folder given — choose one on the page.")
+		}
 	}
 	if !s.hasFFmpeg {
 		log.Println("ffmpeg not found: video previews are disabled; install it with: brew install ffmpeg")

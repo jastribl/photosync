@@ -1,0 +1,99 @@
+/* Sort step + folder choice: same palette and spacing as the naming
+   and labelling pages, so the steps read as one app. */
+:root {
+  --bg: #f7f7f5;
+  --surface: #ffffff;
+  --text: #1f2937;
+  --muted: #6b7280;
+  --border: #e3e3e0;
+  --accent: #2563eb;
+  --accent-soft: #eaf1fe;
+  --accent-hover: #1d4ed8;
+  --ok: #15803d;
+  --danger: #b91c1c;
+  --danger-soft: #fdf2f2;
+  --radius: 10px;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.08);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  margin: 0;
+  color: var(--text);
+  background: var(--bg);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding: 14px 24px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+header h1 { font-size: 19px; margin: 0 0 2px; letter-spacing: -0.01em; }
+header p { margin: 0; color: var(--muted); font-size: 13px; }
+
+/* Step navigation: Sort -> Name -> Label, current step marked; the
+   current root folder and change-folder link sit at the right. */
+.step-nav { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 8px; font-size: 13px; }
+.step-nav .step { color: var(--accent); text-decoration: none; }
+.step-nav a.step:hover { text-decoration: underline; }
+.step-nav .step.current { color: var(--text); font-weight: 600; }
+.step-nav .step-root {
+  margin-left: auto; color: var(--muted); max-width: 45%;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.nav-link { display: inline-block; margin-top: 8px; font-size: 13px; color: var(--accent); text-decoration: none; }
+.nav-link:hover { text-decoration: underline; }
+
+.hint { color: var(--muted); font-size: 13px; margin: 12px 24px; max-width: 900px; }
+section .hint { margin: 12px 0; }
+.error { color: var(--danger); background: var(--danger-soft); border: 1px solid #f3c2c2; border-radius: var(--radius); padding: 8px 12px; margin: 12px 24px; font-size: 13px; }
+section .error { margin: 12px 0; }
+
+section { max-width: 1100px; margin: 0 auto; padding: 8px 24px; }
+section h2 { font-size: 16px; margin: 16px 0 6px; }
+
+button {
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+button:disabled { opacity: 0.5; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary:hover:not(:disabled) { background: var(--accent-hover); color: #fff; }
+input[type="text"] {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 13px;
+  background: var(--surface);
+  color: var(--text);
+  max-width: 100%;
+}
+
+.sort-actions { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
+.pick-waiting { color: var(--muted); font-size: 13px; }
+.all-sorted { color: var(--ok); font-size: 14px; }
+.unsorted-list, .result-list {
+  margin: 8px 0; padding: 10px 14px 10px 32px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); font-size: 13px;
+  max-height: 320px; overflow-y: auto;
+}
+.unsorted-list li, .result-list li { padding: 1px 0; word-break: break-all; }
+
+footer { max-width: 1100px; margin: 0 auto; padding: 16px 24px 32px; }
+.continue { font-size: 14px; font-weight: 600; color: var(--accent); text-decoration: none; }
+.continue:hover { text-decoration: underline; }

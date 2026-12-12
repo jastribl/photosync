@@ -735,8 +735,11 @@ func (s *Server) handleLabelIndex(w http.ResponseWriter, r *http.Request) {
 	if !s.requireLabel(w) {
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write(labelHTML)
+	if s.endToEnd && s.currentRoot() == "" {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	s.servePage(w, labelHTML, "label")
 }
 
 func (s *Server) handleLabelJS(w http.ResponseWriter, r *http.Request) {

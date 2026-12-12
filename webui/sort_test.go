@@ -1,0 +1,384 @@
+package webui
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jastribl/photosync/photos"
+	"github.com/jastribl/photosync/suggest"
+	"github.com/jastribl/photosync/testutil"
+)
+
+// newPhotosyncTestServer is the end-to-end app in test form: sort +
+// naming + labelling, stub Photos client, temp cache files. An
+// empty root means "started with no folder argument".
+func newPhotosyncTestServer(t *testing.T, root string) (*Server, *stubPhotosClient) {
+	t.Helper()
+	s := newTestServer(t, root, suggest.NewStubClient())
+	stub := &stubPhotosClient{
+		albums:         []*photos.Album{{ID: "album-1", Title: "Trip A"}},
+		missingAnchors: map[string]bool{},
+	}
+	s.photos = stub
+	dir := t.TempDir()
+	s.label = newLabelState(
+		filepath.Join(dir, "saved-picker-sessions.json"),
+		filepath.Join(dir, "label-selections.json"),
+		filepath.Join(dir, "photos-usage.json"),
+	)
+	s.endToEnd = true
+	s.sort = newSortState()
+	s.lastFolderPath = filepath.Join(dir, "photosync-last-folder.txt")
+	return s, stub
+}
+
+func getPage(t *testing.T, s *Server, path string) (int, string, string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	resp := rec.Result()
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, resp.Header.Get("Location"), string(body)
+}
+
+func sortRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	// One loose dated photo, one loose undated file, junk that must
+	// not count, and an already-sorted date folder.
+	testutil.WritePhoto(t, root, "dated.jpg", 37.7749, -122.4194,
+		time.Date(2026, 11, 20, 15, 0, 0, 0, time.UTC))
+	for _, name := range []string{"undated.jpg", ".DS_Store", "notes.txt"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sorted := filepath.Join(root, "2026-11-19")
+	if err := os.Mkdir(sorted, 0755); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WritePhoto(t, sorted, "old.jpg", 37.7749, -122.4194,
+		time.Date(2026, 11, 19, 15, 0, 0, 0, time.UTC))
+	return root
+}
+
+func TestLandingRoutesByUnsorted(t *testing.T) {
+	// Unsorted pictures: landing goes to the sort step.
+	s, _ := newPhotosyncTestServer(t, sortRoot(t))
+	status, location, _ := getPage(t, s, "/")
+	if status != http.StatusSeeOther || location != "/sort" {
+		t.Errorf("landing with unsorted = %d %q, want 303 /sort", status, location)
+	}
+
+	// Nothing unsorted: straight to naming.
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "2026-11-19"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	s2, _ := newPhotosyncTestServer(t, root)
+	status, location, _ = getPage(t, s2, "/")
+	if status != http.StatusSeeOther || location != "/name" {
+		t.Errorf("landing all sorted = %d %q, want 303 /name", status, location)
+	}
+
+	// No folder yet: the choice screen.
+	s3, _ := newPhotosyncTestServer(t, "")
+	status, _, body := getPage(t, s3, "/")
+	if status != http.StatusOK || !strings.Contains(body, "Choose folder") {
+		t.Errorf("landing no folder = %d, want 200 choice screen", status)
+	}
+	// And the steps bounce back to it.
+	for _, path := range []string{"/sort", "/name", "/label"} {
+		status, location, _ = getPage(t, s3, path)
+		if status != http.StatusSeeOther || location != "/" {
+			t.Errorf("GET %s with no folder = %d %q, want 303 /", path, status, location)
+		}
+	}
+}
+
+func TestSortStateAndByDates(t *testing.T) {
+	root := sortRoot(t)
+	s, _ := newPhotosyncTestServer(t, root)
+
+	_, body := getJSON(t, s, "/api/sort/state")
+	state := body["state"].(map[string]any)
+	unsorted := state["unsorted"].([]any)
+	if len(unsorted) != 2 {
+		t.Fatalf("unsorted = %v, want dated.jpg + undated.jpg (junk ignored)", unsorted)
+	}
+
+	_, body = postJSON(t, s, "/api/sort/dates", "{}")
+	state = body["state"].(map[string]any)
+	if state["moved"].(float64) != 1 || state["left"].(float64) != 1 {
+		t.Fatalf("moved/left = %v/%v, want 1/1; state %v", state["moved"], state["left"], state)
+	}
+	if _, err := os.Stat(filepath.Join(root, "2026-11-20", "dated.jpg")); err != nil {
+		t.Errorf("dated.jpg should be in its date folder: %v", err)
+	}
+	left := state["unsorted"].([]any)
+	if len(left) != 1 || left[0] != "undated.jpg" {
+		t.Errorf("left unsorted = %v, want [undated.jpg]", left)
+	}
+	last := state["last"].([]any)
+	foundReason := false
+	for _, r := range last {
+		if r.(map[string]any)["name"] == "undated.jpg" &&
+			r.(map[string]any)["reason"] == "no readable date" {
+			foundReason = true
+		}
+	}
+	if !foundReason {
+		t.Errorf("last results should give undated.jpg its reason: %v", last)
+	}
+	// The new date folder shows up in naming without a restart.
+	_, naming := getJSON(t, s, "/api/state")
+	names := []string{}
+	for _, f := range naming["folders"].([]any) {
+		names = append(names, f.(map[string]any)["name"].(string))
+	}
+	if strings.Join(names, ",") != "2026-11-19,2026-11-20" {
+		t.Errorf("naming folders = %v, want both date folders", names)
+	}
+}
+
+func TestSortWithPicker(t *testing.T) {
+	root := sortRoot(t)
+	s, stub := newPhotosyncTestServer(t, root)
+	stub.sessionItems = []*photos.MediaItem{
+		{ID: "1", Filename: "dated.jpg", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-20T15:00:00Z"}},
+		{ID: "2", Filename: "not-local.jpg", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-20T15:00:00Z"}},
+	}
+
+	_, body := postJSON(t, s, "/api/sort/picker/start", "{}")
+	if !body["ok"].(bool) || !strings.HasSuffix(body["pickerUri"].(string), "/autoclose") {
+		t.Fatalf("pick start = %v, want ok + /autoclose uri", body)
+	}
+	_, body = getJSON(t, s, "/api/sort/picker/status")
+	if !body["done"].(bool) {
+		t.Fatalf("pick status = %v, want done", body)
+	}
+	_, body = getJSON(t, s, "/api/sort/state")
+	state := body["state"].(map[string]any)
+	if state["moved"].(float64) != 1 || state["left"].(float64) != 1 {
+		t.Fatalf("moved/left = %v/%v, want 1/1", state["moved"], state["left"])
+	}
+	if _, err := os.Stat(filepath.Join(root, "2026-11-20", "dated.jpg")); err != nil {
+		t.Errorf("dated.jpg should be sorted by the pick: %v", err)
+	}
+	// undated.jpg had no match in the pick.
+	for _, r := range state["last"].([]any) {
+		m := r.(map[string]any)
+		if m["name"] == "undated.jpg" && m["reason"] != "no match in the pick" {
+			t.Errorf("undated reason = %v, want no match in the pick", m["reason"])
+		}
+	}
+}
+
+func TestSortRefreshAfterManualSort(t *testing.T) {
+	root := sortRoot(t)
+	s, _ := newPhotosyncTestServer(t, root)
+	// He sorts the leftovers by hand, then hits Refresh.
+	if err := os.Rename(filepath.Join(root, "undated.jpg"),
+		filepath.Join(root, "2026-11-19", "undated.jpg")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(root, "dated.jpg"),
+		filepath.Join(root, "2026-11-19", "dated.jpg")); err != nil {
+		t.Fatal(err)
+	}
+	_, body := postJSON(t, s, "/api/sort/refresh", "{}")
+	state := body["state"].(map[string]any)
+	if len(state["unsorted"].([]any)) != 0 {
+		t.Errorf("unsorted after manual sort + refresh = %v, want none", state["unsorted"])
+	}
+}
+
+func TestRootChoicePastePathAndValidation(t *testing.T) {
+	s, _ := newPhotosyncTestServer(t, "")
+	root := sortRoot(t)
+
+	// Bad paths are refused with a clear error, root unchanged.
+	for _, payload := range []string{
+		`{"path":"/definitely/not/here"}`,
+		`{"path":"` + filepath.Join(root, "undated.jpg") + `"}`,
+		`{"path":"  "}`,
+	} {
+		_, body := postJSON(t, s, "/api/root", payload)
+		if body["ok"].(bool) || body["error"] == "" {
+			t.Errorf("POST /api/root %s = %v, want error", payload, body)
+		}
+	}
+	if s.currentRoot() != "" {
+		t.Fatalf("root changed on a bad path: %q", s.currentRoot())
+	}
+
+	// A good pasted path opens the folder and is remembered.
+	_, body := postJSON(t, s, "/api/root", `{"path":"`+root+`"}`)
+	if !body["ok"].(bool) || body["root"] != root {
+		t.Fatalf("POST /api/root good path = %v", body)
+	}
+	_, body = getJSON(t, s, "/api/root")
+	if body["root"] != root || body["lastFolder"] != root {
+		t.Errorf("root state = %v, want root + lastFolder %s", body, root)
+	}
+	// Landing now routes into the flow (unsorted -> sort).
+	status, location, _ := getPage(t, s, "/")
+	if status != http.StatusSeeOther || location != "/sort" {
+		t.Errorf("landing after choosing = %d %q, want 303 /sort", status, location)
+	}
+}
+
+func TestRootChooseDialogAndCancel(t *testing.T) {
+	s, _ := newPhotosyncTestServer(t, "")
+	root := sortRoot(t)
+
+	// Cancel: not an error, still on the choice screen.
+	s.chooseFolder = func() (string, error) { return "", errFolderCancelled }
+	_, body := postJSON(t, s, "/api/root/choose", "{}")
+	if !body["ok"].(bool) || body["cancelled"] != true {
+		t.Fatalf("cancel = %v, want ok + cancelled", body)
+	}
+	if s.currentRoot() != "" {
+		t.Fatalf("root changed on cancel: %q", s.currentRoot())
+	}
+
+	// Dialog failure surfaces as an error (e.g. non-macOS).
+	s.chooseFolder = func() (string, error) { return "", errors.New("the folder dialog is macOS-only") }
+	_, body = postJSON(t, s, "/api/root/choose", "{}")
+	if body["ok"].(bool) || !strings.Contains(body["error"].(string), "macOS-only") {
+		t.Fatalf("dialog error = %v", body)
+	}
+
+	// A chosen folder opens (trailing slash from POSIX path of).
+	s.chooseFolder = func() (string, error) { return root + "/", nil }
+	_, body = postJSON(t, s, "/api/root/choose", "{}")
+	if !body["ok"].(bool) || body["root"] != root {
+		t.Fatalf("choose = %v, want root %s", body, root)
+	}
+}
+
+func TestValidateRootPath(t *testing.T) {
+	root := t.TempDir()
+	got, err := validateRootPath("  " + root + "/  ")
+	if err != nil || got != root {
+		t.Errorf("validateRootPath(%q) = %q, %v", root, got, err)
+	}
+	if _, err := validateRootPath(""); err == nil {
+		t.Error("empty path should fail")
+	}
+	if _, err := validateRootPath(filepath.Join(root, "nope")); err == nil {
+		t.Error("missing path should fail")
+	}
+	home, err := os.UserHomeDir()
+	if err == nil {
+		got, err = validateRootPath("~")
+		if err != nil || got != home {
+			t.Errorf("validateRootPath(~) = %q, %v; want %q", got, err, home)
+		}
+	}
+}
+
+func TestSetRootResetsPerRootState(t *testing.T) {
+	rootA := sortRoot(t)
+	s, stub := newPhotosyncTestServer(t, rootA)
+	stub.sessionItems = labelItems()
+	// Dirty every per-root state: a sort result, a label pick, a
+	// matrix uncheck.
+	postJSON(t, s, "/api/sort/dates", "{}")
+	pickAlbum(t, s, "album-1", 3)
+	postJSON(t, s, "/api/label/matrix", `{"albumId":"album-1","folderIds":["2026-11-19"],"checked":false}`)
+
+	rootB := t.TempDir()
+	if err := os.Mkdir(filepath.Join(rootB, "2026-12-01"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	_, body := postJSON(t, s, "/api/root", `{"path":"`+rootB+`"}`)
+	if !body["ok"].(bool) {
+		t.Fatalf("switch root = %v", body)
+	}
+
+	// Sort state is fresh for the new root.
+	_, body = getJSON(t, s, "/api/sort/state")
+	state := body["state"].(map[string]any)
+	if state["root"] != rootB || state["last"] != nil {
+		t.Errorf("sort state after switch = %v, want fresh for %s", state, rootB)
+	}
+	// Naming sees only the new root's folders.
+	_, naming := getJSON(t, s, "/api/state")
+	folders := naming["folders"].([]any)
+	if len(folders) != 1 || folders[0].(map[string]any)["name"] != "2026-12-01" {
+		t.Errorf("naming folders after switch = %v", folders)
+	}
+	// Labelling: album list reloads, pick is gone, matrix defaults
+	// checked for the new root (the old root's uncheck stays keyed
+	// to the old root).
+	albums := labelAlbums(t, s)
+	if albums[0].(map[string]any)["pickedCount"].(float64) != 0 {
+		t.Errorf("label pick leaked across roots: %v", albums[0])
+	}
+	checked := getLabelState(t, s)["checked"].(map[string]any)
+	if checked["album-1"].(map[string]any)["2026-12-01"] != true {
+		t.Errorf("matrix for new root should default checked: %v", checked)
+	}
+	// And the remembered folder is the new one.
+	if s.lastFolder() != rootB {
+		t.Errorf("lastFolder = %q, want %q", s.lastFolder(), rootB)
+	}
+}
+
+func TestStepNavOnPages(t *testing.T) {
+	root := sortRoot(t)
+	s, _ := newPhotosyncTestServer(t, root)
+	for path, current := range map[string]string{
+		"/sort":  "1 · Sort",
+		"/name":  "2 · Name folders",
+		"/label": "3 · Label albums",
+	} {
+		status, _, body := getPage(t, s, path)
+		if status != http.StatusOK {
+			t.Fatalf("GET %s = %d", path, status)
+		}
+		if !strings.Contains(body, `aria-current="step">`+current) {
+			t.Errorf("GET %s: nav does not mark %q current", path, current)
+		}
+		if !strings.Contains(body, root) || !strings.Contains(body, "Change folder") {
+			t.Errorf("GET %s: nav should show the root + change folder", path)
+		}
+	}
+	// Sort page offers both methods and the way onward.
+	_, _, body := getPage(t, s, "/sort")
+	// The two sort buttons render from sort.js (checked in the
+	// jsdom harness); the static page carries the way onward.
+	for _, want := range []string{"Continue to naming", "/sort.js"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("sort page missing %q", want)
+		}
+	}
+
+	// The backup tools keep their old chrome: no sort step, naming
+	// at /, no root display.
+	backup := newTestServer(t, root, suggest.NewStubClient())
+	status, _, body := getPage(t, backup, "/")
+	if status != http.StatusOK || strings.Contains(body, "1 · Sort") {
+		t.Errorf("backup naming page changed: status %d", status)
+	}
+	if !strings.Contains(body, "Label albums") {
+		t.Error("backup naming page lost its label link")
+	}
+	status, _, _ = getPage(t, backup, "/sort")
+	if status != http.StatusServiceUnavailable {
+		t.Errorf("backup /sort = %d, want 503", status)
+	}
+}

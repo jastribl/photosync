@@ -53,6 +53,21 @@ var labelJS []byte
 //go:embed static/label.css
 var labelCSS []byte
 
+//go:embed static/sort.html
+var sortHTML []byte
+
+//go:embed static/sort.js
+var sortJS []byte
+
+//go:embed static/sort.css
+var sortCSS []byte
+
+//go:embed static/choose.html
+var chooseHTML []byte
+
+//go:embed static/choose.js
+var chooseJS []byte
+
 const (
 	statusPending   = "pending"   // not looked at yet
 	statusRenamed   = "renamed"   // renamed via the UI
@@ -103,6 +118,19 @@ type Server struct {
 	// then, and label is nil too.
 	photos PhotosClient
 	label  *labelState
+
+	// endToEnd is the photosync app (cmd/photosync): sort step,
+	// folder choice, step navigation, and a landing page that
+	// routes by whether anything is unsorted. The backup tools
+	// (suggestnames, labelui) leave it false and behave as before.
+	// sort is the sort step's state (sort.go); lastFolderPath is
+	// where the last-used root is remembered ("" disables it);
+	// chooseFolder opens the native folder dialog — indirected so
+	// tests can stub it (the real one is osascript, macOS only).
+	endToEnd       bool
+	sort           *sortState
+	lastFolderPath string
+	chooseFolder   func() (string, error)
 }
 
 type folderState struct {
@@ -181,15 +209,23 @@ type pickState struct {
 
 // NewServer builds the web UI for the folders under cfg.RootDir. Only
 // directories whose name starts with a YYYY-MM-DD date are listed;
-// anything else is ignored.
+// anything else is ignored. An empty cfg.RootDir builds a server
+// with no folder chosen yet (the photosync app started without an
+// argument): the folder-choice screen sets the root later, via
+// setRoot.
 func NewServer(cfg suggest.Config) (*Server, error) {
-	rootDir, err := filepath.Abs(cfg.RootDir)
-	if err != nil {
-		return nil, err
-	}
-	entries, err := os.ReadDir(rootDir)
-	if err != nil {
-		return nil, err
+	rootDir := ""
+	var entries []os.DirEntry
+	if cfg.RootDir != "" {
+		abs, err := filepath.Abs(cfg.RootDir)
+		if err != nil {
+			return nil, err
+		}
+		rootDir = abs
+		entries, err = os.ReadDir(rootDir)
+		if err != nil {
+			return nil, err
+		}
 	}
 	s := &Server{
 		cfg:     cfg,
@@ -215,6 +251,7 @@ func NewServer(cfg suggest.Config) (*Server, error) {
 		return nil, err
 	}
 	s.thumbDir = thumbDir
+	s.chooseFolder = chooseFolderDialog
 	for _, entry := range entries {
 		if !entry.IsDir() || entry.Name() == ".DS_Store" {
 			continue
@@ -396,6 +433,7 @@ func (s *Server) Cleanup() error {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /", s.handleIndex)
+	s.mux.HandleFunc("GET /name", s.handleNameIndex)
 	s.mux.HandleFunc("GET /app.js", s.handleJS)
 	s.mux.HandleFunc("GET /style.css", s.handleCSS)
 	s.mux.HandleFunc("GET /api/state", s.handleState)
@@ -409,15 +447,98 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/thumb/{id}/{file}", s.handleThumb)
 	s.mux.HandleFunc("GET /api/video/{id}/{file}", s.handleVideo)
 	s.labelRoutes()
+	s.sortRoutes()
 }
 
+// handleIndex is the landing page. For the backup tools it is the
+// naming page, as always. For the photosync app it routes into the
+// flow: no folder chosen yet -> the folder-choice screen; unsorted
+// pictures at the top level -> the sort step; otherwise straight to
+// naming. The naming page itself lives at /name in that mode, so
+// "continue" from sort (even with leftovers) never bounces back.
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
 		return
 	}
+	if !s.endToEnd {
+		s.servePage(w, indexHTML, "name")
+		return
+	}
+	root := s.currentRoot()
+	if root == "" {
+		s.servePage(w, chooseHTML, "")
+		return
+	}
+	if unsorted, err := unsortedNames(root); err == nil && len(unsorted) > 0 {
+		http.Redirect(w, r, "/sort", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/name", http.StatusSeeOther)
+}
+
+func (s *Server) handleNameIndex(w http.ResponseWriter, r *http.Request) {
+	if s.endToEnd && s.currentRoot() == "" {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	s.servePage(w, indexHTML, "name")
+}
+
+// currentRoot is the root dir in use, or "" when no folder has been
+// chosen yet. Guarded by s.mu because setRoot can change it while
+// the server runs.
+func (s *Server) currentRoot() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rootDir
+}
+
+// servePage writes a page with its step-navigation chrome filled in:
+// the static HTML carries a <!--STEP_NAV--> placeholder where the
+// nav goes, so the same page works in every mode (the backup tools
+// get Name/Label; the photosync app gets Sort/Name/Label plus the
+// current folder and a change-folder link).
+func (s *Server) servePage(w http.ResponseWriter, page []byte, current string) {
+	html := strings.Replace(string(page), "<!--STEP_NAV-->", s.stepNav(current), 1)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write(indexHTML)
+	w.Write([]byte(html))
+}
+
+// stepNav renders the step navigation: links to each step, the
+// current one marked. In the photosync app it also shows the
+// current root folder and a way to change it.
+func (s *Server) stepNav(current string) string {
+	steps := []struct{ id, label, href string }{}
+	if s.endToEnd {
+		steps = append(steps, struct{ id, label, href string }{"sort", "1 · Sort", "/sort"})
+	}
+	steps = append(steps,
+		struct{ id, label, href string }{"name", "2 · Name folders", "/name"},
+		struct{ id, label, href string }{"label", "3 · Label albums", "/label"},
+	)
+	if !s.endToEnd {
+		// The backup tools keep their old numbering-free labels.
+		steps[0].label = "Name folders"
+		steps[1].label = "Label albums"
+	}
+	var b strings.Builder
+	b.WriteString(`<nav class="step-nav" aria-label="Steps">`)
+	for _, step := range steps {
+		if step.id == current {
+			fmt.Fprintf(&b, `<span class="step current" aria-current="step">%s</span>`, step.label)
+		} else {
+			fmt.Fprintf(&b, `<a class="step" href="%s">%s</a>`, step.href, step.label)
+		}
+	}
+	if s.endToEnd {
+		if root := s.currentRoot(); root != "" {
+			fmt.Fprintf(&b, `<span class="step-root" title="%s">%s</span><a class="step" href="/choose">Change folder</a>`,
+				html.EscapeString(root), html.EscapeString(root))
+		}
+	}
+	b.WriteString(`</nav>`)
+	return b.String()
 }
 
 func (s *Server) handleJS(w http.ResponseWriter, r *http.Request) {

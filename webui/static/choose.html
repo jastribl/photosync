@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Choose a folder — Photosync</title>
+<link rel="stylesheet" href="/sort.css">
+</head>
+<body>
+<header>
+  <h1>Photosync</h1>
+  <!--STEP_NAV-->
+</header>
+<section id="choose-main" aria-label="Choose a folder">
+  <h2>Choose the photos folder</h2>
+  <p class="hint">The folder holding the loose pictures and/or the <code>YYYY-MM-DD</code> date folders. The browser can't hand over a folder path, so the app opens the system folder dialog itself.</p>
+  <p id="current" class="hint" hidden></p>
+  <p>
+    <button id="choose-btn" type="button" class="primary">Choose folder…</button>
+    <button id="last-btn" type="button" hidden></button>
+  </p>
+  <p class="hint">Or paste the folder path:</p>
+  <p>
+    <input id="path-input" type="text" size="60" placeholder="/Users/you/Desktop/To sort" autocomplete="off" spellcheck="false">
+    <button id="path-btn" type="button">Open this folder</button>
+  </p>
+  <p id="error" class="error" hidden></p>
+</section>
+<script src="/choose.js"></script>
+</body>
+</html>
