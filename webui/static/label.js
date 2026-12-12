@@ -295,18 +295,18 @@ function renderMatrix() {
     el.innerHTML = `<h2>Folders by album</h2><p class="hint">No date folders in this root dir yet.</p>`;
     return;
   }
-  let html = `<h2>Folders by album</h2><p class="hint">Checked means the folder gets a label in that album. Your choices are remembered for this root dir and album, so they come back as you left them.</p>
-    <div class="matrix-wrap"><table class="matrix"><thead><tr><th>Folder</th>`;
+  let html = `<h2>Folders by album</h2><p class="hint">Checked means the folder gets a label in that album — untick a folder to leave it out of some albums only. The checkbox in an album's header is just a shortcut that toggles its whole column. Your choices are remembered for this root dir and album, so they come back as you left them.</p>
+    <div class="matrix-wrap"><table class="matrix"><thead><tr><th class="matrix-folder-head">Folder</th>`;
   for (const a of albums) {
     const allChecked = folders.every((f) => state.checked[a.id] && state.checked[a.id][f.id]);
-    html += `<th><label class="matrix-col"><input type="checkbox" data-action="toggle-column" data-album="${esc(a.id)}" ${allChecked ? "checked" : ""}> ${esc(a.title)}</label></th>`;
+    html += `<th class="matrix-album-head"><label class="matrix-col" title="Check or uncheck every folder for ${esc(a.title)}"><input type="checkbox" data-action="toggle-column" data-album="${esc(a.id)}" ${allChecked ? "checked" : ""} aria-label="Check or uncheck every folder for ${esc(a.title)}"> <span class="matrix-album-title" title="${esc(a.title)}">${esc(a.title)}</span></label></th>`;
   }
   html += "</tr></thead><tbody>";
   for (const f of folders) {
     html += `<tr><td class="folder-name">${esc(f.name)}</td>`;
     for (const a of albums) {
       const checked = state.checked[a.id] && state.checked[a.id][f.id];
-      html += `<td><input type="checkbox" data-action="toggle-cell" data-album="${esc(a.id)}" data-folder="${esc(f.id)}" ${checked ? "checked" : ""} aria-label="Label ${esc(f.name)} into ${esc(a.title)}"></td>`;
+      html += `<td class="matrix-cell"><input type="checkbox" data-action="toggle-cell" data-album="${esc(a.id)}" data-folder="${esc(f.id)}" ${checked ? "checked" : ""} aria-label="Label ${esc(f.name)} into ${esc(a.title)}"></td>`;
     }
     html += "</tr>";
   }
