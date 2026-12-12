@@ -83,9 +83,13 @@ function render() {
   const last = $("sort-last");
   if (state.last && state.last.length > 0) {
     const method = state.lastMethod === "picker" ? "Picker sort" : "Sort by dates";
-    let rows = state.last.map((r) => r.moved
-      ? `<li>${esc(r.name)} → <code>${esc(r.folder)}</code></li>`
-      : `<li>${esc(r.name)} — left unsorted: ${esc(r.reason || "")}</li>`).join("");
+    let rows = state.last.map((r) => {
+      if (!r.moved) return `<li>${esc(r.name)} — left unsorted: ${esc(r.reason || "")}</li>`;
+      let note = "";
+      if (r.sidecars && r.sidecars.length) note += ` (with ${r.sidecars.map(esc).join(", ")})`;
+      if (r.sidecarReason) note += ` — ${esc(r.sidecarReason)}`;
+      return `<li>${esc(r.name)} → <code>${esc(r.folder)}</code>${note}</li>`;
+    }).join("");
     last.innerHTML = `<h2>${method}: moved ${state.moved}, left ${state.left}</h2><ul class="result-list">${rows}</ul>`;
   } else {
     last.innerHTML = "";

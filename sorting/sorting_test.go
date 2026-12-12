@@ -322,3 +322,72 @@ func TestOneFailureDoesNotAbortRest(t *testing.T) {
 		t.Errorf("later results = %+v, want both moved", results[1:])
 	}
 }
+
+func TestByDatesMovesAAESidecarCaseInsensitively(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "IMG_1.HEIC"), "photo")
+	writeFile(t, filepath.Join(root, "img_1.aae"), "sidecar")
+	writeFile(t, filepath.Join(root, "ORPHAN.AAE"), "orphan")
+	stubMetadata(t, map[string]metadata.Metadata{
+		"IMG_1.HEIC": {HasDateTime: true, DateTime: time.Date(2026, 11, 20, 15, 0, 0, 0, time.UTC)},
+	})
+
+	results := ByDates(root, []string{"IMG_1.HEIC"})
+	if !results[0].Moved || strings.Join(results[0].Sidecars, ",") != "img_1.aae" {
+		t.Errorf("result = %+v, want photo moved with img_1.aae", results[0])
+	}
+	if !exists(filepath.Join(root, "2026-11-20", "img_1.aae")) {
+		t.Error("sidecar should move into the date folder with its photo")
+	}
+	if !exists(filepath.Join(root, "ORPHAN.AAE")) {
+		t.Error("orphan sidecar should stay put")
+	}
+	unsorted, err := UnsortedFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unsorted) != 0 {
+		t.Errorf("leftover .AAE files must not count as loose pictures, got %v", unsorted)
+	}
+}
+
+func TestWithPickerMovesAAESidecar(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "IMG_2.JPG"), "photo")
+	writeFile(t, filepath.Join(root, "IMG_2.AAE"), "sidecar")
+	stubMetadata(t, map[string]metadata.Metadata{})
+	items := []*photos.MediaItem{item("IMG_2.JPG", "2026-11-20T15:04:05Z")}
+
+	results := WithPicker(root, []string{"IMG_2.JPG"}, items, nil)
+	if !results[0].Moved || strings.Join(results[0].Sidecars, ",") != "IMG_2.AAE" {
+		t.Errorf("result = %+v, want photo moved with IMG_2.AAE", results[0])
+	}
+	if !exists(filepath.Join(root, "2026-11-20", "IMG_2.AAE")) {
+		t.Error("Picker sort should move the sidecar with its photo")
+	}
+}
+
+func TestAAESidecarCollisionStaysAndReports(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "IMG_3.HEIC"), "photo")
+	writeFile(t, filepath.Join(root, "IMG_3.AAE"), "new sidecar")
+	writeFile(t, filepath.Join(root, "2026-11-20", "IMG_3.AAE"), "existing sidecar")
+	stubMetadata(t, map[string]metadata.Metadata{
+		"IMG_3.HEIC": {HasDateTime: true, DateTime: time.Date(2026, 11, 20, 15, 0, 0, 0, time.UTC)},
+	})
+
+	results := ByDates(root, []string{"IMG_3.HEIC"})
+	if !results[0].Moved {
+		t.Fatalf("photo should still move: %+v", results[0])
+	}
+	if len(results[0].Sidecars) != 0 || !strings.Contains(results[0].SidecarReason, "IMG_3.AAE already exists in 2026-11-20") {
+		t.Errorf("result = %+v, want sidecar collision reported", results[0])
+	}
+	if !exists(filepath.Join(root, "IMG_3.AAE")) {
+		t.Error("colliding sidecar should stay in the root")
+	}
+	data, err := os.ReadFile(filepath.Join(root, "2026-11-20", "IMG_3.AAE"))
+	if err != nil || string(data) != "existing sidecar" {
+		t.Errorf("existing sidecar = %q, %v; want untouched", data, err)
+	}
+}

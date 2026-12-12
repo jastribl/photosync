@@ -15,7 +15,11 @@
 // Moves are safe: a file is never overwritten (a name collision in the
 // target folder leaves the file unsorted, with the reason reported),
 // date folders are created as needed, and one file failing never
-// aborts the rest — every candidate gets a Result. When a named folder
+// aborts the rest — every candidate gets a Result. A matching Apple
+// .AAE sidecar (same basename, extension matched case-insensitively)
+// moves with its photo; if the target already has that sidecar name,
+// the sidecar stays in the root and the Result says so. Orphan .AAE
+// files are ignored and never count as loose pictures. When a named folder
 // for the date already exists ("YYYY-MM-DD - places", as the naming
 // step produces), sorted files go into it rather than a bare date
 // folder beside it, so an already-named day is never split in two.
@@ -44,6 +48,12 @@ type Result struct {
 	Moved  bool   `json:"moved"`
 	Folder string `json:"folder,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// Sidecars are .AAE files that moved with the photo.
+	Sidecars []string `json:"sidecars,omitempty"`
+	// SidecarReason says why a matching .AAE stayed in the root
+	// (for example, the target folder already had that name), even
+	// though the photo itself moved.
+	SidecarReason string `json:"sidecarReason,omitempty"`
 }
 
 // mediaExts are the extensions that count as a picture/video for
@@ -193,11 +203,60 @@ func moveIntoDateFolder(root, name, date string, logf func(format string, args .
 	if _, err := os.Lstat(dest); err == nil {
 		return Result{Name: name, Reason: fmt.Sprintf("a file named %s already exists in %s", name, folder)}
 	}
-	logf("Moved '%s' into folder '%s'\n", name, folderPath+string(filepath.Separator))
 	if err := os.Rename(filepath.Join(root, name), dest); err != nil {
 		return Result{Name: name, Reason: fmt.Sprintf("could not move: %v", err)}
 	}
-	return Result{Name: name, Moved: true, Folder: folder}
+	logf("Moved '%s' into folder '%s'\n", name, folderPath+string(filepath.Separator))
+	result := Result{Name: name, Moved: true, Folder: folder}
+	moveSidecars(root, folderPath, folder, name, &result, logf)
+	return result
+}
+
+// moveSidecars moves matching .AAE sidecars for a just-moved photo
+// into the same folder. Apple writes the extension uppercase, but the
+// match is case-insensitive on both basename and extension. It never
+// overwrites: a sidecar whose name already exists in the target stays
+// in the root, with the reason on the Result and in the log. Orphan
+// sidecars (no photo being sorted) never reach here.
+func moveSidecars(root, folderPath, folder, photoName string, result *Result, logf func(format string, args ...any)) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		result.SidecarReason = fmt.Sprintf("could not check for an .AAE sidecar for %s: %v", photoName, err)
+		logf("Warning: %s\n", result.SidecarReason)
+		return
+	}
+	photoBase := strings.TrimSuffix(photoName, filepath.Ext(photoName))
+	var reasons []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		sidecar := entry.Name()
+		if !strings.EqualFold(filepath.Ext(sidecar), ".aae") {
+			continue
+		}
+		sidecarBase := strings.TrimSuffix(sidecar, filepath.Ext(sidecar))
+		if !strings.EqualFold(sidecarBase, photoBase) {
+			continue
+		}
+		dest := filepath.Join(folderPath, sidecar)
+		if _, err := os.Lstat(dest); err == nil {
+			reason := fmt.Sprintf("%s already exists in %s; sidecar left in the root", sidecar, folder)
+			reasons = append(reasons, reason)
+			logf("Warning: %s\n", reason)
+			continue
+		}
+		if err := os.Rename(filepath.Join(root, sidecar), dest); err != nil {
+			reason := fmt.Sprintf("could not move sidecar %s: %v; sidecar left in the root", sidecar, err)
+			reasons = append(reasons, reason)
+			logf("Warning: %s\n", reason)
+			continue
+		}
+		result.Sidecars = append(result.Sidecars, sidecar)
+		logf("Moved sidecar '%s' into folder '%s'\n", sidecar, folderPath+string(filepath.Separator))
+	}
+	sort.Strings(result.Sidecars)
+	result.SidecarReason = strings.Join(reasons, "; ")
 }
 
 // localDateForFile is sortlocal's date logic: the picked item's
