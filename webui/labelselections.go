@@ -13,27 +13,26 @@ import (
 // just come back all checked and he re-chooses.
 const DefaultLabelSelectionsPath = "cache/label-selections.json"
 
-// labelSelections is the persisted folder × album state: for each
-// root dir, for each album, the folder ids he unchecked, plus any
-// label texts he edited for that album. Checked is the default, so
-// only unchecked is stored — a folder added later (not in the file)
-// starts checked, and a folder that disappeared is ignored. Edited
-// label text is likewise stored only where it differs from the
-// folder name, keyed by folder id (the date prefix), so renaming a
-// folder's description does not lose its edit. Keyed by root dir
-// and album ID, so the same folders and albums come back as he left
-// them when he opens the labelling UI again for the same root.
+// labelSelections is the persisted folder × album checkbox state:
+// for each root dir, for each album, the folder ids he unchecked.
+// Checked is the default, so only unchecked is stored — a folder
+// added later (not in the file) starts checked, and a folder that
+// disappeared is ignored. Keyed by root dir and album ID, so the
+// same folders and albums come back as he left them when he opens
+// the labelling UI again for the same root.
+//
+// Edited label texts are deliberately NOT stored here (Justin's
+// call, Dec 11, 2026): they are temporary browser state for the
+// page session, sent with the run and forgotten on reload. A
+// "texts" key left in an older cache file is ignored on load and
+// dropped on the next save.
 type labelSelections struct {
-	Roots map[string]map[string][]string          `json:"roots"`           // root -> album ID -> unchecked folder ids
-	Texts map[string]map[string]map[string]string `json:"texts,omitempty"` // root -> album ID -> folder id -> edited label text
+	Roots map[string]map[string][]string `json:"roots"` // root -> album ID -> unchecked folder ids
 }
 
 func (s *labelSelections) ensureMaps() {
 	if s.Roots == nil {
 		s.Roots = map[string]map[string][]string{}
-	}
-	if s.Texts == nil {
-		s.Texts = map[string]map[string]map[string]string{}
 	}
 }
 
@@ -143,47 +142,4 @@ func (s *labelSelections) setUnchecked(root, albumID, folderID string, unchecked
 			byAlbum[albumID] = kept
 		}
 	}
-}
-
-// labelText is the label text for one folder in one album: his
-// edited text if he set one, else the folder name.
-func (s *labelSelections) labelText(root, albumID, folderID, folderName string) string {
-	if text := s.Texts[root][albumID][folderID]; text != "" {
-		return text
-	}
-	return folderName
-}
-
-// setLabelText records an edited label text for one folder in one
-// album. Empty text, or text equal to the folder name, clears the
-// edit — the label goes back to the folder name, and nothing is
-// stored for it. Empty maps are pruned so the file does not
-// accumulate stale entries.
-func (s *labelSelections) setLabelText(root, albumID, folderID, text, folderName string) {
-	s.ensureMaps()
-	if text == "" || text == folderName {
-		if byAlbum := s.Texts[root]; byAlbum != nil {
-			if byFolder := byAlbum[albumID]; byFolder != nil {
-				delete(byFolder, folderID)
-				if len(byFolder) == 0 {
-					delete(byAlbum, albumID)
-				}
-			}
-			if len(byAlbum) == 0 {
-				delete(s.Texts, root)
-			}
-		}
-		return
-	}
-	byAlbum := s.Texts[root]
-	if byAlbum == nil {
-		byAlbum = map[string]map[string]string{}
-		s.Texts[root] = byAlbum
-	}
-	byFolder := byAlbum[albumID]
-	if byFolder == nil {
-		byFolder = map[string]string{}
-		byAlbum[albumID] = byFolder
-	}
-	byFolder[folderID] = text
 }

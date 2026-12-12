@@ -16,6 +16,12 @@ let pickPollers = {}; // album ID -> interval id
 let refreshTimer = null; // quick state re-poll while albums refresh
 let saveNameDrafts = {}; // album ID -> typed save name, kept across re-renders
 let labelTextDrafts = {}; // "albumID|folderID" -> typed label text, kept across re-renders
+// Edited label texts are temporary browser state for this page
+// session only (Justin's call): held here, overlaid on the plan
+// preview, sent with the run request, and forgotten on reload or
+// root switch. The server never stores them.
+let labelTextEdits = {}; // "albumID|folderID" -> edited label text
+let labelRoot = null; // root the session edits belong to
 let savedDialogAlbumId = null; // album the Load saved dialog loads into
 let savedDialogLoadingId = null; // saved selection currently loading
 let savedDialogError = "";
@@ -60,6 +66,13 @@ async function loadState() {
     }
     showError("");
     state = data.state;
+    // Session label edits belong to one root: switching folders
+    // drops them, so they never apply to another root's folders.
+    if (labelRoot !== null && state.root !== labelRoot) {
+      labelTextEdits = {};
+      labelTextDrafts = {};
+    }
+    labelRoot = state.root;
     // Re-render only when something changed (the run is polled
     // separately, so it is left out of the comparison).
     const key = JSON.stringify({ ...state, run: undefined });
@@ -334,18 +347,22 @@ function renderPlans() {
       html += `<p class="hint">Nothing to label: no checked folder has photos in this album.</p>`;
     } else {
       const addable = items.filter((i) => !i.skipped);
-      html += `<p class="hint plan-hint">Label text is editable per album — editing one album's label does not change another album's, or the local folder name. Empty text reverts to the folder name.</p><ul class="plan-list">`;
+      html += `<p class="hint plan-hint">Label text is editable per album — editing one album's label does not change another album's, or the local folder name. Empty text reverts to the folder name. Edits last for this page session only; reloading forgets them.</p><ul class="plan-list">`;
       for (const item of items) {
         if (item.skipped) {
           html += `<li class="plan-skipped"><span class="plan-text">${esc(item.text)}</span> <span class="plan-note">skipped — ${esc(item.skipReason)}</span></li>`;
           continue;
         }
+        // The server preview always carries the folder name; the
+        // session edit (if any) overlays it here.
         const draftKey = `${a.id}|${item.folderId}`;
-        const value = labelTextDrafts[draftKey] !== undefined ? labelTextDrafts[draftKey] : item.text;
+        const edit = labelTextEdits[draftKey];
+        const value = labelTextDrafts[draftKey] !== undefined ? labelTextDrafts[draftKey]
+          : edit !== undefined ? edit : item.text;
         const note = item.front
           ? "at the front of the album"
           : `after ${esc(item.anchor)}${item.fallbacks ? ` (${item.fallbacks} fallback${item.fallbacks === 1 ? "" : "s"} if that photo is missing)` : ""}`;
-        html += `<li><input type="text" class="plan-text-input" data-album="${esc(a.id)}" data-folder="${esc(item.folderId)}" value="${esc(value)}" aria-label="Label text for ${esc(item.folderId)} in ${esc(a.title)}">${item.edited ? ` <span class="plan-edited" title="Edited for this album — the folder name is unchanged">edited</span> <button type="button" class="plan-reset" data-action="reset-label-text" data-folder="${esc(item.folderId)}" title="Reset to the folder name">Reset</button>` : ""} <span class="plan-note">${note}</span></li>`;
+        html += `<li><input type="text" class="plan-text-input" data-album="${esc(a.id)}" data-folder="${esc(item.folderId)}" value="${esc(value)}" aria-label="Label text for ${esc(item.folderId)} in ${esc(a.title)}">${edit !== undefined ? ` <span class="plan-edited" title="Edited for this album — the folder name is unchanged">edited</span> <button type="button" class="plan-reset" data-action="reset-label-text" data-folder="${esc(item.folderId)}" title="Reset to the folder name">Reset</button>` : ""} <span class="plan-note">${note}</span></li>`;
       }
       html += `</ul>`;
       if (addable.length) {
@@ -557,11 +574,20 @@ document.addEventListener("click", async (e) => {
     return;
   }
   if (action === "reset-label-text") {
-    await setLabelText(albumId, target.dataset.folder, "");
+    delete labelTextEdits[`${albumId}|${target.dataset.folder}`];
+    delete labelTextDrafts[`${albumId}|${target.dataset.folder}`];
+    renderPlans();
     return;
   }
   if (action === "run-album") {
-    const data = await postJSON(`/api/label/run/${encodeURIComponent(albumId)}`);
+    // The session's edited label texts for this album travel with
+    // the run request; the server applies them to this run only.
+    const texts = {};
+    for (const [key, text] of Object.entries(labelTextEdits)) {
+      const [editAlbum, folderId] = key.split("|");
+      if (editAlbum === albumId) texts[folderId] = text;
+    }
+    const data = await postJSON(`/api/label/run/${encodeURIComponent(albumId)}`, { texts });
     if (!data.ok) {
       showError(data.error || "Could not start the run.");
       return;
@@ -576,7 +602,7 @@ document.addEventListener("click", async (e) => {
 document.addEventListener("change", async (e) => {
   const textInput = e.target.closest(".plan-text-input");
   if (textInput) {
-    await setLabelText(textInput.dataset.album, textInput.dataset.folder, textInput.value);
+    commitLabelText(textInput.dataset.album, textInput.dataset.folder, textInput.value);
     return;
   }
   const target = e.target.closest("[data-action]");
@@ -602,19 +628,23 @@ document.addEventListener("change", async (e) => {
   }
 });
 
-// setLabelText posts one album's edited label text for one folder
-// (empty resets to the folder name), then refetches that album's
-// plan so the preview shows exactly what the run will write.
-async function setLabelText(albumId, folderId, text) {
-  const data = await postJSON(`/api/label/albums/${encodeURIComponent(albumId)}/label-text`, { folderId, text });
-  if (!data.ok) {
-    showError(data.error || "Could not save the label text.");
-    return;
+// commitLabelText records one album's edited label text for one
+// folder in the page session (empty, whitespace-only, or the folder
+// name itself reverts to the folder name). Synchronous and local:
+// nothing is sent to the server until the run, so a click on Run
+// right after typing still carries the edit (blur commits first).
+function commitLabelText(albumId, folderId, text) {
+  const key = `${albumId}|${folderId}`;
+  delete labelTextDrafts[key];
+  const item = (plans[albumId] || []).find((i) => i.folderId === folderId);
+  const folderName = item ? item.text : "";
+  const trimmed = text.trim();
+  if (trimmed === "" || trimmed === folderName) {
+    delete labelTextEdits[key];
+  } else {
+    labelTextEdits[key] = trimmed;
   }
-  delete labelTextDrafts[`${albumId}|${folderId}`];
-  delete plans[albumId];
-  delete planKey[albumId];
-  await loadState();
+  renderPlans();
 }
 
 document.addEventListener("input", (e) => {

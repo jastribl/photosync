@@ -23,8 +23,12 @@
 // cache/label-selections.json (see labelselections.go), keyed by root
 // dir and album. Label texts are editable per album in the plan
 // preview (one album's label for a folder can differ from another
-// album's, and from the local folder name) and remembered the same
-// way; the preview shows exactly the text the run will write. The per-album picks are saved in the shared saved
+// album's, and from the local folder name), but edits are temporary
+// browser state only (Justin's call): the page holds them for the
+// session, sends them with the run request, and a reload forgets
+// them — nothing about label text is cached server-side. The
+// preview overlays the session edits, so it shows exactly the text
+// the run will write. The per-album picks are saved in the shared saved
 // selections file (cache/saved-picker-sessions.json), the same list
 // findmissing uses, so a pick can be reloaded instead of re-picked.
 // The album list itself is cached in cache/albums.json (see
@@ -325,27 +329,6 @@ func (s *Server) labelSetCheckedLocked(albumID, folderID string, checked bool) {
 	}
 }
 
-// labelTextLocked is the label text one album will write for one
-// folder: his edited text for that album, else the folder name.
-func (s *Server) labelTextLocked(albumID string, folder *folderState) string {
-	s.ensureLabelSelectionsLocked()
-	return s.label.selections.labelText(s.rootDir, albumID, folder.id, folder.name)
-}
-
-// labelSetTextLocked records an edited label text (empty resets to
-// the folder name) and saves the file, so the edit survives the
-// server stopping, like the matrix choices. It returns the effective
-// text.
-func (s *Server) labelSetTextLocked(albumID string, folder *folderState, text string) string {
-	s.ensureLabelSelectionsLocked()
-	text = strings.TrimSpace(text)
-	s.label.selections.setLabelText(s.rootDir, albumID, folder.id, text, folder.name)
-	if err := s.label.selections.save(s.label.selectionsPath); err != nil {
-		log.Printf("label selections: cannot save %s: %v", s.label.selectionsPath, err)
-	}
-	return s.label.selections.labelText(s.rootDir, albumID, folder.id, folder.name)
-}
-
 // ensureLabelAlbumsLocked makes sure the album list is available,
 // under the labelling mutex. With a cache on disk it serves the
 // cache immediately and refreshes from the API in the background —
@@ -566,13 +549,20 @@ func (s *Server) labelFoldersSnapshot() ([]*folderState, []string) {
 // also returns the placements the run will apply, in plan order, and
 // each placement's folder items (parallel to placements, for the
 // proven-empty skip — parallel rather than keyed by text, because an
-// edited label text need not be unique). Edited label texts are
-// applied here, so the preview shows exactly what the run writes.
+// edited label text need not be unique).
+//
+// edits holds the page session's edited label texts for this album
+// (folder id -> text), sent with the run request; they are applied
+// here so the run writes exactly what the preview showed. The
+// preview endpoint passes none — the page overlays its session
+// edits on the folder-name defaults itself. An edit that is empty,
+// whitespace-only, or equal to the folder name is ignored, as is
+// one for a folder not in the plan.
 //
 // The full plan is built first, then filtered: an anchor chain stays
 // complete because anchors come from later folders regardless of
 // whether those folders are themselves checked.
-func (s *Server) labelPlanLocked(album *labelAlbumState) (preview []labelPlanItem, placements []labelling.LabelPlacement, placementItems [][]*photos.MediaItem) {
+func (s *Server) labelPlanLocked(album *labelAlbumState, edits map[string]string) (preview []labelPlanItem, placements []labelling.LabelPlacement, placementItems [][]*photos.MediaItem) {
 	folders, dirs := s.labelFoldersSnapshot()
 	infos := labelling.FolderInfosForDirs(dirs, album.items)
 	plan := labelling.BuildLabelPlan(infos, s.labelRootSlash())
@@ -590,7 +580,10 @@ func (s *Server) labelPlanLocked(album *labelAlbumState) (preview []labelPlanIte
 			continue
 		}
 		if p, ok := byText[f.name]; ok {
-			text := s.labelTextLocked(album.id, f)
+			text := f.name
+			if edited := strings.TrimSpace(edits[f.id]); edited != "" && edited != f.name {
+				text = edited
+			}
 			item := labelPlanItem{Text: text, FolderID: f.id, Edited: text != f.name}
 			if len(p.Anchors) > 0 {
 				item.Anchor = p.Anchors[0].Filename
@@ -829,9 +822,11 @@ func (s *Server) labelSetResultLocked(run *labelRunState, i int, status, note st
 }
 
 // startLabelRun snapshots the plan for one album and starts the run
-// in a goroutine. Only one run at a time: a second start while one is
-// running is refused.
-func (s *Server) startLabelRun(albumID string) error {
+// in a goroutine. edits carries the page session's edited label
+// texts for the album (folder id -> text); they apply to this run
+// only and are never stored. Only one run at a time: a second start
+// while one is running is refused.
+func (s *Server) startLabelRun(albumID string, edits map[string]string) error {
 	s.label.mu.Lock()
 	if s.label.run != nil && s.label.run.running {
 		s.label.mu.Unlock()
@@ -846,7 +841,7 @@ func (s *Server) startLabelRun(albumID string) error {
 		s.label.mu.Unlock()
 		return errors.New("pick the album's photos first")
 	}
-	_, placements, placementItems := s.labelPlanLocked(album)
+	_, placements, placementItems := s.labelPlanLocked(album, edits)
 	if len(placements) == 0 {
 		s.label.mu.Unlock()
 		return errors.New("nothing to label: no checked folder has photos in this album")
@@ -976,6 +971,10 @@ type labelHiddenAlbumView struct {
 // separately in HiddenAlbums, so the matrix and plans (built from
 // Albums) never include them.
 type labelStateView struct {
+	// Root is the current root dir. The page drops its session-only
+	// label text edits when this changes, so edits made for one
+	// root never apply to another root's same-date folders.
+	Root    string `json:"root"`
 	Folders []struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
@@ -1001,6 +1000,7 @@ func (s *Server) labelStateViewLocked() labelStateView {
 	s.ensureLabelSelectionsLocked()
 	folders, _ := s.labelFoldersSnapshot()
 	view := labelStateView{
+		Root:    s.rootDir,
 		Albums:  []labelAlbumView{},
 		Checked: map[string]map[string]bool{},
 	}
@@ -1345,41 +1345,6 @@ func (s *Server) handleLabelSavedDelete(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// handleLabelText sets (or, with empty text, resets) one album's
-// edited label text for one folder. The edit is scoped to that
-// album: other albums keep the folder name, and the local folder is
-// never renamed. Empty or whitespace-only text reverts to the
-// folder name rather than writing a blank label.
-func (s *Server) handleLabelText(w http.ResponseWriter, r *http.Request) {
-	if !s.requireLabel(w) {
-		return
-	}
-	var req struct {
-		FolderID string `json:"folderId"`
-		Text     string `json:"text"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "bad request"})
-		return
-	}
-	s.label.mu.Lock()
-	defer s.label.mu.Unlock()
-	album, err := s.labelVisibleAlbumLocked(r.PathValue("id"))
-	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
-		return
-	}
-	folders, _ := s.labelFoldersSnapshot()
-	for _, f := range folders {
-		if f.id == req.FolderID {
-			text := s.labelSetTextLocked(album.id, f, req.Text)
-			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "text": text, "edited": text != f.name})
-			return
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "that folder is not in this root dir"})
-}
-
 func (s *Server) handleLabelMatrix(w http.ResponseWriter, r *http.Request) {
 	if !s.requireLabel(w) {
 		return
@@ -1420,7 +1385,9 @@ func (s *Server) handleLabelPlan(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "picked": false, "items": []labelPlanItem{}})
 		return
 	}
-	preview, _, _ := s.labelPlanLocked(album)
+	// No edits: the preview defaults to folder names and the page
+	// overlays its session edits on top.
+	preview, _, _ := s.labelPlanLocked(album, nil)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "picked": true, "items": preview})
 }
 
@@ -1428,7 +1395,16 @@ func (s *Server) handleLabelRunStart(w http.ResponseWriter, r *http.Request) {
 	if !s.requireLabel(w) {
 		return
 	}
-	if err := s.startLabelRun(r.PathValue("id")); err != nil {
+	// The page session's edited label texts for this album travel
+	// with the run request; they are applied to this run only and
+	// never stored. An absent or empty body means no edits.
+	var req struct {
+		Texts map[string]string `json:"texts"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+	}
+	if err := s.startLabelRun(r.PathValue("id"), req.Texts); err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
@@ -1473,7 +1449,6 @@ func (s *Server) labelRoutes() {
 	s.mux.HandleFunc("POST /api/label/albums/{id}/pick/load", s.handleLabelPickLoad)
 	s.mux.HandleFunc("POST /api/label/saved/delete", s.handleLabelSavedDelete)
 	s.mux.HandleFunc("POST /api/label/matrix", s.handleLabelMatrix)
-	s.mux.HandleFunc("POST /api/label/albums/{id}/label-text", s.handleLabelText)
 	s.mux.HandleFunc("GET /api/label/plan/{id}", s.handleLabelPlan)
 	s.mux.HandleFunc("POST /api/label/run/{id}", s.handleLabelRunStart)
 	s.mux.HandleFunc("GET /api/label/run/status", s.handleLabelRunStatus)
