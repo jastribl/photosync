@@ -1,8 +1,10 @@
 package webui
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,8 +27,14 @@ type stubPhotosClient struct {
 	albumsGate     chan struct{} // when set, GetAllAlbums blocks until it closes
 	sessionItems   []*photos.MediaItem
 	sessions       map[string][]*photos.MediaItem
-	enrichments    []enrichmentCall
-	missingAnchors map[string]bool
+	// sessionGate, when set, blocks GetAllMediaItemsForSessionID
+	// until it closes; sessionFetchEntered (buffered) receives the
+	// session ID as each fetch starts. Together they hold a
+	// saved-pick load in flight for the parallel-load test.
+	sessionGate         chan struct{}
+	sessionFetchEntered chan string
+	enrichments         []enrichmentCall
+	missingAnchors      map[string]bool
 }
 
 type enrichmentCall struct {
@@ -82,6 +90,16 @@ func (c *stubPhotosClient) GetSessionInfo(sessionID string) (*photos.PickerSessi
 }
 
 func (c *stubPhotosClient) GetAllMediaItemsForSessionID(sessionID string) ([]*photos.MediaItem, error) {
+	c.mu.Lock()
+	gate := c.sessionGate
+	entered := c.sessionFetchEntered
+	c.mu.Unlock()
+	if entered != nil {
+		entered <- sessionID
+	}
+	if gate != nil {
+		<-gate
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.sessions[sessionID], nil
@@ -419,6 +437,122 @@ func TestLabelPickSaveAndLoad(t *testing.T) {
 	}
 	if string(data) == "" || !strings.Contains(string(data), "Trip A pick") {
 		t.Errorf("the shared saved selections file should hold the pick, got %s", string(data))
+	}
+}
+
+// postJSONAsync posts in a goroutine and delivers the decoded body
+// on the returned channel, for requests that block in flight (a
+// saved-pick load held open by the stub's session gate).
+func postJSONAsync(s *Server, path, payload string) chan map[string]any {
+	ch := make(chan map[string]any, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		var body map[string]any
+		_ = json.NewDecoder(rec.Result().Body).Decode(&body)
+		ch <- body
+	}()
+	return ch
+}
+
+func waitBody(t *testing.T, ch chan map[string]any, what string) map[string]any {
+	t.Helper()
+	select {
+	case body := <-ch:
+		return body
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s did not finish", what)
+		return nil
+	}
+}
+
+func albumViewFromState(t *testing.T, s *Server, albumID string) map[string]any {
+	t.Helper()
+	for _, raw := range labelAlbums(t, s) {
+		album := raw.(map[string]any)
+		if album["id"] == albumID {
+			return album
+		}
+	}
+	t.Fatalf("album %s not in state", albumID)
+	return nil
+}
+
+// Saved-pick loads into different albums run in parallel: the
+// re-list happens outside the labelling mutex, so a load in flight
+// neither blocks the state poll nor another album's load. A second
+// load into the same album (or a pick start) is refused until the
+// first lands.
+func TestLabelPickLoadParallelAcrossAlbums(t *testing.T) {
+	s, stub := newLabelTestServer(t)
+	stub.setAlbums([]*photos.Album{
+		{ID: "album-1", Title: "Trip A"},
+		{ID: "album-2", Title: "Trip B"},
+		{ID: "album-3", Title: "Trip C"},
+	})
+	pickAlbum(t, s, "album-1", 3)
+	_, body := postJSON(t, s, "/api/label/albums/album-1/pick/save", `{"name":"Trip A pick"}`)
+	savedID := body["saved"].(map[string]any)["id"].(string)
+
+	// Hold the session re-list open so loads stay in flight.
+	gate := make(chan struct{})
+	var openOnce sync.Once
+	openGate := func() { openOnce.Do(func() { close(gate) }) }
+	defer openGate()
+	stub.mu.Lock()
+	stub.sessionGate = gate
+	stub.sessionFetchEntered = make(chan string, 4)
+	stub.mu.Unlock()
+	waitFetch := func(what string) {
+		t.Helper()
+		select {
+		case <-stub.sessionFetchEntered:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s never reached the session re-list", what)
+		}
+	}
+
+	loadB := postJSONAsync(s, "/api/label/albums/album-2/pick/load", `{"savedId":"`+savedID+`"}`)
+	waitFetch("the album-2 load")
+
+	// The state poll is not blocked behind the load, and album-2
+	// reads as loading while album-3 does not.
+	if view := albumViewFromState(t, s, "album-2"); view["loading"] != true {
+		t.Errorf("album-2 should read as loading, got %v", view)
+	}
+	if view := albumViewFromState(t, s, "album-3"); view["loading"] == true {
+		t.Errorf("album-3 should not read as loading, got %v", view)
+	}
+	// A second load into the same album is refused, as is a pick
+	// start (it would race the load's result).
+	if _, body := postJSON(t, s, "/api/label/albums/album-2/pick/load", `{"savedId":"`+savedID+`"}`); body["ok"].(bool) {
+		t.Error("a second load into the same album should be refused while one is in flight")
+	}
+	if _, body := postJSON(t, s, "/api/label/albums/album-2/pick/start", "{}"); body["ok"].(bool) {
+		t.Error("pick start should be refused while a load is in flight into that album")
+	}
+
+	// A load into another album proceeds in parallel.
+	loadC := postJSONAsync(s, "/api/label/albums/album-3/pick/load", `{"savedId":"`+savedID+`"}`)
+	waitFetch("the album-3 load")
+
+	openGate()
+	for name, ch := range map[string]chan map[string]any{"album-2": loadB, "album-3": loadC} {
+		body := waitBody(t, ch, "the "+name+" load")
+		if !body["ok"].(bool) || body["count"].(float64) != 3 {
+			t.Errorf("%s load = %v, want ok with 3 photos", name, body)
+		}
+	}
+	for _, albumID := range []string{"album-2", "album-3"} {
+		view := albumViewFromState(t, s, albumID)
+		if view["pickedCount"].(float64) != 3 || view["loading"] == true {
+			t.Errorf("%s after load = %v, want 3 picked and not loading", albumID, view)
+		}
+		if view["pickVersion"].(float64) < 1 {
+			t.Errorf("%s pickVersion should have bumped on load, got %v", albumID, view["pickVersion"])
+		}
 	}
 }
 

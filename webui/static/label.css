@@ -100,6 +100,29 @@ input[type="text"], select {
 .save-name { width: 220px; }
 .album-actions .hide-album { margin-left: auto; color: var(--muted); }
 
+/* Saved-pick load in flight: a small spinner on that album's card
+   while the load runs in the background (the dialog closed at
+   once); a failed load's message lands on the card too. */
+.album-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px 24px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.album-load-error { margin: 0 0 8px 24px; }
+.spinner {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: label-spin 0.8s linear infinite;
+}
+@keyframes label-spin { to { transform: rotate(360deg); } }
+
 /* Hidden albums: collapsed under the album list, one Unhide per row. */
 .hidden-albums { margin-top: 14px; }
 .hidden-albums summary { cursor: pointer; font-weight: 600; color: var(--muted); font-size: 14px; }

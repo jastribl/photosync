@@ -31,6 +31,11 @@
 // the run will write. The per-album picks are saved in the shared saved
 // selections file (cache/saved-picker-sessions.json), the same list
 // findmissing uses, so a pick can be reloaded instead of re-picked.
+// Loading one closes the Load saved dialog immediately and runs in
+// the background — the album card shows a spinner, other albums
+// stay usable, and loads into different albums run in parallel (a
+// second load into the same album is refused until the first
+// lands).
 // The album list itself is cached in cache/albums.json (see
 // albumcache.go): listing albums through the API is slow, so the
 // page serves the cache immediately and refreshes it in the
@@ -87,6 +92,15 @@ type labelAlbumState struct {
 	done           bool
 	appendMode     bool
 	stale          string // "", "expired", or "unreachable"
+	// loading is a saved-pick load in flight into this album. Loads
+	// into different albums run in parallel (the dialog closes at
+	// once and the card shows a spinner); a second load into the
+	// same album, or a pick start, is refused until it lands.
+	loading bool
+	// pickVersion bumps whenever the picked set changes, so the
+	// page refetches the plan exactly then (a reload with the same
+	// photo count still counts).
+	pickVersion int
 }
 
 // labelRunResult is one label in a run, in plan order.
@@ -646,6 +660,9 @@ func mergeLabelItems(existing, fresh []*photos.MediaItem) []*photos.MediaItem {
 // otherwise it replaces them. The picker link gets /autoclose so the
 // tab closes after picking.
 func (s *Server) labelPickStartLocked(album *labelAlbumState, appendMode bool) (string, error) {
+	if album.loading {
+		return "", errors.New("a saved pick is loading into this album — wait for it to finish")
+	}
 	session, err := s.photos.NewPickerSession()
 	if err != nil {
 		return "", err
@@ -716,6 +733,7 @@ func (s *Server) labelPollStep(album *labelAlbumState) (done bool, count int, ph
 		album.items = items
 	}
 	album.done = true
+	album.pickVersion++
 	return true, len(album.items), "done", nil
 }
 
@@ -725,6 +743,9 @@ func (s *Server) labelPollStep(album *labelAlbumState) (done bool, count int, ph
 // "<album title> - yyyy/mm/dd" with today's date, the same default
 // the page pre-fills.
 func (s *Server) labelPickSaveLocked(album *labelAlbumState, name string) (*savedselections.Selection, error) {
+	if album.loading {
+		return nil, errors.New("a saved pick is loading into this album — wait for it to finish")
+	}
 	if len(album.items) == 0 {
 		return nil, errors.New("nothing picked to save yet")
 	}
@@ -751,24 +772,51 @@ func (s *Server) labelPickSaveLocked(album *labelAlbumState, name string) (*save
 	return &saved, nil
 }
 
-// labelPickLoadLocked loads a saved selection as one album's pick. A
-// live session re-lists fresh (merged into the stored items, so
-// earlier batches are kept) and an expired one loads from the stored
-// items, marked stale — the same rule findmissing uses.
-func (s *Server) labelPickLoadLocked(album *labelAlbumState, savedID string) (stale string, err error) {
+// labelPickLoad loads a saved selection as one album's pick. A live
+// session re-lists fresh (merged into the stored items, so earlier
+// batches are kept) and an expired one loads from the stored items,
+// marked stale — the same rule findmissing uses.
+//
+// Loads into different albums run in parallel: the dialog closes the
+// moment a selection is chosen and the album card shows a spinner,
+// so the re-list (a network call) happens WITHOUT the labelling
+// mutex — holding it would serialize the loads and block every
+// state poll behind them. The mutex is taken only to claim the
+// album (a second load into the same album is refused), snapshot
+// the saved selection, and apply the result. Applying checks the
+// album is still the same state object: a folder switch mid-load
+// rebuilds the album states, and the orphaned result is dropped
+// rather than leaking the previous root's pick into the new one.
+func (s *Server) labelPickLoad(albumID, savedID string) (stale string, count int, err error) {
+	s.label.mu.Lock()
+	album, err := s.labelVisibleAlbumLocked(albumID)
+	if err != nil {
+		s.label.mu.Unlock()
+		return "", 0, err
+	}
+	if album.loading {
+		s.label.mu.Unlock()
+		return "", 0, errors.New("a saved pick is already loading into this album")
+	}
 	s.ensureLabelSavedLocked()
-	var saved *savedselections.Selection
+	var saved savedselections.Selection
+	found := false
 	for i := range s.label.saved {
 		if s.label.saved[i].ID == savedID {
-			saved = &s.label.saved[i]
+			saved = s.label.saved[i]
+			found = true
 			break
 		}
 	}
-	if saved == nil {
-		return "", errors.New("that saved selection is gone")
+	if !found {
+		s.label.mu.Unlock()
+		return "", 0, errors.New("that saved selection is gone")
 	}
+	album.loading = true
+	s.label.mu.Unlock()
+
 	items := saved.Items
-	stale = ""
+	refreshed := false
 	if !saved.SessionExpires.IsZero() && time.Now().After(saved.SessionExpires) {
 		stale = "expired"
 	} else if saved.SessionID != "" {
@@ -777,25 +825,42 @@ func (s *Server) labelPickLoadLocked(album *labelAlbumState, savedID string) (st
 			stale = "unreachable"
 		} else {
 			items = savedselections.RefreshItems(saved.Items, fresh)
-			// Refresh the stored copy with the fresh items, so the
-			// next load starts from the live list.
-			saved.Items = items
-			if writeErr := savedselections.Write(s.label.savedPath, s.label.saved); writeErr != nil {
-				log.Printf("saved selections: cannot refresh %s: %v", s.label.savedPath, writeErr)
+			refreshed = true
+		}
+	}
+
+	s.label.mu.Lock()
+	defer s.label.mu.Unlock()
+	album.loading = false
+	if len(items) == 0 {
+		return "", 0, errors.New("this saved selection can no longer be used — pick the photos again")
+	}
+	if refreshed {
+		// Refresh the stored copy with the fresh items, so the next
+		// load starts from the live list — unless the selection was
+		// deleted while the load was in flight, in which case the
+		// deletion stands and nothing is written back.
+		for i := range s.label.saved {
+			if s.label.saved[i].ID == savedID {
+				s.label.saved[i].Items = items
+				if writeErr := savedselections.Write(s.label.savedPath, s.label.saved); writeErr != nil {
+					log.Printf("saved selections: cannot refresh %s: %v", s.label.savedPath, writeErr)
+				}
+				break
 			}
 		}
 	}
-	if len(items) == 0 {
-		return "", errors.New("this saved selection can no longer be used — pick the photos again")
+	if s.label.byID[albumID] == album {
+		album.items = items
+		album.sessionID = saved.SessionID
+		album.sessionExpires = saved.SessionExpires
+		album.done = true
+		album.fetching = false
+		album.appendMode = true
+		album.stale = stale
+		album.pickVersion++
 	}
-	album.items = items
-	album.sessionID = saved.SessionID
-	album.sessionExpires = saved.SessionExpires
-	album.done = true
-	album.fetching = false
-	album.appendMode = true
-	album.stale = stale
-	return stale, nil
+	return stale, len(items), nil
 }
 
 // labelLogfLocked appends one line to a run's log, keeping the last
@@ -957,6 +1022,13 @@ type labelAlbumView struct {
 	PickStale      string `json:"pickStale,omitempty"`
 	SessionExpired bool   `json:"sessionExpired,omitempty"`
 	PickerURI      string `json:"pickerUri,omitempty"`
+	// Loading is a saved-pick load in flight into this album: the
+	// card shows a spinner and its pick/load controls are disabled
+	// until it lands. Other albums stay usable.
+	Loading bool `json:"loading,omitempty"`
+	// PickVersion changes whenever the picked set changes, so the
+	// page knows when to refetch the plan.
+	PickVersion int `json:"pickVersion"`
 }
 
 // labelHiddenAlbumView is one hidden album as the page sees it, in
@@ -1020,6 +1092,8 @@ func (s *Server) labelStateViewLocked() labelStateView {
 			Selected:    album.selected,
 			PickedCount: len(album.items),
 			PickStale:   album.stale,
+			Loading:     album.loading,
+			PickVersion: album.pickVersion,
 		}
 		switch {
 		case album.done:
@@ -1285,19 +1359,14 @@ func (s *Server) handleLabelPickLoad(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "bad request"})
 		return
 	}
-	s.label.mu.Lock()
-	defer s.label.mu.Unlock()
-	album, err := s.labelVisibleAlbumLocked(r.PathValue("id"))
+	// No mutex here: labelPickLoad manages its own locking so loads
+	// into different albums run in parallel.
+	stale, count, err := s.labelPickLoad(r.PathValue("id"), req.SavedID)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	stale, err := s.labelPickLoadLocked(album, req.SavedID)
-	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "stale": stale, "count": len(album.items)})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "stale": stale, "count": count})
 }
 
 // handleLabelSavedDelete removes one saved selection from the
