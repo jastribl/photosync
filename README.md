@@ -273,12 +273,17 @@ The flow, per album:
    `createalbum` first for an album made in the Photos UI.
 2. Pick the album's photos in the Picker. That pick is the album's
    known contents: the plan is built from what is actually in the
-   album, not from anchor probing. "Add more" accumulates another
-   pick (an album over the 2,000-item per-session cap is built in
-   batches). A pick can be saved under a name and loaded again later,
-   from the same saved list findmissing uses
-   (`cache/saved-picker-sessions.json`), so a batch labelled into
-   several albums is not re-picked every time.
+   album, not from anchor probing. Once an album has picked photos,
+   "Add more" accumulates another pick (an album over the
+   2,000-item per-session cap is built in batches). A pick can be
+   saved under a name (the suggested name is
+   "<album title> - yyyy/mm/dd" with the current date) and loaded
+   again later from the **Load saved** dialog on each album, which
+   lists the same saved selections findmissing uses
+   (`cache/saved-picker-sessions.json`) — so a batch labelled into
+   several albums is not re-picked every time. Stale saves are
+   removed with the trash control in that dialog; there is no saved
+   section on the page itself.
 3. Choose which folders to label into each album in the folder ×
    album matrix — all checked by default. Your choices are remembered
    between runs in `cache/label-selections.json`, keyed by root dir
@@ -293,13 +298,24 @@ The flow, per album:
    and the same log lines the CLI prints. Stop finishes the current
    label, then stops — the labels already added stay.
 
+The album list is cached in `cache/albums.json` (the full list,
+hidden and shown, in the API's order — which is preserved exactly,
+never re-sorted): the page serves the cache immediately and
+refreshes it from the API in the background, so new albums appear
+(shown by default), albums that are gone drop out (with a note if
+one was in use), and titles/counts update. The first run fetches
+synchronously and builds the cache, absorbing the old
+`cache/hidden-albums.json` hidden flags (that file is renamed to
+`hidden-albums.json.migrated`); a corrupt cache is rebuilt from the
+API with the corrupt file kept aside as `albums.json.corrupt`.
+
 Albums you don't label into can be hidden: **Hide** on an album keeps
 it out of the list, the matrix, and the plan (and deselects it), and
-the collapsed **Hidden albums (N)** section under the list unhides it.
-Hiding is stored globally in `cache/hidden-albums.json` (album ID +
-title), so it applies in both `photosync` and `labelui`, and the
-album's remembered folder choices are kept — unhiding restores it as
-you left it.
+the collapsed **Hidden albums (N)** section at the bottom of the list
+unhides it. The hidden flag lives in the album cache, globally, so
+it applies in both `photosync` and `labelui`, and the album's
+remembered folder choices are kept — unhiding restores it as you
+left it.
 
 The placement rules are exactly the CLI's: a label goes after the
 next folder's photos (oldest first), the last folder's label goes at
