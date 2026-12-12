@@ -142,6 +142,8 @@ input[type="text"], select {
 .stale { color: var(--warn-text); }
 .album-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .save-name { width: 220px; }
+/* Transient "✓ Saved!" beside the Save button after a save lands. */
+.save-confirmation { color: var(--ok); font-weight: 600; font-size: 13px; }
 .album-actions .hide-album { margin-left: auto; color: var(--muted); }
 
 /* Saved-pick load in flight: a small spinner on that album's card
@@ -194,7 +196,11 @@ input[type="text"], select {
 .hidden-row button { flex-shrink: 0; }
 
 /* Load saved dialog: one picker for the shared saved selections,
-   opened from an album instead of a dropdown on every album. */
+   opened from an album instead of a dropdown on every album. Wide
+   enough that saved names ("Personal Test - 2026/12/11") fit
+   without truncating; the name column flexes into the extra
+   space and still ellipsizes (full name on hover) when truly long.
+   The overwrite/delete confirmation stays narrower. */
 #saved-dialog, #saved-action-dialog {
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -202,8 +208,9 @@ input[type="text"], select {
   background: var(--surface);
   color: var(--text);
   padding: 18px 20px;
-  width: min(640px, calc(100vw - 48px));
+  width: min(560px, 90vw);
 }
+#saved-dialog { width: min(880px, 90vw); }
 #saved-dialog::backdrop, #saved-action-dialog::backdrop { background: rgba(17, 24, 39, 0.45); }
 #saved-dialog h2, #saved-action-dialog h2 { font-size: 16px; margin: 0 0 10px; overflow-wrap: anywhere; }
 #saved-dialog .dialog-hint, #saved-action-dialog .dialog-hint { margin: 8px 0; }

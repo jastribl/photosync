@@ -199,6 +199,8 @@ button.primary:hover:not(:disabled) { background: var(--accent-hover); }
 }
 
 .save-row input { flex: 1; min-width: 160px; }
+/* Transient "✓ Saved!" beside the Save button after a save lands. */
+.save-confirmation { color: var(--ok); font-weight: 600; font-size: 13px; }
 
 .saved-row {
   display: flex;
@@ -239,7 +241,7 @@ button.danger:hover:not(:disabled) { color: var(--danger); border-color: var(--d
   background: var(--surface);
   color: var(--text);
   padding: 18px 20px;
-  width: min(560px, calc(100vw - 48px));
+  width: min(560px, 90vw);
 }
 #saved-action-dialog::backdrop { background: rgba(17, 24, 39, 0.45); }
 #saved-action-dialog h2 { font-size: 16px; margin: 0 0 10px; overflow-wrap: anywhere; }

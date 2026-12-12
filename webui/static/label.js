@@ -41,6 +41,12 @@ let pendingSavedAction = null; // overwrite prompt or delete confirmation awaiti
 // is already closed when it lands.
 let loadingAlbums = {}; // album ID -> true while its load is in flight
 let loadErrors = {}; // album ID -> last load error message
+// A successful save shows a transient green "✓ Saved!" beside the
+// album's Save button (Justin's ask — otherwise nothing visibly
+// happens). Held here so a state re-render keeps it; a timer
+// clears it after a few seconds.
+let saveConfirmations = {}; // album ID -> confirmation text
+let saveConfirmationTimers = {}; // album ID -> timeout id
 let runPoller = null;
 let runView = null;
 let visualizeView = null; // last visualization fetched for the modal
@@ -104,6 +110,7 @@ async function loadState() {
       plans = {};
       planKey = {};
       loadErrors = {};
+      saveConfirmations = {};
     }
     labelRoot = state.root;
     // Re-render only when something changed (the run is polled
@@ -230,7 +237,7 @@ function renderAlbums() {
         <button type="button" data-action="pick-album" ${picking || loading ? "disabled" : ""}>${a.pickedCount ? "Re-pick the album" : "Pick the album"}</button>
         ${a.pickedCount ? `<button type="button" data-action="add-album" ${picking || loading ? "disabled" : ""}>Add more</button>` : ""}
         ${a.pickedCount ? `<input type="text" class="save-name" placeholder="Save as…" value="${esc(saveNameDrafts[a.id] !== undefined ? saveNameDrafts[a.id] : defaultSaveName(a))}" aria-label="Save name for ${esc(a.title)}" ${loading ? "disabled" : ""}>
-        <button type="button" data-action="save-pick" ${loading ? "disabled" : ""}>Save</button>` : ""}
+        <button type="button" data-action="save-pick" ${loading ? "disabled" : ""}>Save</button>${saveConfirmations[a.id] ? `<span class="save-confirmation" data-save-confirmation="${esc(a.id)}" role="status">✓ ${esc(saveConfirmations[a.id])}</span>` : ""}` : ""}
         <button type="button" data-action="open-saved-dialog" ${loading ? "disabled" : ""}>Load saved</button>
         ${a.pickedCount ? `<button type="button" data-action="clear-pick" ${picking || loading ? "disabled" : ""} title="Remove the pick and its plan">Clear</button>` : ""}
         <button type="button" class="hide-album" data-action="hide-album" title="Keep ${esc(a.title)} out of this list until you unhide it">Hide</button>
@@ -345,6 +352,20 @@ function closeSavedActionDialog() {
   pendingSavedAction = null;
 }
 
+// showSaveConfirmation puts the green check beside the album's
+// Save button for a few seconds, then removes just that node (no
+// full re-render, so typing in a save-name field is undisturbed).
+function showSaveConfirmation(albumId, text) {
+  saveConfirmations[albumId] = text;
+  clearTimeout(saveConfirmationTimers[albumId]);
+  saveConfirmationTimers[albumId] = setTimeout(() => {
+    delete saveConfirmations[albumId];
+    document.querySelectorAll("[data-save-confirmation]").forEach((el) => {
+      if (el.dataset.saveConfirmation === albumId) el.remove();
+    });
+  }, 3500);
+}
+
 async function savePick(albumId, name, decision) {
   const data = await postJSON(`/api/label/albums/${encodeURIComponent(albumId)}/pick/save`, { name, decision: decision || "" });
   if (data.duplicate && !decision) {
@@ -359,11 +380,19 @@ async function savePick(albumId, name, decision) {
     return;
   }
   if (!data.ok) {
+    // No success indication on failure — clear any confirmation
+    // still showing from an earlier save. The error goes up after
+    // the state reload, which would otherwise clear it.
+    delete saveConfirmations[albumId];
+    await loadState();
+    renderAlbums();
     showError(data.error || "Could not save the pick.");
-  } else {
-    delete saveNameDrafts[albumId];
+    return;
   }
+  delete saveNameDrafts[albumId];
+  showSaveConfirmation(albumId, decision === "overwrite" ? "Saved! (overwrote the existing pick)" : "Saved!");
   await loadState();
+  renderAlbums();
 }
 
 // Choosing a saved pick closes the dialog immediately; the load

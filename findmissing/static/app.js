@@ -797,6 +797,19 @@ async function reselectPictures() {
   startPolling('pictures', pollPictures, $('pictures-status'), 'Picker open…', 'Your pick is ready — fetching the pictures…');
 }
 
+// showSaveConfirmation puts a transient green "✓ Saved!" beside
+// the side's Save button (Justin's ask — otherwise nothing visibly
+// happens), clearing it after a few seconds.
+let saveConfirmationTimers = {};
+function showSaveConfirmation(side, text) {
+  const el = $(side + '-save-confirmation');
+  if (!el) return;
+  el.textContent = '✓ ' + text;
+  el.hidden = false;
+  clearTimeout(saveConfirmationTimers[side]);
+  saveConfirmationTimers[side] = setTimeout(() => { el.hidden = true; }, 3500);
+}
+
 // saveSelection saves the side's current pick under the typed name
 // (or the suggested one when the field is blank). The name field is
 // cleared on success so the next save starts fresh. A failure shows
@@ -826,12 +839,17 @@ async function saveSelection(side, decision, nameOverride) {
       });
       return;
     }
+    // No success indication on failure — clear any confirmation
+    // still showing from an earlier save on this side.
+    const confirmation = $(side + '-save-confirmation');
+    if (confirmation) confirmation.hidden = true;
     savedError = 'Could not save: ' + text;
     renderSaved();
     return;
   }
   savedError = '';
   input.value = '';
+  showSaveConfirmation(side, decision === 'overwrite' ? 'Saved! (overwrote the existing selection)' : 'Saved!');
   loadState();
 }
 
