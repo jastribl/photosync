@@ -29,9 +29,15 @@ const DefaultHiddenAlbumsPath = "cache/hidden-albums.json"
 
 // cachedAlbum is one album in the cache: what the API last said
 // (title, media count) plus the one piece of local state the API
-// does not know about — whether he hid it. Album order is the API's
-// order, preserved exactly in the cache and on the page: it already
-// reads as most-recent-first, so nothing re-sorts it.
+// does not know about — whether he hid it. Hidden is keyed by the
+// (ID, title) pair, not the ID alone (Justin's call): he
+// pre-creates temp albums so they are app-owned and ready, hides
+// them under their temp titles, and renames one when he uses it —
+// so a hidden album whose title changes is renamed, and the
+// refresh unhides it (see reconcileAlbumCache). The stored title
+// is the title the hidden flag belongs to. Album order is the
+// API's order, preserved exactly in the cache and on the page: it
+// already reads as most-recent-first, so nothing re-sorts it.
 type cachedAlbum struct {
 	ID              string `json:"id"`
 	Title           string `json:"title"`
@@ -97,11 +103,15 @@ func (c albumCacheFile) save(path string) error {
 }
 
 // reconcileAlbumCache folds a fresh API album list into the cached
-// entries: titles and counts update, hidden flags survive, albums
-// the API no longer returns are dropped (and returned as removed,
-// so the caller can surface a note if one was in use), and new
-// albums arrive shown. The result is in API order, exactly as the
-// API returned it.
+// entries: titles and counts update, albums the API no longer
+// returns are dropped (and returned as removed, so the caller can
+// surface a note if one was in use), and new albums arrive shown.
+// Hidden flags survive only while the title does: hidden is the
+// (ID, title-at-hide-time) pair, so a hidden album whose API title
+// now differs was renamed and becomes shown (renaming it back
+// later does not re-hide it — the flag is already cleared, and
+// only the Hide button sets it again). The result is in API order,
+// exactly as the API returned it.
 func reconcileAlbumCache(old []cachedAlbum, apiAlbums []*photos.Album) (entries, removed []cachedAlbum) {
 	byID := map[string]cachedAlbum{}
 	for _, entry := range old {
@@ -115,6 +125,9 @@ func reconcileAlbumCache(old []cachedAlbum, apiAlbums []*photos.Album) (entries,
 		seen[album.ID] = true
 		entry := byID[album.ID] // zero value for a new album: shown by default
 		entry.ID = album.ID
+		if entry.Hidden && entry.Title != album.Title {
+			entry.Hidden = false
+		}
 		entry.Title = album.Title
 		entry.MediaItemsCount = album.MediaItemsCount
 		entries = append(entries, entry)

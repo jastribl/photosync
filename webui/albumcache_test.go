@@ -164,8 +164,11 @@ func TestHideAlbumExcludesAndUnhideRestoresSelections(t *testing.T) {
 // new albums arrive shown, titles update, hidden flags survive.
 func TestAlbumCacheServesCacheAndRefreshReconciles(t *testing.T) {
 	s, stub := newLabelTestServer(t)
+	// The hidden album's cached title matches the API title below:
+	// hidden is the (ID, title) pair, so only an unchanged title
+	// stays hidden across the refresh.
 	seedAlbumCache(t, s, []cachedAlbum{
-		{ID: "album-2", Title: "Trip B (cached)", MediaItemsCount: "5", Hidden: true},
+		{ID: "album-2", Title: "Trip B", MediaItemsCount: "5", Hidden: true},
 		{ID: "album-1", Title: "Trip A (cached)", MediaItemsCount: "3"},
 		{ID: "album-9", Title: "Gone Trip", MediaItemsCount: "7"},
 	})
@@ -211,7 +214,7 @@ func TestAlbumCacheServesCacheAndRefreshReconciles(t *testing.T) {
 	hidden = hiddenAlbumsFromState(t, s)
 	if len(hidden) != 1 || hidden[0].(map[string]any)["id"] != "album-2" ||
 		hidden[0].(map[string]any)["title"] != "Trip B" {
-		t.Fatalf("hidden after refresh = %v, want album-2 still hidden, title updated", hidden)
+		t.Fatalf("hidden after refresh = %v, want album-2 still hidden under its unchanged title", hidden)
 	}
 	if notice, _ := state["albumsNotice"].(string); !strings.Contains(notice, "Gone Trip") ||
 		!strings.Contains(notice, "no longer in your album list") {
@@ -420,5 +423,90 @@ func TestAlbumCacheStaleListRefreshesAgain(t *testing.T) {
 	}
 	if albums := state["albums"].([]any); len(albums) != 2 {
 		t.Errorf("albums after stale refresh = %v, want both", albums)
+	}
+}
+
+// Hidden is keyed by the (album ID, title) pair, not the ID alone:
+// Justin pre-creates temp albums so they are app-owned and ready,
+// hides them under their temp titles, and renames one when he uses
+// it — the rename unhides it on the next refresh. An unchanged
+// title stays hidden, a shown album's rename is just a title
+// update, and renaming back to the temp title does not re-hide.
+func TestHiddenAlbumRenameUnhidesOnRefresh(t *testing.T) {
+	s, stub := newLabelTestServer(t)
+	seedAlbumCache(t, s, []cachedAlbum{
+		{ID: "album-1", Title: "NewScriptAlbumTest1", Hidden: true},
+		{ID: "album-2", Title: "NewScriptAlbumTest2", Hidden: true},
+		{ID: "album-3", Title: "Trip C"},
+	})
+	// album-1 renamed for use, album-2 still a temp album, album-3
+	// renamed while shown.
+	stub.setAlbums([]*photos.Album{
+		{ID: "album-1", Title: "Japan 2027"},
+		{ID: "album-2", Title: "NewScriptAlbumTest2"},
+		{ID: "album-3", Title: "Trip C renamed"},
+	})
+	state := waitAlbumsRefreshed(t, s)
+	albums := state["albums"].([]any)
+	if len(albums) != 2 ||
+		albums[0].(map[string]any)["id"] != "album-1" ||
+		albums[0].(map[string]any)["title"] != "Japan 2027" ||
+		albums[1].(map[string]any)["id"] != "album-3" ||
+		albums[1].(map[string]any)["title"] != "Trip C renamed" {
+		t.Fatalf("albums after refresh = %v, want renamed album-1 unhidden and album-3 renamed, both shown", albums)
+	}
+	hidden := hiddenAlbumsFromState(t, s)
+	if len(hidden) != 1 || hidden[0].(map[string]any)["id"] != "album-2" {
+		t.Fatalf("hidden after refresh = %v, want only the unrenamed temp album-2", hidden)
+	}
+	if entry := cachedEntry(t, s, "album-1"); entry.Hidden || entry.Title != "Japan 2027" {
+		t.Errorf("cache entry for renamed album = %+v, want shown as Japan 2027", entry)
+	}
+	if entry := cachedEntry(t, s, "album-2"); !entry.Hidden {
+		t.Errorf("cache entry for temp album = %+v, want still hidden", entry)
+	}
+
+	// Renaming back to the temp title does not re-hide it: the flag
+	// was cleared by the first rename, and only Hide sets it again.
+	stub.setAlbums([]*photos.Album{
+		{ID: "album-1", Title: "NewScriptAlbumTest1"},
+		{ID: "album-2", Title: "NewScriptAlbumTest2"},
+		{ID: "album-3", Title: "Trip C renamed"},
+	})
+	if _, body := postJSON(t, s, "/api/label/albums/refresh", "{}"); !body["ok"].(bool) {
+		t.Fatalf("refresh: body %v", body)
+	}
+	state = waitAlbumsRefreshed(t, s)
+	albums = state["albums"].([]any)
+	if len(albums) != 2 || albums[0].(map[string]any)["id"] != "album-1" ||
+		albums[0].(map[string]any)["title"] != "NewScriptAlbumTest1" {
+		t.Fatalf("albums after renaming back = %v, want album-1 still shown", albums)
+	}
+	if entry := cachedEntry(t, s, "album-1"); entry.Hidden {
+		t.Errorf("cache entry after renaming back = %+v, want still shown", entry)
+	}
+}
+
+// The pair rule applies to the old hidden-albums file too: a flag
+// stored under a temp title does not migrate onto an album that has
+// since been renamed.
+func TestAlbumCacheMigrationHiddenTitleMismatchStaysShown(t *testing.T) {
+	s, _ := newLabelTestServer(t)
+	// album-2 was hidden as a temp album; the API now calls it
+	// "Trip B" (the stub's list), so it was renamed before the
+	// migration ever ran and stays shown.
+	stored := `{"albums":[{"id":"album-2","title":"NewScriptAlbumTest2"}]}`
+	if err := os.WriteFile(s.label.hiddenPath, []byte(stored), 0644); err != nil {
+		t.Fatal(err)
+	}
+	albums := labelAlbums(t, s)
+	if len(albums) != 2 {
+		t.Fatalf("visible albums after migration = %v, want both shown (renamed temp album unhidden)", albums)
+	}
+	if hidden := hiddenAlbumsFromState(t, s); len(hidden) != 0 {
+		t.Errorf("hidden after migration = %v, want none", hidden)
+	}
+	if entry := cachedEntry(t, s, "album-2"); entry.Hidden {
+		t.Errorf("migrated cache entry = %+v, want shown", entry)
 	}
 }

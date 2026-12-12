@@ -447,12 +447,17 @@ func (s *Server) applyAlbumListLocked(apiAlbums []*photos.Album) {
 				s.label.cacheWarning = "The old hidden albums file (cache/hidden-albums.json) is corrupt, so its hidden choices could not be carried into the album cache. The file was left untouched."
 				log.Printf("hidden albums file %s is unreadable (%v); leaving it untouched", s.label.hiddenPath, err)
 			} else {
-				hiddenIDs := map[string]bool{}
+				// Hidden is the (ID, title) pair: a flag migrates
+				// only if the album still carries the title it was
+				// hidden under. A renamed temp album stays shown.
+				// An old entry with no stored title cannot be
+				// checked, so its flag migrates as before.
+				hiddenTitles := map[string]string{}
 				for _, entry := range hidden.Albums {
-					hiddenIDs[entry.ID] = true
+					hiddenTitles[entry.ID] = entry.Title
 				}
 				for i := range entries {
-					if hiddenIDs[entries[i].ID] {
+					if title, ok := hiddenTitles[entries[i].ID]; ok && (title == "" || title == entries[i].Title) {
 						entries[i].Hidden = true
 					}
 				}
