@@ -1,0 +1,201 @@
+// Package sorting moves loose photo/video files in a root dir into
+// YYYY-MM-DD date folders. It is the shared core behind the sortlocal
+// CLI and the sort step of the end-to-end web app, so both sort the
+// same way:
+//
+//   - WithPicker matches each file to a picked Google Photos item by
+//     filename and dates the folder from the item's CreationTime,
+//     converted to the timezone where the photo was taken (from the
+//     file's GPS), with EXIF DateTime and then the UTC date as
+//     fallbacks. This is sortlocal's original logic.
+//   - ByDates needs no Picker: each file is dated from its own
+//     metadata (metadata.Extract). A file with no readable date is
+//     left where it is.
+//
+// Moves are safe: a file is never overwritten (a name collision in the
+// target folder leaves the file unsorted, with the reason reported),
+// date folders are created as needed, and one file failing never
+// aborts the rest — every candidate gets a Result.
+package sorting
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/bradfitz/latlong"
+
+	"github.com/jastribl/photosync/metadata"
+	"github.com/jastribl/photosync/photos"
+)
+
+// Result is the outcome for one candidate file: either it moved into
+// Folder (a YYYY-MM-DD name under the root), or it stayed unsorted
+// for Reason.
+type Result struct {
+	Name   string `json:"name"`
+	Moved  bool   `json:"moved"`
+	Folder string `json:"folder,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// mediaExts are the extensions that count as a picture/video for
+// unsorted detection. Anything else at the top level of the root
+// (.DS_Store, notes, sidecars) is ignored so junk never blocks the
+// flow.
+var mediaExts = map[string]bool{
+	".jpg": true, ".jpeg": true, ".heic": true, ".heif": true,
+	".png": true, ".gif": true, ".webp": true, ".tif": true,
+	".tiff": true, ".dng": true,
+	".mov": true, ".mp4": true, ".m4v": true,
+}
+
+// IsMediaFile reports whether a filename counts as a picture/video
+// for sorting purposes. Hidden files never count.
+func IsMediaFile(name string) bool {
+	if strings.HasPrefix(name, ".") {
+		return false
+	}
+	return mediaExts[strings.ToLower(filepath.Ext(name))]
+}
+
+// UnsortedFiles lists the media files sitting at the top level of
+// root — not inside date folders — in name order. Those are the
+// pictures that have not been split into date folders yet.
+func UnsortedFiles(root string) ([]string, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
+	}
+	names := []string{}
+	for _, entry := range entries {
+		if entry.IsDir() || !IsMediaFile(entry.Name()) {
+			continue
+		}
+		names = append(names, entry.Name())
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+// extractMetadata is metadata.Extract, indirected so tests can stub
+// a file's GPS/date without crafting real EXIF.
+var extractMetadata = metadata.Extract
+
+// WithPicker sorts candidates (filenames at the top level of root)
+// by matching them to picked media items by filename, exactly as
+// sortlocal always has. A file with no match, or with several
+// matches, is left unsorted. logf receives sortlocal's log lines;
+// pass nil to discard them.
+func WithPicker(root string, candidates []string, items []*photos.MediaItem, logf func(format string, args ...any)) []Result {
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	byFilename := photos.MediaItemsToLowercaseFilenameMap(items)
+	results := make([]Result, 0, len(candidates))
+	for _, name := range candidates {
+		matches, found := byFilename[strings.ToLower(name)]
+		switch {
+		case !found:
+			logf("Unable to find Google Photos photo '%s', leaving untouched\n", name)
+			results = append(results, Result{Name: name, Reason: "no match in the pick"})
+		case len(matches) > 1:
+			logf("Found multiple media items for '%s', leaving untouched\n", name)
+			results = append(results, Result{Name: name, Reason: "multiple matches in the pick"})
+		default:
+			date, ok := localDateForFile(filepath.Join(root, name), name, matches[0].MediaMetadata.CreationTime, logf)
+			if !ok {
+				results = append(results, Result{Name: name, Reason: "no readable date"})
+				continue
+			}
+			results = append(results, moveIntoDateFolder(root, name, date, logf))
+		}
+	}
+	return results
+}
+
+// ByDates sorts candidates (filenames at the top level of root) from
+// each file's own metadata date, with no Picker involved. A file
+// whose date cannot be read is left unsorted.
+func ByDates(root string, candidates []string) []Result {
+	results := make([]Result, 0, len(candidates))
+	for _, name := range candidates {
+		md := extractMetadata(filepath.Join(root, name), name)
+		if !md.HasDateTime {
+			results = append(results, Result{Name: name, Reason: "no readable date"})
+			continue
+		}
+		results = append(results, moveIntoDateFolder(root, name, md.DateTime.Format("2006-01-02"), nil))
+	}
+	return results
+}
+
+// moveIntoDateFolder moves root/name into root/date/name, creating
+// the date folder if needed. It never overwrites: if a file with
+// that name already sits in the folder, the candidate stays put.
+func moveIntoDateFolder(root, name, date string, logf func(format string, args ...any)) Result {
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	folderPath := filepath.Join(root, date)
+	if _, err := os.Stat(folderPath); os.IsNotExist(err) {
+		if err := os.Mkdir(folderPath, 0777); err != nil {
+			return Result{Name: name, Reason: fmt.Sprintf("could not create folder %s: %v", date, err)}
+		}
+		logf("Created folder: %s\n", folderPath+string(filepath.Separator))
+	}
+	dest := filepath.Join(folderPath, name)
+	if _, err := os.Lstat(dest); err == nil {
+		return Result{Name: name, Reason: fmt.Sprintf("a file named %s already exists in %s", name, date)}
+	}
+	logf("Moved '%s' into folder '%s'\n", name, folderPath+string(filepath.Separator))
+	if err := os.Rename(filepath.Join(root, name), dest); err != nil {
+		return Result{Name: name, Reason: fmt.Sprintf("could not move: %v", err)}
+	}
+	return Result{Name: name, Moved: true, Folder: date}
+}
+
+// localDateForFile is sortlocal's date logic: the picked item's
+// CreationTime (UTC) converted to the timezone of the file's GPS
+// position; without GPS, the file's EXIF DateTime; without either,
+// the UTC date. ok is false only when there is no usable date at
+// all (no CreationTime and no EXIF date).
+func localDateForFile(filePath, filename, creationTime string, logf func(format string, args ...any)) (string, bool) {
+	utcDate := ""
+	if len(creationTime) >= 10 {
+		utcDate = creationTime[:10]
+	}
+
+	md := extractMetadata(filePath, filename)
+
+	if md.HasGPS && creationTime != "" {
+		timezoneName := latlong.LookupZoneName(md.Lat, md.Long)
+		location, err := time.LoadLocation(timezoneName)
+		if err != nil {
+			logf("Warning: could not load timezone '%s' for '%s': %s\n", timezoneName, filename, err)
+			return utcDate, utcDate != ""
+		}
+		t, err := time.Parse(time.RFC3339, creationTime)
+		if err != nil {
+			logf("Warning: could not parse creation time for '%s': %s\n", filename, err)
+			return utcDate, utcDate != ""
+		}
+		localDate := t.In(location).Format("2006-01-02")
+		logf("Resolved '%s' to timezone '%s', local date: %s\n", filename, timezoneName, localDate)
+		return localDate, true
+	}
+
+	if md.HasDateTime {
+		logf("Warning: no GPS data for '%s', using EXIF DateTime\n", filename)
+		return md.DateTime.Format("2006-01-02"), true
+	}
+
+	if utcDate == "" {
+		return "", false
+	}
+	logf("Warning: no GPS or EXIF DateTime for '%s', using UTC date (may be incorrect)\n", filename)
+	return utcDate, true
+}

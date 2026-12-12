@@ -1,17 +1,21 @@
+// Command sortlocal sorts local photos into YYYY-MM-DD date folders:
+// it opens a Picker session, matches the local files to the picked
+// photos by filename, and moves each match into its date folder. The
+// sorting itself lives in the sorting package, shared with the sort
+// step of the end-to-end web app (cmd/photosync) — this CLI is the
+// manual backup for that step.
 package main
 
 import (
 	"log"
 	"os"
 	"strings"
-	"time"
 
-	"github.com/bradfitz/latlong"
 	utils "github.com/jastribl/photosync/cmd"
 	"github.com/jastribl/photosync/config"
 	"github.com/jastribl/photosync/files"
-	"github.com/jastribl/photosync/metadata"
 	"github.com/jastribl/photosync/photos"
+	"github.com/jastribl/photosync/sorting"
 )
 
 const savedSessionCacheFile = "cache/savedSessionIDForSorting.txt"
@@ -46,65 +50,14 @@ func main() {
 		log.Fatal(err)
 	}
 
-	allFilenamesLowerCaseToMediaItems := photos.MediaItemsToLowercaseFilenameMap(mediaItems)
-
-	for _, filename := range allLocalFilenames {
-		if mediaItems, found := allFilenamesLowerCaseToMediaItems[strings.ToLower(filename)]; found {
-			if len(mediaItems) > 1 {
-				log.Printf("Found multiple media items for '%s', leaving untouched\n", filename)
-				continue
-			}
-
-			filePath := rootPicturesDir + filename
-			localDate := localDateForFile(filePath, filename, mediaItems[0].MediaMetadata.CreationTime)
-
-			newFolderPath := rootPicturesDir + localDate + "/"
-			if !files.FileExists(newFolderPath) {
-				err := os.Mkdir(newFolderPath, 0777)
-				if err != nil {
-					log.Fatal(err)
-				}
-				log.Printf("Created folder: %s\n", newFolderPath)
-			}
-			log.Printf("Moved '%s' into folder '%s'\n", filename, newFolderPath)
-			err = os.Rename(filePath, newFolderPath+filename)
-			if err != nil {
-				log.Fatal(err)
-			}
-			continue
+	results := sorting.WithPicker(strings.TrimRight(rootPicturesDir, "/"), allLocalFilenames, mediaItems, log.Printf)
+	for _, result := range results {
+		// The no-match and multiple-match cases already logged
+		// their line inside WithPicker; report the rest (a name
+		// collision, a failed move) here instead of dying on the
+		// first one, as this CLI used to.
+		if !result.Moved && result.Reason != "no match in the pick" && result.Reason != "multiple matches in the pick" {
+			log.Printf("Leaving '%s' untouched: %s\n", result.Name, result.Reason)
 		}
-
-		log.Printf("Unable to find Google Photos photo '%s', leaving untouched\n", filename)
 	}
-}
-
-func localDateForFile(filePath string, filename string, creationTime string) string {
-	utcDate := creationTime[:10]
-
-	md := metadata.Extract(filePath, filename)
-
-	if md.HasGPS {
-		timezoneName := latlong.LookupZoneName(md.Lat, md.Long)
-		location, err := time.LoadLocation(timezoneName)
-		if err != nil {
-			log.Printf("Warning: could not load timezone '%s' for '%s': %s\n", timezoneName, filename, err)
-			return utcDate
-		}
-		t, err := time.Parse(time.RFC3339, creationTime)
-		if err != nil {
-			log.Printf("Warning: could not parse creation time for '%s': %s\n", filename, err)
-			return utcDate
-		}
-		localDate := t.In(location).Format("2006-01-02")
-		log.Printf("Resolved '%s' to timezone '%s', local date: %s\n", filename, timezoneName, localDate)
-		return localDate
-	}
-
-	if md.HasDateTime {
-		log.Printf("Warning: no GPS data for '%s', using EXIF DateTime\n", filename)
-		return md.DateTime.Format("2006-01-02")
-	}
-
-	log.Printf("Warning: no GPS or EXIF DateTime for '%s', using UTC date (may be incorrect)\n", filename)
-	return utcDate
 }
