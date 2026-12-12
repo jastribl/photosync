@@ -3,6 +3,7 @@ package webui
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,6 +36,11 @@ type stubPhotosClient struct {
 	sessionFetchEntered chan string
 	enrichments         []enrichmentCall
 	missingAnchors      map[string]bool
+	// thumbFetches records the URLs DoWithAuth was asked for (the
+	// thumbnail proxy); thumbStatus is the upstream status it
+	// answers with (0 means 200).
+	thumbFetches []string
+	thumbStatus  int
 }
 
 type enrichmentCall struct {
@@ -142,10 +148,28 @@ func labelRoot(t *testing.T) string {
 
 func labelItems() []*photos.MediaItem {
 	return []*photos.MediaItem{
-		{ID: "1", Filename: "IMG_1.jpg", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-20T10:00:00Z"}},
-		{ID: "2", Filename: "IMG_2.jpg", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-20T11:00:00Z"}},
-		{ID: "3", Filename: "IMG_3.jpg", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-21T10:00:00Z"}},
+		{ID: "1", Filename: "IMG_1.jpg", BaseURL: "https://example.test/IMG_1", MimeType: "image/jpeg", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-20T10:00:00Z"}},
+		{ID: "2", Filename: "IMG_2.jpg", BaseURL: "https://example.test/IMG_2", MimeType: "image/jpeg", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-20T11:00:00Z"}},
+		{ID: "3", Filename: "IMG_3.jpg", BaseURL: "https://example.test/IMG_3", MimeType: "image/jpeg", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-21T10:00:00Z"}},
 	}
+}
+
+// DoWithAuth stands in for the authenticated media fetch behind
+// the thumbnail proxy: it records the URL and answers canned JPEG
+// bytes (or thumbStatus, for the stale-base-URL case).
+func (c *stubPhotosClient) DoWithAuth(req *http.Request) (*http.Response, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.thumbFetches = append(c.thumbFetches, req.URL.String())
+	status := c.thumbStatus
+	if status == 0 {
+		status = http.StatusOK
+	}
+	return &http.Response{
+		StatusCode: status,
+		Header:     http.Header{"Content-Type": []string{"image/jpeg"}},
+		Body:       io.NopCloser(strings.NewReader("jpeg-bytes")),
+	}, nil
 }
 
 func newLabelTestServer(t *testing.T) (*Server, *stubPhotosClient) {

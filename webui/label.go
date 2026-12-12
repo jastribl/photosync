@@ -84,6 +84,11 @@ type PhotosClient interface {
 	NewPickerSession() (*photos.PickerSession, error)
 	GetSessionInfo(sessionID string) (*photos.PickerSession, error)
 	GetAllMediaItemsForSessionID(sessionID string) ([]*photos.MediaItem, error)
+	// DoWithAuth fetches a picked item's base URL with the user's
+	// token, for the thumbnail proxy (hover previews and the
+	// visualization grid) — a plain <img> cannot send the
+	// Authorization header a base URL needs.
+	DoWithAuth(req *http.Request) (*http.Response, error)
 }
 
 // labelAlbumState is one album in the labelling run and its picked
@@ -180,10 +185,13 @@ type labelState struct {
 // is not labelable has no photos in the album — the page greys the
 // row, locks its checkbox unchecked, and shows SkipReason.
 type labelPlanItem struct {
-	Text       string `json:"text"`
-	FolderID   string `json:"folderId"`
-	Labelable  bool   `json:"labelable"`
-	Anchor     string `json:"anchor,omitempty"`
+	Text      string `json:"text"`
+	FolderID  string `json:"folderId"`
+	Labelable bool   `json:"labelable"`
+	Anchor    string `json:"anchor,omitempty"`
+	// AnchorID is the anchor photo's media item ID, so the page can
+	// fetch its thumbnail for the hover preview.
+	AnchorID   string `json:"anchorId,omitempty"`
 	Fallbacks  int    `json:"fallbacks"`
 	Front      bool   `json:"front"`
 	SkipReason string `json:"skipReason,omitempty"`
@@ -598,6 +606,7 @@ func (s *Server) labelPlanLocked(album *labelAlbumState, edits map[string]string
 		item := labelPlanItem{Text: f.name, FolderID: f.id, Labelable: true}
 		if len(p.Anchors) > 0 {
 			item.Anchor = p.Anchors[0].Filename
+			item.AnchorID = p.Anchors[0].ID
 			item.Fallbacks = len(p.Anchors) - 1
 		} else {
 			item.Front = true
@@ -1483,6 +1492,8 @@ func (s *Server) labelRoutes() {
 	s.mux.HandleFunc("POST /api/label/albums/{id}/pick/load", s.handleLabelPickLoad)
 	s.mux.HandleFunc("POST /api/label/saved/delete", s.handleLabelSavedDelete)
 	s.mux.HandleFunc("GET /api/label/plan/{id}", s.handleLabelPlan)
+	s.mux.HandleFunc("GET /api/label/albums/{id}/thumb/{itemId}", s.handleLabelThumb)
+	s.mux.HandleFunc("GET /label/visualize/{id}", s.handleLabelVisualize)
 	s.mux.HandleFunc("POST /api/label/run/{id}", s.handleLabelRunStart)
 	s.mux.HandleFunc("GET /api/label/run/status", s.handleLabelRunStatus)
 	s.mux.HandleFunc("POST /api/label/run/stop", s.handleLabelRunStop)

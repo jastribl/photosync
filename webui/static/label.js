@@ -341,6 +341,27 @@ async function removeSaved(savedId) {
 // with its checkbox unchecked and locked. Checkbox choices are
 // session state (planUnchecked); the server preview carries the
 // membership defaults and this overlays them.
+// The visualization opens in a new tab: the URL carries the album
+// ID plus this session's plan state (unchecked rows, edited
+// texts); the pick and plan stay in server memory.
+function visualizeURL(albumId) {
+  const unchecked = [];
+  const texts = {};
+  for (const key of Object.keys(planUnchecked)) {
+    const [a, folderId] = key.split("|");
+    if (a === albumId) unchecked.push(folderId);
+  }
+  for (const [key, text] of Object.entries(labelTextEdits)) {
+    const [a, folderId] = key.split("|");
+    if (a === albumId) texts[folderId] = text;
+  }
+  const params = new URLSearchParams();
+  if (unchecked.length) params.set("unchecked", unchecked.join(","));
+  if (Object.keys(texts).length) params.set("texts", JSON.stringify(texts));
+  const query = params.toString();
+  return `/label/visualize/${encodeURIComponent(albumId)}${query ? "?" + query : ""}`;
+}
+
 function renderPlans() {
   const el = $("plans");
   const albums = pickedAlbums();
@@ -374,14 +395,18 @@ function renderPlans() {
         // The server preview always carries the folder name; the
         // session edit (if any) overlays it here.
         const value = labelTextDrafts[key] !== undefined ? labelTextDrafts[key] : displayText;
+        const anchor = item.anchorId
+          ? `<span class="anchor-hover" tabindex="0" data-album="${esc(a.id)}" data-item="${esc(item.anchorId)}" data-name="${esc(item.anchor)}">${esc(item.anchor)}<span class="anchor-popup"><img alt=""><span class="anchor-popup-name">${esc(item.anchor)}</span></span></span>`
+          : esc(item.anchor);
         const note = item.front
           ? "at the front of the album"
-          : `after ${esc(item.anchor)}${item.fallbacks ? ` (${item.fallbacks} fallback${item.fallbacks === 1 ? "" : "s"} if that photo is missing)` : ""}`;
+          : `after ${anchor}${item.fallbacks ? ` (${item.fallbacks} fallback${item.fallbacks === 1 ? "" : "s"} if that photo is missing)` : ""}`;
         html += `<li class="plan-row"><input type="checkbox" data-action="toggle-plan-folder" data-folder="${esc(item.folderId)}" checked aria-label="Label ${esc(item.text)} into ${esc(a.title)}"><input type="text" class="plan-text-input" data-album="${esc(a.id)}" data-folder="${esc(item.folderId)}" value="${esc(value)}" aria-label="Label text for ${esc(item.folderId)} in ${esc(a.title)}">${edit !== undefined ? ` <span class="plan-edited" title="Edited for this album — the folder name is unchanged">edited</span> <button type="button" class="plan-reset" data-action="reset-label-text" data-folder="${esc(item.folderId)}" title="Reset to the folder name">Reset</button>` : ""} <span class="plan-note">${note}</span></li>`;
       }
       html += `</ul>`;
       if (items.some((i) => i.labelable)) {
-        html += `<button type="button" data-action="run-album" ${enabled.length === 0 || (runView && runView.running) ? "disabled" : ""}>Label ${enabled.length} folder${enabled.length === 1 ? "" : "s"} into ${esc(a.title)}</button>`;
+        html += `<div class="plan-actions"><button type="button" data-action="run-album" ${enabled.length === 0 || (runView && runView.running) ? "disabled" : ""}>Label ${enabled.length} folder${enabled.length === 1 ? "" : "s"} into ${esc(a.title)}</button>
+        <a class="visualize-link" href="${esc(visualizeURL(a.id))}" target="_blank" rel="noopener">View visualization</a></div>`;
       } else {
         html += `<p class="hint">Nothing to label: no folder has photos in this album.</p>`;
       }
@@ -622,6 +647,26 @@ document.addEventListener("click", async (e) => {
     await loadState();
     return;
   }
+});
+
+function loadAnchorPreview(el) {
+  const img = el.querySelector("img");
+  if (!img || img.dataset.loaded) return;
+  img.dataset.loaded = "1";
+  img.onerror = () => {
+    el.classList.add("anchor-unavailable");
+    const name = el.querySelector(".anchor-popup-name");
+    if (name) name.textContent = `${el.dataset.name} — preview unavailable`;
+  };
+  img.src = `/api/label/albums/${encodeURIComponent(el.dataset.album)}/thumb/${encodeURIComponent(el.dataset.item)}?w=320`;
+}
+document.addEventListener("mouseover", (e) => {
+  const el = e.target.closest(".anchor-hover");
+  if (el) loadAnchorPreview(el);
+});
+document.addEventListener("focusin", (e) => {
+  const el = e.target.closest(".anchor-hover");
+  if (el) loadAnchorPreview(el);
 });
 
 document.addEventListener("change", async (e) => {

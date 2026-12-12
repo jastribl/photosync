@@ -283,3 +283,63 @@ input[type="text"], select {
   .rail-folder { margin-bottom: 10px; }
   .step-nav { flex-direction: row; flex-wrap: wrap; }
 }
+
+/* Anchor hover preview: the anchor filename in a plan row pops the
+   anchor photo up above itself, so he can see where the label
+   will land. The image loads on first hover (label.js); a stale
+   base URL degrades the popup to filename + "preview
+   unavailable". */
+.anchor-hover { position: relative; text-decoration: underline dotted; cursor: default; }
+.anchor-popup {
+  display: none;
+  position: absolute; left: 50%; bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  z-index: 30;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); box-shadow: var(--shadow);
+  padding: 6px; text-align: center;
+}
+.anchor-hover:hover .anchor-popup, .anchor-hover:focus .anchor-popup { display: block; }
+.anchor-popup img { display: block; max-width: 240px; max-height: 240px; border-radius: 6px; }
+.anchor-unavailable .anchor-popup img { display: none; }
+.anchor-popup-name { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+
+.plan-actions { display: flex; align-items: center; gap: 14px; }
+.visualize-link { font-size: 13px; color: var(--accent); text-decoration: none; }
+.visualize-link:hover { text-decoration: underline; }
+
+/* Visualization page: the picked photos newest-first as a grid,
+   label banners at their planned positions. Unchecked rows are
+   ghost banners; expired thumbnails fall back to the filename. */
+.visualize-note { margin: 12px 24px; }
+.visualize-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px; max-width: 1100px; margin: 0 auto; padding: 8px 24px 32px;
+}
+.visualize-photo { margin: 0; }
+.visualize-photo img {
+  display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover;
+  border-radius: 8px; background: var(--accent-soft);
+}
+.visualize-photo figcaption {
+  font-size: 11px; color: var(--muted); margin-top: 3px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.visualize-photo.thumb-missing img { display: none; }
+.visualize-photo.thumb-missing figcaption {
+  aspect-ratio: 4 / 3; display: flex; align-items: center; justify-content: center;
+  background: var(--accent-soft); border: 1px dashed var(--border); border-radius: 8px;
+  font-size: 12px; white-space: normal; text-align: center; padding: 8px; margin-top: 0;
+}
+.visualize-banner {
+  grid-column: 1 / -1;
+  background: var(--accent-soft); border: 1px solid var(--border);
+  border-left: 4px solid var(--accent); border-radius: 8px;
+  padding: 8px 12px; font-weight: 600;
+}
+.visualize-ghost {
+  background: transparent; border-style: dashed; border-left-color: var(--border);
+  color: var(--muted); font-weight: 400;
+}
+.visualize-ghost .visualize-banner-text { text-decoration: line-through; }
+.visualize-ghost-note { font-size: 12px; }
