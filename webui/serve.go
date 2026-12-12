@@ -51,7 +51,8 @@ func ServeLabel(cfg suggest.Config, photosClient PhotosClient, port int) error {
 }
 
 // ServePhotosync starts the end-to-end app (cmd/photosync): folder
-// choice, then sort -> name -> label for one root dir, on
+// choice, then sort -> name -> album diff -> label for one
+// root dir, on
 // 127.0.0.1:port — 8768 by default, next to the backup tools
 // (8765 suggestnames, 8766 findmissing, 8767 labelui) so it can run
 // alongside them. cfg.RootDir may be empty: the app then starts on

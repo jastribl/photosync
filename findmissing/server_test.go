@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/jastribl/photosync/photos"
@@ -271,5 +272,28 @@ func TestReset(t *testing.T) {
 	}
 	if len(st.Saved) != 1 || st.Saved[0].Name != "Keep me" {
 		t.Errorf("reset should keep the saved selections, got %+v", st.Saved)
+	}
+}
+
+// Mounted in the app as step 3, the diff page ends with a continue
+// link to labelling; standalone it has none.
+func TestContinueLinkMountedOnly(t *testing.T) {
+	get := func(s *Server) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET / = %d, want 200", rec.Code)
+		}
+		return rec.Body.String()
+	}
+	standalone := NewServer(nil)
+	if body := get(standalone); strings.Contains(body, "Continue to labelling") {
+		t.Errorf("standalone diff page should not have a continue link")
+	}
+	mounted := NewServer(nil)
+	mounted.SetRailRenderer(func() string { return "<div class=\"rail\"></div>" })
+	if body := get(mounted); !strings.Contains(body, `<a class="continue" href="/label">Continue to labelling`) {
+		t.Errorf("mounted diff page should end with a continue to labelling link")
 	}
 }

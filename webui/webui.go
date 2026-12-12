@@ -489,10 +489,11 @@ func (s *Server) routes() {
 }
 
 // handleIndex is the landing page. For the backup tools it is the
-// naming page, as always. For the photosync app it routes to the
-// earliest incomplete step (see gating.go): no folder chosen yet ->
-// the folder-choice screen; loose pictures -> sort; bare date
-// folders -> naming; everything named -> labelling.
+// naming page, as always. For the photosync app it routes by the
+// landing rule (see gating.go): no folder chosen yet -> the
+// folder-choice screen; loose pictures -> sort; otherwise naming,
+// even when every folder is already named. It never auto-jumps to
+// album diff or labelling.
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
@@ -506,7 +507,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		s.servePage(w, chooseHTML, "")
 		return
 	}
-	http.Redirect(w, r, s.stepGate().Earliest, http.StatusSeeOther)
+	http.Redirect(w, r, s.stepGate().Landing, http.StatusSeeOther)
 }
 
 func (s *Server) handleNameIndex(w http.ResponseWriter, r *http.Request) {

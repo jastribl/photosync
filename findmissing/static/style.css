@@ -512,3 +512,9 @@ details summary { cursor: pointer; font-weight: 600; }
   .step-nav { flex-direction: row; flex-wrap: wrap; }
   .rail-theme { margin-top: 12px; }
 }
+
+/* Continue-to-labelling footer link (mounted step 3 only),
+   matching the sort step's continue link. */
+.continue-row { margin: 16px 0 4px; }
+.continue { font-size: 14px; font-weight: 600; color: var(--accent); text-decoration: none; }
+.continue:hover { text-decoration: underline; }

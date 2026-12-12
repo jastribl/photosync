@@ -261,6 +261,14 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		rail = s.railRenderer()
 	}
 	html := strings.Replace(string(indexHTML), "<!--STEP_NAV-->", rail, 1)
+	// Mounted in the app as step 3, the page ends with a continue
+	// link to labelling (step 4), completing the step chain.
+	// Standalone there is no next step on this server, so no link.
+	continueLink := ""
+	if s.railRenderer != nil {
+		continueLink = `<p class="continue-row"><a class="continue" href="/label">Continue to labelling →</a></p>`
+	}
+	html = strings.Replace(html, "<!--CONTINUE-->", continueLink, 1)
 	// Stamp the stored theme on <html> so the first paint is
 	// already right — no flash of the wrong theme.
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

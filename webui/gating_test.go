@@ -27,7 +27,7 @@ func gateRoot(t *testing.T, dirs []string, files []string) string {
 }
 
 func TestStepGatingMatrixAndRedirects(t *testing.T) {
-	// No folder: steps 2/3 redirect to folder choice, tabs disabled.
+	// No folder: steps 2/4 redirect to folder choice, tabs disabled.
 	s, _ := newPhotosyncTestServer(t, "")
 	for _, path := range []string{"/name", "/label"} {
 		status, location, _ := getPage(t, s, path)
@@ -38,7 +38,7 @@ func TestStepGatingMatrixAndRedirects(t *testing.T) {
 	_, _, body := getPage(t, s, "/")
 	if !strings.Contains(body, `class="step disabled" data-step="name" aria-disabled="true" title="Choose a folder first"`) ||
 		!strings.Contains(body, `class="step disabled" data-step="label" aria-disabled="true" title="Choose a folder first"`) {
-		t.Errorf("choice screen should render steps 2/3 disabled with reasons")
+		t.Errorf("choice screen should render steps 2/4 disabled with reasons")
 	}
 
 	// Loose picture + bare folder: both steps gated to sort. An
@@ -48,8 +48,8 @@ func TestStepGatingMatrixAndRedirects(t *testing.T) {
 		[]string{"loose.jpg", "ORPHAN.AAE", "notes.txt"})
 	s, _ = newPhotosyncTestServer(t, root)
 	gate := s.stepGate()
-	if gate.Loose != 1 || gate.BareFolders != 1 || gate.NameEnabled || gate.LabelEnabled || gate.Earliest != "/sort" {
-		t.Errorf("loose+bare gate = %+v, want loose 1, bare 1, both disabled, earliest /sort", gate)
+	if gate.Loose != 1 || gate.BareFolders != 1 || gate.NameEnabled || gate.LabelEnabled || gate.Earliest != "/sort" || gate.Landing != "/sort" {
+		t.Errorf("loose+bare gate = %+v, want loose 1, bare 1, both disabled, earliest+landing /sort", gate)
 	}
 	for _, path := range []string{"/", "/name", "/label"} {
 		status, location, _ := getPage(t, s, path)
@@ -70,8 +70,8 @@ func TestStepGatingMatrixAndRedirects(t *testing.T) {
 		[]string{"ORPHAN.AAE"})
 	s, _ = newPhotosyncTestServer(t, root)
 	gate = s.stepGate()
-	if gate.Loose != 0 || gate.BareFolders != 1 || !gate.NameEnabled || gate.LabelEnabled || gate.Earliest != "/name" {
-		t.Errorf("bare gate = %+v, want name enabled, label disabled, earliest /name", gate)
+	if gate.Loose != 0 || gate.BareFolders != 1 || !gate.NameEnabled || gate.LabelEnabled || gate.Earliest != "/name" || gate.Landing != "/name" {
+		t.Errorf("bare gate = %+v, want name enabled, label disabled, earliest+landing /name", gate)
 	}
 	if status, _, _ := getPage(t, s, "/name"); status != http.StatusOK {
 		t.Errorf("bare GET /name = %d, want 200", status)
@@ -90,21 +90,36 @@ func TestStepGatingMatrixAndRedirects(t *testing.T) {
 		t.Errorf("naming rail should link sort and disable label with its reason")
 	}
 
-	// Everything named: labelling open, landing goes there.
+	// Everything named: labelling open, but landing still goes to
+	// naming (step 2) — picking a folder never auto-jumps to album
+	// diff or labelling. Direct navigation to either works.
 	root = gateRoot(t,
 		[]string{"2026-11-20 - Souvla", "exports"},
 		[]string{"ORPHAN.AAE"})
 	s, _ = newPhotosyncTestServer(t, root)
 	gate = s.stepGate()
-	if !gate.NameEnabled || !gate.LabelEnabled || gate.Earliest != "/label" {
-		t.Errorf("all-named gate = %+v, want both enabled, earliest /label", gate)
+	if !gate.NameEnabled || !gate.LabelEnabled || gate.Earliest != "/name" || gate.Landing != "/name" {
+		t.Errorf("all-named gate = %+v, want both enabled, earliest+landing /name", gate)
 	}
 	status, location, _ = getPage(t, s, "/")
-	if status != http.StatusSeeOther || location != "/label" {
-		t.Errorf("all-named landing = %d %q, want 303 /label", status, location)
+	if status != http.StatusSeeOther || location != "/name" {
+		t.Errorf("all-named landing = %d %q, want 303 /name", status, location)
 	}
 	if status, _, _ := getPage(t, s, "/label"); status != http.StatusOK {
-		t.Errorf("all-named GET /label = %d, want 200", status)
+		t.Errorf("all-named GET /label = %d, want 200 (direct navigation never redirects when enabled)", status)
+	}
+	if status, _, _ := getPage(t, s, "/findmissing/"); status != http.StatusOK {
+		t.Errorf("all-named GET /findmissing/ = %d, want 200", status)
+	}
+	// Naming's done-modal continue goes to album diff (step 3),
+	// and the diff step ends with a continue to labelling.
+	_, _, body = getPage(t, s, "/name")
+	if !strings.Contains(body, `<a id="done-continue" class="nav-link" href="/findmissing/">Continue to album diff`) {
+		t.Errorf("naming page should continue to album diff, not labelling")
+	}
+	_, _, body = getPage(t, s, "/findmissing/")
+	if !strings.Contains(body, `<a class="continue" href="/label">Continue to labelling`) {
+		t.Errorf("mounted diff page should end with a continue to labelling link")
 	}
 
 	// Re-gating: a loose picture reappearing disables both steps

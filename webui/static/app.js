@@ -112,21 +112,23 @@
       var done = doneCount(folders);
       document.getElementById("progress").textContent =
         done + " of " + state.folders.length + " folders done";
-      var labelReady = !gate.endToEnd || gate.labelEnabled;
+      // Continue goes to the next step: album diff (step 3) in
+      // the app — never gated, so always enabled — or labelling
+      // in the backup tools, which have no diff step.
       var cont = document.getElementById("done-continue");
       if (cont) {
-        cont.classList.toggle("disabled", !labelReady);
-        if (labelReady) {
-          cont.setAttribute("href", "/label");
-          cont.removeAttribute("aria-disabled");
-          cont.removeAttribute("title");
+        cont.classList.remove("disabled");
+        cont.removeAttribute("aria-disabled");
+        cont.removeAttribute("title");
+        if (gate.endToEnd) {
+          cont.setAttribute("href", "/findmissing/");
+          cont.textContent = "Continue to album diff \u2192";
         } else {
-          cont.removeAttribute("href");
-          cont.setAttribute("aria-disabled", "true");
-          cont.title = gate.labelReason || "";
+          cont.setAttribute("href", "/label");
+          cont.textContent = "Continue to labelling \u2192";
         }
       }
-      if (labelReady && state.folders.length > 0 && done === state.folders.length) {
+      if (state.folders.length > 0 && done === state.folders.length) {
         var renamed = state.folders.filter(function (f) { return f.status === "renamed"; }).length;
         var skipped = state.folders.filter(function (f) { return f.status === "skipped"; }).length;
         var noGps = state.folders.filter(function (f) { return f.status === "no-gps"; }).length;

@@ -117,9 +117,11 @@ diff** is never gated: it is a helper step for adding pictures to
 albums before labelling, usable before a folder is chosen and
 before naming is complete. Disabled tabs say why on hover, direct
 navigation to a gated step redirects to the earliest incomplete
-step, and the landing page routes the same way (loose pictures →
-Sort, bare folders → Name, everything named → Label; the diff
-step is not in the auto-routing). Non-date directories in the
+step. Landing is simpler: picking a folder (and the landing page)
+goes to Sort while loose pictures remain, otherwise to Name —
+even when every folder is already named, it never auto-jumps to
+Album diff or Label. Continue links chain the steps in order:
+Sort → Name → Album diff → Label. Non-date directories in the
 root never block labelling.
 
 The steps:
