@@ -681,7 +681,8 @@ func (s *Server) labelPollStep(album *labelAlbumState) (done bool, count int, ph
 // labelPickSaveLocked saves one album's pick under a name in the
 // shared saved selections file (the same list findmissing uses), so
 // it can be reloaded instead of re-picked. A blank name defaults to
-// the album's title.
+// "<album title> - yyyy/mm/dd" with today's date, the same default
+// the page pre-fills.
 func (s *Server) labelPickSaveLocked(album *labelAlbumState, name string) (*savedselections.Selection, error) {
 	if len(album.items) == 0 {
 		return nil, errors.New("nothing picked to save yet")
@@ -690,8 +691,9 @@ func (s *Server) labelPickSaveLocked(album *labelAlbumState, name string) (*save
 	if s.label.savedCorrupt {
 		return nil, errors.New("the saved selections file is corrupt — fix or delete it before saving, so nothing is overwritten")
 	}
+	name = strings.TrimSpace(name)
 	if name == "" {
-		name = album.title
+		name = fmt.Sprintf("%s - %s", album.title, s.label.now().Format("2006/01/02"))
 	}
 	saved := savedselections.Selection{
 		ID:             savedselections.NewID(),
@@ -1250,6 +1252,51 @@ func (s *Server) handleLabelPickLoad(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "stale": stale, "count": len(album.items)})
 }
 
+// handleLabelSavedDelete removes one saved selection from the
+// shared list — the trash control in the Load saved dialog, so
+// stale saves can be cleaned up where they are seen. The same file
+// findmissing uses: a selection deleted here is gone there too. A
+// corrupt file refuses, like saving does, so nothing recoverable is
+// overwritten; a failed write rolls the in-memory list back.
+func (s *Server) handleLabelSavedDelete(w http.ResponseWriter, r *http.Request) {
+	if !s.requireLabel(w) {
+		return
+	}
+	var req struct {
+		SavedID string `json:"savedId"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "bad request"})
+		return
+	}
+	s.label.mu.Lock()
+	defer s.label.mu.Unlock()
+	s.ensureLabelSavedLocked()
+	if s.label.savedCorrupt {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "the saved selections file is corrupt — fix or delete it before deleting, so nothing is overwritten"})
+		return
+	}
+	index := -1
+	for i := range s.label.saved {
+		if s.label.saved[i].ID == req.SavedID {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "that saved selection is gone"})
+		return
+	}
+	previous := s.label.saved
+	s.label.saved = append(append([]savedselections.Selection{}, previous[:index]...), previous[index+1:]...)
+	if err := savedselections.Write(s.label.savedPath, s.label.saved); err != nil {
+		s.label.saved = previous
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": fmt.Sprintf("could not delete the saved selection: %v", err)})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (s *Server) handleLabelMatrix(w http.ResponseWriter, r *http.Request) {
 	if !s.requireLabel(w) {
 		return
@@ -1341,6 +1388,7 @@ func (s *Server) labelRoutes() {
 	s.mux.HandleFunc("GET /api/label/albums/{id}/pick/status", s.handleLabelPickStatus)
 	s.mux.HandleFunc("POST /api/label/albums/{id}/pick/save", s.handleLabelPickSave)
 	s.mux.HandleFunc("POST /api/label/albums/{id}/pick/load", s.handleLabelPickLoad)
+	s.mux.HandleFunc("POST /api/label/saved/delete", s.handleLabelSavedDelete)
 	s.mux.HandleFunc("POST /api/label/matrix", s.handleLabelMatrix)
 	s.mux.HandleFunc("GET /api/label/plan/{id}", s.handleLabelPlan)
 	s.mux.HandleFunc("POST /api/label/run/{id}", s.handleLabelRunStart)

@@ -126,7 +126,26 @@ input[type="text"], select {
 .hidden-title { min-width: 0; overflow-wrap: anywhere; color: var(--muted); }
 .hidden-row button { flex-shrink: 0; }
 
-/* Saved picks: a short scrollable box, like findmissing's. */
+/* Load saved dialog: one picker for the shared saved selections,
+   opened from an album instead of a dropdown on every album. */
+#saved-dialog {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  background: var(--surface);
+  color: var(--text);
+  padding: 18px 20px;
+  width: min(640px, calc(100vw - 48px));
+}
+#saved-dialog::backdrop { background: rgba(17, 24, 39, 0.45); }
+#saved-dialog h2 { font-size: 16px; margin: 0 0 10px; overflow-wrap: anywhere; }
+#saved-dialog .dialog-hint { margin: 8px 0; }
+.dialog-actions { display: flex; justify-content: flex-end; margin-top: 14px; }
+.saved-row button { flex-shrink: 0; }
+.saved-row .icon-only { padding: 6px 8px; line-height: 0; }
+
+/* Saved picks in the dialog: a short scrollable box, like
+   findmissing's. */
 .saved-list {
   list-style: none;
   margin: 0;
@@ -140,14 +159,14 @@ input[type="text"], select {
 }
 .saved-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
   flex-wrap: nowrap;
 }
 .saved-row:last-child { border-bottom: none; }
-.saved-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.saved-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .saved-meta { flex-shrink: 0; color: var(--muted); font-size: 12px; }
 
 /* Matrix: folders down the side, albums across the top. The table

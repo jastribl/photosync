@@ -22,10 +22,17 @@
 <p class="hint">Pick an album's photos in the Picker — that pick is the album's known contents, so the plan is built from what is actually in the album. Only albums created by this app appear here (the Library API cannot list any others); use <code>createalbum</code> first.</p>
 <p id="error" class="error" hidden></p>
 <section id="albums" aria-label="Albums"></section>
-<section id="saved" aria-label="Saved selections"></section>
 <section id="matrix" aria-label="Folders by album"></section>
 <section id="plans" aria-label="Label plans"></section>
 <section id="run" aria-label="Label run"></section>
+<dialog id="saved-dialog" aria-labelledby="saved-dialog-title">
+  <h2 id="saved-dialog-title">Load a saved pick</h2>
+  <p id="saved-dialog-error" class="error-inline" hidden></p>
+  <div id="saved-dialog-list"></div>
+  <div class="dialog-actions">
+    <button type="button" data-action="close-saved-dialog">Cancel</button>
+  </div>
+</dialog>
 <script src="/label.js"></script>
 </body>
 </html>

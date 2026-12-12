@@ -14,6 +14,10 @@ let plans = {}; // album ID -> plan items, or null while loading
 let planKey = {}; // album ID -> key the plan was fetched for
 let pickPollers = {}; // album ID -> interval id
 let refreshTimer = null; // quick state re-poll while albums refresh
+let saveNameDrafts = {}; // album ID -> typed save name, kept across re-renders
+let savedDialogAlbumId = null; // album the Load saved dialog loads into
+let savedDialogLoadingId = null; // saved selection currently loading
+let savedDialogError = "";
 let runPoller = null;
 let runView = null;
 
@@ -86,10 +90,18 @@ function renderUsage() {
 
 function render() {
   renderAlbums();
-  renderSaved();
   renderMatrix();
   renderPlans();
   renderRun();
+  renderSavedDialog();
+}
+
+// The suggested save name: "<album title> - yyyy/mm/dd" with today's
+// local date. The server uses the same default for a blank name.
+function defaultSaveName(album) {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${album.title} - ${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
 }
 
 function selectedAlbums() {
@@ -161,13 +173,9 @@ function renderAlbums() {
       <div class="album-actions">
         <button type="button" data-action="pick-album" ${picking ? "disabled" : ""}>${a.pickedCount ? "Re-pick the album" : "Pick the album"}</button>
         ${a.pickedCount ? `<button type="button" data-action="add-album" ${picking ? "disabled" : ""}>Add more</button>` : ""}
-        ${a.pickedCount ? `<input type="text" class="save-name" placeholder="Save as…" value="${esc(a.title)}" aria-label="Save name for ${esc(a.title)}">
+        ${a.pickedCount ? `<input type="text" class="save-name" placeholder="Save as…" value="${esc(saveNameDrafts[a.id] !== undefined ? saveNameDrafts[a.id] : defaultSaveName(a))}" aria-label="Save name for ${esc(a.title)}">
         <button type="button" data-action="save-pick">Save</button>` : ""}
-        ${state.saved && state.saved.length ? `<select class="load-saved" aria-label="Saved selection to load for ${esc(a.title)}">
-          <option value="">Load a saved pick…</option>
-          ${state.saved.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} (${s.count})</option>`).join("")}
-        </select>
-        <button type="button" data-action="load-pick">Load</button>` : ""}
+        <button type="button" data-action="open-saved-dialog">Load saved</button>
         <button type="button" class="hide-album" data-action="hide-album" title="Keep ${esc(a.title)} out of this list until you unhide it">Hide</button>
       </div>
     </li>`;
@@ -176,26 +184,100 @@ function renderAlbums() {
   el.innerHTML = html;
 }
 
-function renderSaved() {
-  const el = $("saved");
-  const saved = state.saved || [];
-  if (saved.length === 0) {
-    el.innerHTML = "";
+// The Load saved dialog: one picker for the shared saved
+// selections, opened from an album's Load saved button, instead of
+// a dropdown on every album and a saved section far down the page.
+// Choosing a row loads it into that album; the trash removes a
+// stale save where it is seen (rename stays in findmissing).
+const ICON_TRASH = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>';
+
+function fmtSavedDate(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return "";
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) +
+    ", " + d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+function renderSavedDialog(force) {
+  const dlg = $("saved-dialog");
+  if (!dlg || (!force && !dlg.open)) return;
+  const err = $("saved-dialog-error");
+  err.hidden = !savedDialogError;
+  err.textContent = savedDialogError;
+  const saved = (state && state.saved) || [];
+  let html = "";
+  if (state && state.savedCorrupt) {
+    html = `<p class="error-inline">The saved selections file is corrupt — the list is empty and saves are refused, so nothing is overwritten. Fix or delete <code>cache/saved-picker-sessions.json</code> to save again.</p>`;
+  } else if (saved.length === 0) {
+    html = `<p class="hint dialog-hint">No saved picks yet — pick an album's photos, then Save the pick to load it again later.</p>`;
+  } else {
+    html = `<ul class="saved-list">`;
+    for (const sel of saved) {
+      const loading = savedDialogLoadingId === sel.id;
+      html += `<li class="saved-row" title="${esc(sel.name)}">
+        <span class="saved-name">${esc(sel.name)}</span>
+        <span class="saved-meta">${sel.count} photo${sel.count === 1 ? "" : "s"} · ${esc(fmtSavedDate(sel.savedAt))}${sel.sessionExpired ? " · session expired" : ""}</span>
+        <button type="button" data-action="saved-load" data-saved="${esc(sel.id)}" ${savedDialogLoadingId ? "disabled" : ""}>${loading ? "Loading…" : "Load"}</button>
+        <button type="button" class="icon-only" data-action="saved-remove" data-saved="${esc(sel.id)}" ${savedDialogLoadingId ? "disabled" : ""} title="Remove" aria-label="Remove saved pick ${esc(sel.name)}">${ICON_TRASH}</button>
+      </li>`;
+    }
+    html += "</ul>";
+  }
+  $("saved-dialog-list").innerHTML = html;
+}
+
+function openSavedDialog(albumId, title) {
+  savedDialogAlbumId = albumId;
+  savedDialogError = "";
+  savedDialogLoadingId = null;
+  const dlg = $("saved-dialog");
+  dlg.dataset.album = albumId;
+  $("saved-dialog-title").textContent = `Load a saved pick into ${title}`;
+  renderSavedDialog(true);
+  if (typeof dlg.showModal === "function") {
+    if (!dlg.open) dlg.showModal();
+  } else {
+    dlg.setAttribute("open", "");
+  }
+}
+
+function closeSavedDialog() {
+  const dlg = $("saved-dialog");
+  if (typeof dlg.close === "function" && dlg.open) {
+    dlg.close();
+  } else {
+    dlg.removeAttribute("open");
+  }
+  savedDialogAlbumId = null;
+  savedDialogLoadingId = null;
+}
+
+async function loadSavedIntoAlbum(savedId) {
+  if (!savedDialogAlbumId || savedDialogLoadingId) return;
+  savedDialogLoadingId = savedId;
+  savedDialogError = "";
+  renderSavedDialog();
+  const data = await postJSON(`/api/label/albums/${encodeURIComponent(savedDialogAlbumId)}/pick/load`, { savedId });
+  savedDialogLoadingId = null;
+  if (!data.ok) {
+    savedDialogError = data.error || "Could not load the saved pick.";
+    renderSavedDialog();
     return;
   }
-  let html = `<h2>Saved picks</h2>`;
-  if (state.savedCorrupt) {
-    html += `<p class="error-inline">The saved selections file is corrupt — the list is empty and saves are refused, so nothing is overwritten. Fix or delete <code>cache/saved-picker-sessions.json</code> to save again.</p>`;
+  closeSavedDialog();
+  await loadState();
+}
+
+async function removeSaved(savedId) {
+  if (savedDialogLoadingId) return;
+  const data = await postJSON("/api/label/saved/delete", { savedId });
+  if (!data.ok) {
+    savedDialogError = data.error || "Could not remove the saved pick.";
+    renderSavedDialog();
+    return;
   }
-  html += `<ul class="saved-list">`;
-  for (const s of saved) {
-    html += `<li class="saved-row" title="${esc(s.name)}">
-      <span class="saved-name">${esc(s.name)}</span>
-      <span class="saved-meta">${s.count} photo${s.count === 1 ? "" : "s"} · ${esc(s.createdAt || "")}${s.expired ? " · session expired" : ""}</span>
-    </li>`;
-  }
-  html += "</ul>";
-  el.innerHTML = html;
+  savedDialogError = "";
+  await loadState();
 }
 
 function renderMatrix() {
@@ -420,6 +502,18 @@ document.addEventListener("click", async (e) => {
     await postJSON("/api/label/run/stop");
     return;
   }
+  if (action === "close-saved-dialog") {
+    closeSavedDialog();
+    return;
+  }
+  if (action === "saved-load") {
+    await loadSavedIntoAlbum(target.dataset.saved);
+    return;
+  }
+  if (action === "saved-remove") {
+    await removeSaved(target.dataset.saved);
+    return;
+  }
   if (!albumId) return;
 
   if (action === "select-album") {
@@ -445,19 +539,17 @@ document.addEventListener("click", async (e) => {
   if (action === "save-pick") {
     const nameInput = albumEl.querySelector(".save-name");
     const data = await postJSON(`/api/label/albums/${encodeURIComponent(albumId)}/pick/save`, { name: nameInput ? nameInput.value.trim() : "" });
-    if (!data.ok) showError(data.error || "Could not save the pick.");
+    if (!data.ok) {
+      showError(data.error || "Could not save the pick.");
+    } else {
+      delete saveNameDrafts[albumId];
+    }
     await loadState();
     return;
   }
-  if (action === "load-pick") {
-    const select = albumEl.querySelector(".load-saved");
-    if (!select || !select.value) {
-      showError("Pick a saved selection to load.");
-      return;
-    }
-    const data = await postJSON(`/api/label/albums/${encodeURIComponent(albumId)}/pick/load`, { savedId: select.value });
-    if (!data.ok) showError(data.error || "Could not load the saved pick.");
-    await loadState();
+  if (action === "open-saved-dialog") {
+    const album = (state.albums || []).find((a) => a.id === albumId);
+    openSavedDialog(albumId, album ? album.title : "");
     return;
   }
   if (action === "run-album") {
@@ -495,6 +587,27 @@ document.addEventListener("change", async (e) => {
     await loadState();
     return;
   }
+});
+
+document.addEventListener("input", (e) => {
+  const input = e.target.closest(".save-name");
+  if (!input) return;
+  const albumEl = input.closest("[data-album]");
+  if (albumEl) saveNameDrafts[albumEl.dataset.album] = input.value;
+});
+
+// Backdrop click closes the dialog (a click on the dialog element
+// itself, outside its content); Esc is native for showModal, and
+// handled here for the fallback path.
+$("saved-dialog").addEventListener("click", (e) => {
+  if (e.target === e.currentTarget) closeSavedDialog();
+});
+$("saved-dialog").addEventListener("close", () => {
+  savedDialogAlbumId = null;
+  savedDialogLoadingId = null;
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $("saved-dialog").open) closeSavedDialog();
 });
 
 loadState();

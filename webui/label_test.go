@@ -421,3 +421,48 @@ func TestLabelPickSaveAndLoad(t *testing.T) {
 		t.Errorf("the shared saved selections file should hold the pick, got %s", string(data))
 	}
 }
+
+// A blank save name defaults to "<album title> - yyyy/mm/dd" with
+// today's date (the page pre-fills the same), and a saved selection
+// can be deleted from the labelling page — the trash control in the
+// Load saved dialog — which removes it from the shared file.
+func TestLabelPickSaveDefaultNameAndDelete(t *testing.T) {
+	s, _ := newLabelTestServer(t)
+	s.label.now = func() time.Time { return time.Date(2026, 12, 11, 21, 30, 0, 0, time.Local) }
+	pickAlbum(t, s, "album-1", 3)
+	status, body := postJSON(t, s, "/api/label/albums/album-1/pick/save", `{"name":""}`)
+	if status != http.StatusOK || !body["ok"].(bool) {
+		t.Fatalf("save with blank name: status %d, body %v", status, body)
+	}
+	saved := body["saved"].(map[string]any)
+	if saved["name"] != "Trip A - 2026/12/11" {
+		t.Errorf("default save name = %v, want %q", saved["name"], "Trip A - 2026/12/11")
+	}
+	savedID := saved["id"].(string)
+	if state := getLabelState(t, s); len(state["saved"].([]any)) != 1 {
+		t.Fatalf("saved in state = %v, want 1", state["saved"])
+	}
+
+	status, body = postJSON(t, s, "/api/label/saved/delete", `{"savedId":"`+savedID+`"}`)
+	if status != http.StatusOK || !body["ok"].(bool) {
+		t.Fatalf("delete saved: status %d, body %v", status, body)
+	}
+	if state := getLabelState(t, s); state["saved"] != nil && len(state["saved"].([]any)) != 0 {
+		t.Errorf("saved in state after delete = %v, want none", state["saved"])
+	}
+	data, err := os.ReadFile(s.label.savedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "Trip A - 2026/12/11") {
+		t.Errorf("the shared saved file should no longer hold the deleted pick, got %s", data)
+	}
+	// Deleting again (or an unknown ID) is refused, and loading the
+	// deleted selection fails instead of resurrecting it.
+	if _, body := postJSON(t, s, "/api/label/saved/delete", `{"savedId":"`+savedID+`"}`); body["ok"].(bool) {
+		t.Error("deleting a gone saved selection should be refused")
+	}
+	if _, body := postJSON(t, s, "/api/label/albums/album-2/pick/load", `{"savedId":"`+savedID+`"}`); body["ok"].(bool) {
+		t.Error("loading a deleted saved selection should be refused")
+	}
+}
