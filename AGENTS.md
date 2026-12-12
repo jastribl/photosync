@@ -10,7 +10,9 @@ never commit them.
 
 ## Build / check
 - Requires Go 1.24 (`go.mod`).
-- Build everything: `make build_all` — produces the 8 binaries in `bin/`.
+- Bare `make` builds everything, then starts the app (`./bin/photosync`);
+  a failed build does not launch a stale binary.
+- Build everything only: `make build_all` — produces the 8 binaries in `bin/`.
 - Vet everything: `go vet ./...`
 - `make clean` removes the binaries. `make check` just builds everything
   and vets it (it used to run the removed missing-file checks against

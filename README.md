@@ -25,7 +25,8 @@ listing the app's albums); if your token predates that scope, delete
 
 ## Build
 ```
-make build_all   # builds all 8 tools into bin/
+make             # builds all 8 tools into bin/, then starts the app (./bin/photosync)
+make build_all   # builds all 8 tools into bin/ without starting anything
 go vet ./...     # vet everything
 ```
 

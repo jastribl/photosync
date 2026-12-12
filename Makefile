@@ -2,7 +2,13 @@ export MAKEFLAGS="-j 16"
 
 # The targets are phony: findmissing and createalbumui are also package directories, and
 # without this make would see the directory and call the target done.
-.PHONY: build_all clean createalbum createalbumui findmissing labelphotos labelui photosync sortlocal suggestnames check
+.PHONY: run build_all clean createalbum createalbumui findmissing labelphotos labelui photosync sortlocal suggestnames check
+
+# Default target: bare `make` builds everything, then starts the app.
+# The recipe only runs if build_all succeeds, so a failed build never
+# launches a stale binary.
+run: build_all
+	./bin/photosync
 
 build_all: \
 	createalbum \
