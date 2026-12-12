@@ -51,8 +51,10 @@
 // lands. The cache also holds each album's hidden flag, and album
 // order is the API's order, preserved exactly (it already reads as
 // most-recent-first, so nothing re-sorts it). A hidden album leaves
-// the list and the plan (hiding deselects it); unhiding restores it
-// deselected, pick intact. Hidden is keyed by the (ID, title) pair:
+// the list and the plan; unhiding restores it with its pick intact
+// (and so its plan, since a pick is what puts an album in the
+// labelling set — Clear on the card removes the pick and the
+// plan). Hidden is keyed by the (ID, title) pair:
 // renaming a hidden album unhides it on the next refresh (see
 // albumcache.go).
 package webui
@@ -84,12 +86,14 @@ type PhotosClient interface {
 	GetAllMediaItemsForSessionID(sessionID string) ([]*photos.MediaItem, error)
 }
 
-// labelAlbumState is one album in the labelling run: whether it is
-// chosen to label, and its picked photos (its known contents).
+// labelAlbumState is one album in the labelling run and its picked
+// photos (its known contents). There is no separate "selected"
+// flag (Justin's simplification, Dec 11, 2026): an album with a
+// pick is in the labelling set — its plan shows and can run — and
+// Clear removes the pick, which is how an album leaves the set.
 type labelAlbumState struct {
-	id       string
-	title    string
-	selected bool
+	id    string
+	title string
 	// The pick: the album's photos, from a Picker session (or a saved
 	// selection). sessionID is the latest session the pick came from;
 	// items is the accumulated set across batches.
@@ -313,7 +317,7 @@ func (s *Server) saveAlbumCacheLocked() error {
 }
 
 // labelVisibleAlbumLocked returns one album by ID, refusing a hidden
-// one: a hidden album cannot be selected, picked, planned, or run
+// one: a hidden album cannot be picked, planned, or run
 // until it is unhidden.
 func (s *Server) labelVisibleAlbumLocked(id string) (*labelAlbumState, error) {
 	album, err := s.labelAlbumLocked(id)
@@ -412,10 +416,9 @@ func (s *Server) startAlbumRefreshLocked() {
 // applyAlbumListLocked folds a fresh API album list into the cache
 // and the in-memory list: new albums arrive shown, gone albums are
 // removed from cache and page, titles/counts update, and hidden
-// flags survive. Each album's pick and
-// selected flag survive too (a hidden album is never selected:
-// hiding deselects it, and it stays deselected until unhidden and
-// ticked again). If a removed album was in use — selected, picked,
+// flags survive (unless the album was renamed — see
+// reconcileAlbumCache). Each album's pick survives too, hidden or
+// not. If a removed album was in use — picked,
 // or mid-pick — a note on the page says so instead of it silently
 // vanishing. On the first build, the old hidden-albums.json is
 // absorbed (its flags migrate in; the file is renamed aside once
@@ -450,7 +453,7 @@ func (s *Server) applyAlbumListLocked(apiAlbums []*photos.Album) {
 	}
 	for _, entry := range removed {
 		prev, ok := s.label.byID[entry.ID]
-		if ok && (prev.selected || len(prev.items) > 0 || (prev.sessionID != "" && !prev.done)) {
+		if ok && (len(prev.items) > 0 || (prev.sessionID != "" && !prev.done)) {
 			note := fmt.Sprintf("%q is no longer in your album list, so it was removed from this page.", entry.Title)
 			if !strings.Contains(s.label.albumsNotice, note) {
 				if s.label.albumsNotice != "" {
@@ -469,7 +472,7 @@ func (s *Server) applyAlbumListLocked(apiAlbums []*photos.Album) {
 
 // rebuildLabelAlbumsLocked rebuilds the in-memory album list from
 // the cache entries in cache order (the API's order, preserved
-// exactly), keeping each surviving album's pick and selected flag.
+// exactly), keeping each surviving album's pick.
 func (s *Server) rebuildLabelAlbumsLocked() {
 	kept := map[string]*labelAlbumState{}
 	albums := make([]*labelAlbumState, 0, len(s.label.cache.Albums))
@@ -479,9 +482,6 @@ func (s *Server) rebuildLabelAlbumsLocked() {
 			album = &labelAlbumState{id: entry.ID}
 		}
 		album.title = entry.Title
-		if entry.Hidden {
-			album.selected = false
-		}
 		kept[entry.ID] = album
 		albums = append(albums, album)
 	}
@@ -490,7 +490,7 @@ func (s *Server) rebuildLabelAlbumsLocked() {
 }
 
 // resetLabelForRootLocked clears the per-root labelling state when
-// the app switches folders: picks, selection, saved list, and any
+// the app switches folders: picks, saved list, and any
 // run. (Plan checkbox choices and label edits are browser session
 // state; the page drops them when the root in the state changes.)
 // The album cache is account-level, so it (and the hidden flags in
@@ -1010,7 +1010,6 @@ func (s *Server) labelRunViewLocked() *labelRunView {
 type labelAlbumView struct {
 	ID             string `json:"id"`
 	Title          string `json:"title"`
-	Selected       bool   `json:"selected"`
 	PickedCount    int    `json:"pickedCount"`
 	PickPhase      string `json:"pickPhase"` // "", "waiting", "fetching", "done"
 	PickStale      string `json:"pickStale,omitempty"`
@@ -1072,7 +1071,6 @@ func (s *Server) labelStateViewLocked() labelStateView {
 		av := labelAlbumView{
 			ID:          album.id,
 			Title:       album.title,
-			Selected:    album.selected,
 			PickedCount: len(album.items),
 			PickStale:   album.stale,
 			Loading:     album.loading,
@@ -1178,38 +1176,46 @@ func (s *Server) handleLabelAlbumsRefresh(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": s.labelStateViewLocked()})
 }
 
-func (s *Server) handleLabelAlbumSelect(w http.ResponseWriter, r *http.Request) {
+// handleLabelPickClear removes an album's pick, taking it out of
+// the labelling set (its plan goes with the pick). It is refused
+// while a saved-pick load or a Picker pick is in flight into the
+// album, since either would land right after the clear and refill
+// it. Clearing an album with no pick is a no-op.
+func (s *Server) handleLabelPickClear(w http.ResponseWriter, r *http.Request) {
 	if !s.requireLabel(w) {
-		return
-	}
-	var req struct {
-		Selected bool `json:"selected"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "bad request"})
 		return
 	}
 	s.label.mu.Lock()
 	defer s.label.mu.Unlock()
-	album, err := s.labelAlbumLocked(r.PathValue("id"))
+	album, err := s.labelVisibleAlbumLocked(r.PathValue("id"))
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	if req.Selected && s.labelAlbumHiddenLocked(album.id) {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "that album is hidden — unhide it first"})
+	if album.loading {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "a saved pick is loading into this album — wait for it to finish, then clear"})
 		return
 	}
-	album.selected = req.Selected
+	if album.sessionID != "" && !album.done {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "a pick is in progress for this album — finish or abandon it in the Picker, then clear"})
+		return
+	}
+	album.sessionID = ""
+	album.pickerURI = ""
+	album.sessionExpires = time.Time{}
+	album.items = nil
+	album.done = false
+	album.appendMode = false
+	album.stale = ""
+	album.pickVersion++
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // handleLabelAlbumHidden hides or unhides one album, in the album
-// cache. Hiding needs the album in the list and deselects it from
-// the current run; any pick already made is kept, so unhiding
-// restores it deselected with the pick intact. Unhiding needs only
-// the ID and is a no-op for an album that is not hidden (or no
-// longer listed). Unhiding does not re-select the album.
+// cache. Hiding needs the album in the list; any pick already made
+// is kept, so unhiding restores the album with its plan. Unhiding
+// needs only the ID and is a no-op for an album that is not hidden
+// (or no longer listed).
 func (s *Server) handleLabelAlbumHidden(w http.ResponseWriter, r *http.Request) {
 	if !s.requireLabel(w) {
 		return
@@ -1234,7 +1240,6 @@ func (s *Server) handleLabelAlbumHidden(w http.ResponseWriter, r *http.Request) 
 			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		album.selected = false
 	} else if err := s.labelSetAlbumHiddenLocked(id, false); err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
@@ -1469,7 +1474,7 @@ func (s *Server) labelRoutes() {
 	s.mux.HandleFunc("GET /label.css", s.handleLabelCSS)
 	s.mux.HandleFunc("GET /api/label/state", s.handleLabelState)
 	s.mux.HandleFunc("POST /api/label/albums/refresh", s.handleLabelAlbumsRefresh)
-	s.mux.HandleFunc("POST /api/label/albums/{id}/select", s.handleLabelAlbumSelect)
+	s.mux.HandleFunc("POST /api/label/albums/{id}/pick/clear", s.handleLabelPickClear)
 	s.mux.HandleFunc("POST /api/label/albums/{id}/hidden", s.handleLabelAlbumHidden)
 	s.mux.HandleFunc("POST /api/label/albums/{id}/pick/start", s.handleLabelPickStart)
 	s.mux.HandleFunc("POST /api/label/albums/{id}/pick/add", s.handleLabelPickAdd)

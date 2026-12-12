@@ -138,15 +138,18 @@ function defaultSaveName(album) {
   return `${album.title} - ${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
 }
 
-function selectedAlbums() {
-  return (state.albums || []).filter((a) => a.selected);
+// No tick boxes (Justin's simplification): an album with a pick is
+// in the labelling set — its plan shows below — and Clear on its
+// card removes the pick and the plan.
+function pickedAlbums() {
+  return (state.albums || []).filter((a) => a.pickedCount > 0);
 }
 
 function renderHiddenAlbums(hidden, open) {
   if (!hidden.length) return "";
   let html = `<details class="hidden-albums" ${open ? "open" : ""}>
     <summary>Hidden albums (${hidden.length})</summary>
-    <p class="hint">Hidden albums stay out of the list and the plan. Unhiding brings one back deselected, with any pick it already had. Renaming a hidden album also unhides it.</p>
+    <p class="hint">Hidden albums stay out of the list and the plan. Unhiding brings one back with any pick it already had. Renaming a hidden album also unhides it.</p>
     <ul class="hidden-list">`;
   for (const a of hidden) {
     html += `<li class="hidden-row" data-album="${esc(a.id)}">
@@ -184,7 +187,7 @@ function renderAlbums() {
       ${renderHiddenAlbums(hidden, hiddenOpen)}`;
     return;
   }
-  let html = `<h2>Albums</h2>${warning}${notice}<p class="hint">Tick an album to label it. Pick its photos in the Picker — the pick is what the plan is built from. Hide keeps an album out of this list until you unhide it.</p>
+  let html = `<h2>Albums</h2>${warning}${notice}
     <button type="button" data-action="refresh-albums" ${state.albumsRefreshing ? "disabled" : ""}>↻ Refresh albums</button>${refreshing}<ul class="album-list">`;
   for (const a of albums) {
     const phase = a.pickPhase || "";
@@ -209,7 +212,7 @@ function renderAlbums() {
       ? `<div class="album-loading"><span class="spinner" aria-hidden="true"></span> Loading saved pick…</div>`
       : "";
     html += `<li class="album" data-album="${esc(a.id)}">
-      <label class="album-select"><input type="checkbox" data-action="select-album" ${a.selected ? "checked" : ""}> <span class="album-title">${esc(a.title)}</span></label>
+      <div class="album-title">${esc(a.title)}</div>
       <div class="album-status">${status}</div>
       ${loadingLine}${loadError}
       <div class="album-actions">
@@ -218,6 +221,7 @@ function renderAlbums() {
         ${a.pickedCount ? `<input type="text" class="save-name" placeholder="Save as…" value="${esc(saveNameDrafts[a.id] !== undefined ? saveNameDrafts[a.id] : defaultSaveName(a))}" aria-label="Save name for ${esc(a.title)}" ${loading ? "disabled" : ""}>
         <button type="button" data-action="save-pick" ${loading ? "disabled" : ""}>Save</button>` : ""}
         <button type="button" data-action="open-saved-dialog" ${loading ? "disabled" : ""}>Load saved</button>
+        ${a.pickedCount ? `<button type="button" data-action="clear-pick" ${picking || loading ? "disabled" : ""} title="Remove the pick and its plan">Clear</button>` : ""}
         <button type="button" class="hide-album" data-action="hide-album" title="Keep ${esc(a.title)} out of this list until you unhide it">Hide</button>
       </div>
     </li>`;
@@ -339,7 +343,7 @@ async function removeSaved(savedId) {
 // membership defaults and this overlays them.
 function renderPlans() {
   const el = $("plans");
-  const albums = selectedAlbums();
+  const albums = pickedAlbums();
   if (albums.length === 0) {
     el.innerHTML = "";
     return;
@@ -348,9 +352,7 @@ function renderPlans() {
   for (const a of albums) {
     const items = plans[a.id];
     html += `<div class="plan" data-album="${esc(a.id)}"><h3>${esc(a.title)}</h3>`;
-    if (!a.pickedCount) {
-      html += `<p class="hint">Pick this album's photos first — the plan is built from the pick.</p>`;
-    } else if (items === null || items === undefined) {
+    if (items === null || items === undefined) {
       html += `<p class="hint">Loading the plan…</p>`;
     } else if (items.length === 0) {
       html += `<p class="hint">No date folders in this root dir yet.</p>`;
@@ -421,8 +423,7 @@ function renderRun() {
 }
 
 async function refreshPlans() {
-  for (const a of selectedAlbums()) {
-    if (!a.pickedCount) continue;
+  for (const a of pickedAlbums()) {
     // The plan depends only on the pick (checkbox choices and
     // label edits are session overlays): refetch when the picked
     // set changed since the last fetch.
@@ -445,9 +446,9 @@ async function refreshPlans() {
     }
     renderPlans();
   }
-  // Drop plans for albums no longer selected.
+  // Drop plans for albums whose pick was cleared (or hidden).
   for (const id of Object.keys(plans)) {
-    if (!selectedAlbums().some((a) => a.id === id)) {
+    if (!pickedAlbums().some((a) => a.id === id)) {
       delete plans[id];
       delete planKey[id];
     }
@@ -555,9 +556,9 @@ document.addEventListener("click", async (e) => {
   }
   if (!albumId) return;
 
-  if (action === "select-album") {
-    // The checkbox already toggled; read its new state.
-    await postJSON(`/api/label/albums/${encodeURIComponent(albumId)}/select`, { selected: target.checked });
+  if (action === "clear-pick") {
+    const data = await postJSON(`/api/label/albums/${encodeURIComponent(albumId)}/pick/clear`, {});
+    if (!data.ok) showError(data.error || "Could not clear the pick.");
     await loadState();
     return;
   }

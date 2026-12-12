@@ -44,11 +44,7 @@ func cachedEntry(t *testing.T, s *Server, id string) cachedAlbum {
 func TestHideAlbumExcludesAndUnhideRestoresPick(t *testing.T) {
 	s, stub := newLabelTestServer(t)
 	pickAlbum(t, s, "album-1", 3)
-	status, body := postJSON(t, s, "/api/label/albums/album-1/select", `{"selected":true}`)
-	if status != http.StatusOK || !body["ok"].(bool) {
-		t.Fatalf("select: status %d, body %v", status, body)
-	}
-	status, body = postJSON(t, s, "/api/label/albums/album-1/hidden", `{"hidden":true}`)
+	status, body := postJSON(t, s, "/api/label/albums/album-1/hidden", `{"hidden":true}`)
 	if status != http.StatusOK || !body["ok"].(bool) {
 		t.Fatalf("hide: status %d, body %v", status, body)
 	}
@@ -62,12 +58,9 @@ func TestHideAlbumExcludesAndUnhideRestoresPick(t *testing.T) {
 		hidden[0].(map[string]any)["title"] != "Trip A" {
 		t.Fatalf("hidden albums after hide = %v, want album-1", hidden)
 	}
-	// A hidden album cannot be planned, selected, or run.
+	// A hidden album cannot be planned or run.
 	if _, body := getJSON(t, s, "/api/label/plan/album-1"); body["ok"].(bool) {
 		t.Error("the plan for a hidden album should be refused")
-	}
-	if _, body := postJSON(t, s, "/api/label/albums/album-1/select", `{"selected":true}`); body["ok"].(bool) {
-		t.Error("selecting a hidden album should be refused")
 	}
 	if _, body := postJSON(t, s, "/api/label/run/album-1", "{}"); body["ok"].(bool) {
 		t.Error("running a hidden album should be refused")
@@ -80,7 +73,7 @@ func TestHideAlbumExcludesAndUnhideRestoresPick(t *testing.T) {
 		t.Fatalf("cache entry after hide = %+v, want hidden Trip A", entry)
 	}
 
-	// Unhiding brings it back deselected, pick intact.
+	// Unhiding brings it back with its pick (and so its plan) intact.
 	status, body = postJSON(t, s, "/api/label/albums/album-1/hidden", `{"hidden":false}`)
 	if status != http.StatusOK || !body["ok"].(bool) {
 		t.Fatalf("unhide: status %d, body %v", status, body)
@@ -92,14 +85,12 @@ func TestHideAlbumExcludesAndUnhideRestoresPick(t *testing.T) {
 	}
 	for _, a := range albums {
 		album := a.(map[string]any)
-		if album["id"] == "album-1" {
-			if album["selected"].(bool) {
-				t.Error("hiding should deselect the album, and unhiding should not re-select it")
-			}
-			if album["pickedCount"].(float64) != 3 {
-				t.Errorf("the pick should survive hide/unhide, got %v", album["pickedCount"])
-			}
+		if album["id"] == "album-1" && album["pickedCount"].(float64) != 3 {
+			t.Errorf("the pick should survive hide/unhide, got %v", album["pickedCount"])
 		}
+	}
+	if _, body := getJSON(t, s, "/api/label/plan/album-1"); !body["ok"].(bool) || !body["picked"].(bool) {
+		t.Errorf("the plan should be back after unhide, body %v", body)
 	}
 	if len(hiddenAlbumsFromState(t, s)) != 0 {
 		t.Error("no albums should be hidden after unhide")
@@ -168,11 +159,8 @@ func TestAlbumCacheServesCacheAndRefreshReconciles(t *testing.T) {
 		t.Fatalf("hidden from cache = %v, want album-2", hidden)
 	}
 
-	// Put the soon-to-be-gone album in use: picked and selected.
+	// Put the soon-to-be-gone album in use: picked.
 	pickAlbum(t, s, "album-9", 3)
-	if _, body := postJSON(t, s, "/api/label/albums/album-9/select", `{"selected":true}`); !body["ok"].(bool) {
-		t.Fatalf("select album-9: body %v", body)
-	}
 
 	// The API now returns album-2 (still hidden), album-1 renamed,
 	// and a brand-new album-3; album-9 is gone.

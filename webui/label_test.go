@@ -307,12 +307,7 @@ func TestLabelPlanUncheckedExcludesWithoutShiftingAnchors(t *testing.T) {
 func TestLabelPlanPreview(t *testing.T) {
 	s, _ := newLabelTestServer(t)
 	pickAlbum(t, s, "album-1", 3)
-	// Select the album first: the plan is per selected album.
-	status, body := postJSON(t, s, "/api/label/albums/album-1/select", `{"selected":true}`)
-	if status != http.StatusOK || !body["ok"].(bool) {
-		t.Fatalf("select: status %d, body %v", status, body)
-	}
-	status, body = getJSON(t, s, "/api/label/plan/album-1")
+	status, body := getJSON(t, s, "/api/label/plan/album-1")
 	if status != http.StatusOK || !body["ok"].(bool) || !body["picked"].(bool) {
 		t.Fatalf("plan: status %d, body %v", status, body)
 	}
@@ -731,5 +726,42 @@ func TestLabelLegacySelectionsFileIgnored(t *testing.T) {
 	}
 	if string(data) != legacy {
 		t.Errorf("legacy selections file was rewritten: %s", data)
+	}
+}
+
+// There are no album tick boxes: a pick puts an album in the
+// labelling set, and Clear removes the pick (and with it the
+// plan). Clearing an unpicked album is a no-op; clearing while a
+// pick is in flight is refused, since the pick would land right
+// after and refill the album.
+func TestLabelPickClear(t *testing.T) {
+	s, _ := newLabelTestServer(t)
+	pickAlbum(t, s, "album-1", 3)
+
+	status, body := postJSON(t, s, "/api/label/albums/album-1/pick/clear", "{}")
+	if status != http.StatusOK || !body["ok"].(bool) {
+		t.Fatalf("clear: status %d, body %v", status, body)
+	}
+	if view := albumViewFromState(t, s, "album-1"); view["pickedCount"].(float64) != 0 {
+		t.Errorf("pickedCount after clear = %v, want 0", view["pickedCount"])
+	}
+	if _, body := getJSON(t, s, "/api/label/plan/album-1"); body["picked"].(bool) {
+		t.Errorf("plan after clear should report not picked, body %v", body)
+	}
+	// Clearing again (no pick) is a no-op, not an error.
+	if _, body := postJSON(t, s, "/api/label/albums/album-1/pick/clear", "{}"); !body["ok"].(bool) {
+		t.Errorf("clearing an unpicked album should be a no-op, body %v", body)
+	}
+	// A run with no pick is refused.
+	if _, body := postJSON(t, s, "/api/label/run/album-1", "{}"); body["ok"].(bool) {
+		t.Error("running an album with no pick should be refused")
+	}
+
+	// Mid-pick, clear is refused.
+	if _, body := postJSON(t, s, "/api/label/albums/album-2/pick/start", "{}"); !body["ok"].(bool) {
+		t.Fatalf("pick start: body %v", body)
+	}
+	if _, body := postJSON(t, s, "/api/label/albums/album-2/pick/clear", "{}"); body["ok"].(bool) {
+		t.Error("clearing while a pick is in flight should be refused")
 	}
 }
