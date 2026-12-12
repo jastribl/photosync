@@ -90,7 +90,8 @@ the flow. Without one, it starts on a folder-choice screen: "Choose
 folder…" opens the native macOS folder dialog (the server opens it
 itself via `osascript`, because the browser cannot hand over a folder
 path — Chrome obfuscates it), pasting a path works too, and the
-last-used folder is remembered (`cache/photosync-last-folder.txt`) and
+last-used folder is remembered (the `lastFolder` key in
+`cache/preferences.json`) and
 offered for one-click reopening. Every page has a left rail: the
 current folder and a Change folder link at the top (switching
 re-initializes every step for the new folder), then the steps as a
@@ -101,7 +102,7 @@ a step and works before a folder is chosen. Everything is dark by default; the
 theme toggle at the bottom left of the sidebar switches to light.
 The choice is a single server-side value in the general website
 preferences file (`cache/preferences.json`, a JSON object —
-`{"theme": "dark"}` today, extensible with future keys preserved),
+`theme` and `lastFolder` today, extensible with future keys preserved),
 shared by the app, the diff tool, and the backup tools, so it is
 the same on every page and port. (The
 standalone `findmissing` on 8766 remains as a manual backup, with

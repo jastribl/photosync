@@ -15,6 +15,7 @@ import (
 	"github.com/jastribl/photosync/createalbumui"
 	"github.com/jastribl/photosync/findmissing"
 	"github.com/jastribl/photosync/photos"
+	"github.com/jastribl/photosync/preferences"
 	"github.com/jastribl/photosync/suggest"
 	"github.com/jastribl/photosync/testutil"
 )
@@ -47,7 +48,6 @@ func newPhotosyncTestServer(t *testing.T, root string) (*Server, *stubPhotosClie
 	create.SetRailRenderer(func() string { return s.stepNav("createalbum") })
 	s.mountTool("/createalbum", create.Handler())
 	s.sort = newSortState()
-	s.lastFolderPath = filepath.Join(dir, "photosync-last-folder.txt")
 	return s, stub
 }
 
@@ -594,5 +594,43 @@ func TestRailLowStockWarning(t *testing.T) {
 	_, _, body = getPage(t, s, "/createalbum/")
 	if strings.Contains(body, "rail-stock-warning") {
 		t.Error("create-album page should not carry the badge")
+	}
+}
+
+// The remembered folder lives in preferences.json now. A leftover
+// cache/photosync-last-folder.txt is adopted into preferences on
+// first read and deleted; remembering a folder never writes the
+// text file again.
+func TestLastFolderInPreferencesWithLegacyAdoption(t *testing.T) {
+	root := gateRoot(t, []string{"2026-11-19 - Souvla"}, nil)
+	s, _ := newPhotosyncTestServer(t, "")
+	legacyPath := filepath.Join(filepath.Dir(s.prefsPath), legacyLastFolderName)
+	if err := os.WriteFile(legacyPath, []byte(root+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.lastFolder(); got != root {
+		t.Fatalf("lastFolder after adoption = %q, want %q", got, root)
+	}
+	if got := preferences.LastFolder(s.prefsPath); got != root {
+		t.Errorf("preferences lastFolder = %q, want adopted %q", got, root)
+	}
+	if _, err := os.Stat(legacyPath); !os.IsNotExist(err) {
+		t.Errorf("legacy last-folder file should be deleted after adoption, stat err = %v", err)
+	}
+
+	// Remembering writes preferences only — no text file reappears,
+	// and the theme sharing the file is preserved.
+	if err := preferences.SetTheme(s.prefsPath, preferences.ThemeLight); err != nil {
+		t.Fatal(err)
+	}
+	s.rememberFolder(root)
+	if _, err := os.Stat(legacyPath); !os.IsNotExist(err) {
+		t.Errorf("rememberFolder must not write the legacy text file, stat err = %v", err)
+	}
+	if got := preferences.Theme(s.prefsPath); got != preferences.ThemeLight {
+		t.Errorf("theme after rememberFolder = %q, want light preserved", got)
+	}
+	if got := s.lastFolder(); got != root {
+		t.Errorf("lastFolder = %q, want %q", got, root)
 	}
 }

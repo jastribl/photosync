@@ -29,13 +29,15 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jastribl/photosync/preferences"
 	"github.com/jastribl/photosync/sorting"
 )
 
-// DefaultLastFolderPath is where the photosync app remembers the
-// last-used root folder, relative to the working directory like the
-// other cache files.
-const DefaultLastFolderPath = "cache/photosync-last-folder.txt"
+// legacyLastFolderName is the old plain-text file the last-used
+// root folder used to be remembered in, beside preferences.json.
+// It is only read once, to adopt its value into preferences (see
+// lastFolder); nothing writes it anymore.
+const legacyLastFolderName = "photosync-last-folder.txt"
 
 // sortState is the sort step's state, guarded by its own mutex so a
 // sort (or a Picker wait) does not block naming or labelling.
@@ -400,36 +402,58 @@ func (s *Server) setRoot(root string) error {
 }
 
 // rememberFolder records the last-used root for the choice screen's
-// "open last folder" offer. Best-effort: a failure only loses the
-// convenience.
+// "open last folder" offer, as the lastFolder preference.
+// Best-effort: a failure only loses the convenience.
 func (s *Server) rememberFolder(root string) {
-	if s.lastFolderPath == "" {
+	if s.prefsPath == "" {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(s.lastFolderPath), 0777); err != nil {
-		log.Printf("last folder: cannot create %s: %v", filepath.Dir(s.lastFolderPath), err)
-		return
-	}
-	if err := os.WriteFile(s.lastFolderPath, []byte(root+"\n"), 0666); err != nil {
-		log.Printf("last folder: cannot save %s: %v", s.lastFolderPath, err)
+	if err := preferences.SetLastFolder(s.prefsPath, root); err != nil {
+		log.Printf("last folder: cannot save to %s: %v", s.prefsPath, err)
 	}
 }
 
 // lastFolder is the remembered root, or "" when there is none (or
 // it no longer exists).
 func (s *Server) lastFolder() string {
-	if s.lastFolderPath == "" {
+	if s.prefsPath == "" {
 		return ""
 	}
-	data, err := os.ReadFile(s.lastFolderPath)
-	if err != nil {
-		return ""
+	folder := preferences.LastFolder(s.prefsPath)
+	if folder == "" {
+		folder = s.adoptLegacyLastFolder()
 	}
-	root, err := validateRootPath(string(data))
+	root, err := validateRootPath(folder)
 	if err != nil {
 		return ""
 	}
 	return root
+}
+
+// adoptLegacyLastFolder is the one-time adoption of the old
+// cache/photosync-last-folder.txt: when preferences has no
+// lastFolder yet but the text file does, its value moves into
+// preferences and the text file is deleted, so the remembered
+// folder survives the move. Returns the adopted value, or "".
+func (s *Server) adoptLegacyLastFolder() string {
+	legacyPath := filepath.Join(filepath.Dir(s.prefsPath), legacyLastFolderName)
+	data, err := os.ReadFile(legacyPath)
+	if err != nil {
+		return ""
+	}
+	folder := strings.TrimSpace(string(data))
+	if folder == "" {
+		return ""
+	}
+	if err := preferences.SetLastFolder(s.prefsPath, folder); err != nil {
+		// Keep the text file: it is still the only copy.
+		log.Printf("last folder: cannot adopt %s into %s: %v", legacyPath, s.prefsPath, err)
+		return folder
+	}
+	if err := os.Remove(legacyPath); err != nil {
+		log.Printf("last folder: adopted %s but cannot delete it: %v", legacyPath, err)
+	}
+	return folder
 }
 
 func (s *Server) handleChooseIndex(w http.ResponseWriter, r *http.Request) {

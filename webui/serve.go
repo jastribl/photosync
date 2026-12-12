@@ -56,7 +56,7 @@ func ServeLabel(cfg suggest.Config, photosClient PhotosClient, port int) error {
 // (8765 suggestnames, 8766 findmissing, 8767 labelui) so it can run
 // alongside them. cfg.RootDir may be empty: the app then starts on
 // the folder-choice screen. The last-used folder is remembered in
-// cache/ and offered there. The side tools are hosted in the same
+// cache/preferences.json and offered there. The side tools are hosted in the same
 // server — the album diff tool (findmissing) under /findmissing/
 // as step 3 (never gated; its state survives step switches) and
 // the create-album tool under /createalbum/ as a side tool —
@@ -84,7 +84,6 @@ func ServePhotosync(cfg suggest.Config, photosClient *photos.Client, port int) e
 	create.SetRailRenderer(func() string { return s.stepNav("createalbum") })
 	s.mountTool("/createalbum", create.Handler())
 	s.sort = newSortState()
-	s.lastFolderPath = DefaultLastFolderPath
 	if root := s.currentRoot(); root != "" {
 		s.rememberFolder(root)
 	}

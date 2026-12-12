@@ -128,17 +128,16 @@ type Server struct {
 	// folder choice, step navigation, and a landing page that
 	// routes by whether anything is unsorted. The backup tools
 	// (suggestnames, labelui) leave it false and behave as before.
-	// sort is the sort step's state (sort.go); lastFolderPath is
-	// where the last-used root is remembered ("" disables it);
+	// sort is the sort step's state (sort.go); the last-used root
+	// is remembered as the lastFolder preference in prefsPath;
 	// chooseFolder opens the native folder dialog — indirected so
 	// tests can stub it (the real one is osascript, macOS only).
-	endToEnd       bool
-	sort           *sortState
-	lastFolderPath string
-	chooseFolder   func() (string, error)
+	endToEnd     bool
+	sort         *sortState
+	chooseFolder func() (string, error)
 
 	// prefsPath is the shared website-preferences file
-	// (cache/preferences.json — theme today, extensible). One
+	// (cache/preferences.json — theme and lastFolder today). One
 	// value for every tool and origin, not per-website browser
 	// storage. Tests point it at a temp file.
 	prefsPath string

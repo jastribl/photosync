@@ -149,3 +149,37 @@ func TestInjectTheme(t *testing.T) {
 		t.Fatalf("light theme not stamped: %s", got)
 	}
 }
+
+// Theme and lastFolder share the one preferences object: writing
+// either preserves the other.
+func TestThemeAndLastFolderPreserveEachOther(t *testing.T) {
+	path := tempPath(t)
+	if got := LastFolder(path); got != "" {
+		t.Fatalf("missing file: LastFolder = %q, want empty", got)
+	}
+	if err := SetLastFolder(path, "/photos/2026"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetTheme(path, ThemeLight); err != nil {
+		t.Fatal(err)
+	}
+	if got := LastFolder(path); got != "/photos/2026" {
+		t.Errorf("after SetTheme: LastFolder = %q, want /photos/2026 preserved", got)
+	}
+	if err := SetLastFolder(path, "/photos/2027"); err != nil {
+		t.Fatal(err)
+	}
+	if got := Theme(path); got != ThemeLight {
+		t.Errorf("after SetLastFolder: Theme = %q, want light preserved", got)
+	}
+	if got := LastFolder(path); got != "/photos/2027" {
+		t.Errorf("LastFolder = %q, want /photos/2027", got)
+	}
+	// Corrupt and non-string values read as no folder, not an error.
+	if err := os.WriteFile(path, []byte(`{"lastFolder":42}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := LastFolder(path); got != "" {
+		t.Errorf("non-string lastFolder: LastFolder = %q, want empty", got)
+	}
+}

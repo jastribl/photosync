@@ -5,9 +5,9 @@
 // website/origin the way browser localStorage would, and the file
 // is a general JSON object so future preferences slot in beside it.
 //
-// Today it holds one key:
+// Today it holds two keys:
 //
-//	{"theme": "dark"}
+//	{"theme": "dark", "lastFolder": "/path/to/photos"}
 //
 // Unknown keys are preserved untouched on every write, so a future
 // preference never loses an older one. A missing or corrupt file
@@ -111,6 +111,31 @@ func SetTheme(path, theme string) error {
 		return err
 	}
 	return Update(path, map[string]json.RawMessage{"theme": raw})
+}
+
+// LastFolder is the photosync app's remembered root folder, or ""
+// when none is stored — missing, corrupt, or a non-string value
+// all read as none, never an error.
+func LastFolder(path string) string {
+	prefs, err := Load(path)
+	if err != nil {
+		return ""
+	}
+	var folder string
+	if raw, ok := prefs["lastFolder"]; ok && json.Unmarshal(raw, &folder) == nil {
+		return folder
+	}
+	return ""
+}
+
+// SetLastFolder stores the remembered root folder, preserving any
+// other preferences (the theme included).
+func SetLastFolder(path, folder string) error {
+	raw, err := json.Marshal(folder)
+	if err != nil {
+		return err
+	}
+	return Update(path, map[string]json.RawMessage{"lastFolder": raw})
 }
 
 func write(path string, prefs map[string]json.RawMessage) error {
