@@ -392,10 +392,11 @@ func TestStateAllAlbums(t *testing.T) {
 func TestPageAndStandaloneRail(t *testing.T) {
 	s := newTestServer(t, &stubClient{})
 	for path, want := range map[string]string{
-		"/":          "Create album tool",
-		"/app.js":    "Open in Google Photos ↗",
-		"/style.css": ".slot-list",
-		"/theme.js":  "data-theme-toggle",
+		"/":           "Create album tool",
+		"/app.js":     "Open in Google Photos ↗",
+		"/style.css":  ".slot-list",
+		"/shared.css": ".saved-row",
+		"/theme.js":   "data-theme-toggle",
 	} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
@@ -409,7 +410,7 @@ func TestPageAndStandaloneRail(t *testing.T) {
 	s.Handler().ServeHTTP(rec, req)
 	body := rec.Body.String()
 	for _, want := range []string{
-		`src="app.js"`, `href="style.css"`, `src="theme.js"`,
+		`src="app.js"`, `href="shared.css"`, `href="style.css"`, `src="theme.js"`,
 		"http://127.0.0.1:8768/label",
 		`<span class="rail-diff current" aria-current="page">Create album tool</span>`,
 	} {

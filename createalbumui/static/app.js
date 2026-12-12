@@ -173,10 +173,10 @@ function renderResult(data) {
     parts.push(`<p class="result-ok">✓ Created ${data.created.map((c) => esc(c.title)).join(", ")}.</p>`);
   }
   for (const f of data.failed || []) {
-    parts.push(`<p class="hint error">Could not create ${esc(f.title)}: ${esc(f.error)}</p>`);
+    parts.push(`<p class="error-inline">Could not create ${esc(f.title)}: ${esc(f.error)}</p>`);
   }
   if (data.warning) {
-    parts.push(`<p class="hint error">${esc(data.warning)}</p>`);
+    parts.push(`<p class="error-inline">${esc(data.warning)}</p>`);
   }
   if (!parts.length) {
     parts.push(`<p class="result-ok">Nothing was missing.</p>`);
@@ -219,7 +219,7 @@ async function createNamed(event) {
   const title = input.value.trim();
   const result = $("named-result");
   if (!title) {
-    result.innerHTML = `<p class="hint error">Enter an album name first.</p>`;
+    result.innerHTML = `<p class="error-inline">Enter an album name first.</p>`;
     input.focus();
     return;
   }
@@ -248,15 +248,15 @@ async function createNamed(event) {
       if (data.state) state = data.state;
     }
     if (!data.ok) {
-      result.innerHTML = `<p class="hint error">${esc(data.error || "Could not create the album.")}</p>`;
+      result.innerHTML = `<p class="error-inline">${esc(data.error || "Could not create the album.")}</p>`;
     } else {
       input.value = "";
       const link = openAlbumLink(data.created);
-      const warning = data.warning ? `<p class="hint error">${esc(data.warning)}</p>` : "";
+      const warning = data.warning ? `<p class="error-inline">${esc(data.warning)}</p>` : "";
       result.innerHTML = `<p class="result-ok">✓ Created ${esc(data.created.title)}. ${link}</p>${warning}`;
     }
   } catch (err) {
-    result.innerHTML = `<p class="hint error">Could not reach the server: ${esc(err.message)}</p>`;
+    result.innerHTML = `<p class="error-inline">Could not reach the server: ${esc(err.message)}</p>`;
   } finally {
     creating = false;
     render();

@@ -623,33 +623,29 @@ func (s *Server) handleSortSavedDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "bad request"})
 		return
 	}
-	if s.label == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "saved selections are unavailable"})
+	if err := s.deleteSavedSelection(req.SavedID); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	s.label.mu.Lock()
-	defer s.label.mu.Unlock()
-	s.ensureLabelSavedLocked()
-	if s.label.savedCorrupt {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "the saved selections file is corrupt — fix or delete it before deleting, so nothing is overwritten"})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// handleSortSavedRename renames one saved selection — the pencil
+// control in the sort Load saved dialog, matching labelling/diff.
+func (s *Server) handleSortSavedRename(w http.ResponseWriter, r *http.Request) {
+	if !s.requireSort(w) {
 		return
 	}
-	index := -1
-	for i := range s.label.saved {
-		if s.label.saved[i].ID == req.SavedID {
-			index = i
-			break
-		}
+	var req struct {
+		SavedID string `json:"savedId"`
+		Name    string `json:"name"`
 	}
-	if index < 0 {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "that saved selection is gone"})
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "bad request"})
 		return
 	}
-	previous := s.label.saved
-	s.label.saved = append(append([]savedselections.Selection{}, previous[:index]...), previous[index+1:]...)
-	if err := savedselections.Write(s.label.savedPath, s.label.saved); err != nil {
-		s.label.saved = previous
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": fmt.Sprintf("could not delete the saved selection: %v", err)})
+	if err := s.renameSavedSelection(req.SavedID, req.Name); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -888,6 +884,7 @@ func (s *Server) sortRoutes() {
 	s.mux.HandleFunc("POST /api/sort/picker/load", s.handleSortPickLoad)
 	s.mux.HandleFunc("POST /api/sort/picker/clear", s.handleSortPickClear)
 	s.mux.HandleFunc("POST /api/sort/saved/delete", s.handleSortSavedDelete)
+	s.mux.HandleFunc("POST /api/sort/saved/rename", s.handleSortSavedRename)
 	s.mux.HandleFunc("GET /choose", s.handleChooseIndex)
 	s.mux.HandleFunc("GET /choose.js", s.handleChooseJS)
 	s.mux.HandleFunc("GET /api/root", s.handleRootState)

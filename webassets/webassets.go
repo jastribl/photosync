@@ -1,0 +1,30 @@
+// Package webassets holds the shared frontend components of the
+// photosync pages — one stylesheet (palette, buttons, saved
+// selection list/dialog, spinner) and the saved-selection JS
+// helpers — embedded here and served by every server (app steps,
+// mounted tools, standalone backups) so the pages stay visually
+// consistent instead of each carrying a drifting copy.
+package webassets
+
+import (
+	_ "embed"
+	"net/http"
+)
+
+//go:embed shared.css
+var SharedCSS []byte
+
+//go:embed saved.js
+var SavedJS []byte
+
+// ServeSharedCSS serves the shared stylesheet.
+func ServeSharedCSS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.Write(SharedCSS)
+}
+
+// ServeSavedJS serves the shared saved-selection helpers.
+func ServeSavedJS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Write(SavedJS)
+}

@@ -14,6 +14,11 @@ let saveConfirmation = "";
 let saveConfirmationTimer = null;
 let savedDialogError = "";
 let pendingSavedAction = null;
+let renamingSavedId = null; // saved pick being renamed in the dialog
+let renamingSavedDraft = null; // typed rename, kept across re-renders
+let loadingSavedName = ""; // saved pick loading right now (spinner line)
+let pickNextCheckAt = 0; // when the pick poll next checks (countdown)
+let pickCountdownTimer = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -101,7 +106,9 @@ function render() {
       <button type="button" data-action="refresh" ${busy ? "disabled" : ""}>↻ Refresh</button>
     </div>`;
     if (waiting) {
-      html += `<p class="pick-waiting">Waiting for the pick… <a href="${esc(state.pickerUri || "")}" target="_blank" rel="noopener">Open the Picker</a></p>`;
+      html += state.pickPhase === "fetching"
+        ? `<p class="pick-waiting"><span class="spinner" aria-hidden="true"></span>Your pick is ready — fetching…</p>`
+        : `<p class="pick-waiting"><span class="spinner" aria-hidden="true"></span>Waiting for the pick… <span data-pick-countdown></span> <a href="${esc(state.pickerUri || "")}" target="_blank" rel="noopener">Open the Picker ↗</a></p>`;
     }
     html += `<ul class="unsorted-list">` +
       unsorted.map((name) => `<li>${esc(name)}</li>`).join("") + `</ul>`;
@@ -113,8 +120,12 @@ function render() {
       <button type="button" data-action="refresh" ${busy ? "disabled" : ""}>↻ Refresh</button>
     </div>`;
   }
+  if (loadingSavedName) {
+    html += `<p class="pick-waiting"><span class="spinner" aria-hidden="true"></span>Loading saved pick “${esc(loadingSavedName)}”…</p>`;
+  }
   html += pickRowHTML(unsorted.length, waiting);
   main.innerHTML = html;
+  if (waiting && state.pickPhase === "waiting") showPickCountdown();
   renderSavedDialog();
 
   const last = $("sort-last");
@@ -147,32 +158,26 @@ function pickRowHTML(unsortedCount, waiting) {
   if (state.pickStale) {
     status += ` <span class="stale">(${state.pickStale === "expired" ? "saved session expired — loaded from the stored pick" : "could not re-list the saved session — loaded from the stored pick"})</span>`;
   }
-  const draft = saveNameDraft !== null ? saveNameDraft : (state.pickDefaultName || "");
+  const draft = saveNameDraft !== null ? saveNameDraft : "";
   return `<div class="pick-row">
     <p class="pick-status">${status}</p>
-    <div class="pick-actions">
+    <div class="save-row">
       ${unsortedCount > 0 ? `<button type="button" data-action="sort-current-pick" ${busy || waiting ? "disabled" : ""}>Sort loose with this pick</button>` : ""}
-      <input type="text" id="save-name" class="save-name" placeholder="Save as…" value="${esc(draft)}" aria-label="Save name for this pick" ${busy ? "disabled" : ""}>
+      <span>Save sort pick</span>
+      <input type="text" id="save-name" class="save-name" placeholder="${esc(state.pickDefaultName || "Save as…")}" value="${esc(draft)}" aria-label="Save name for this pick" ${busy ? "disabled" : ""}>
       <button type="button" data-action="save-pick" ${busy ? "disabled" : ""}>Save</button>${saveConfirmation ? `<span class="save-confirmation" role="status">✓ ${esc(saveConfirmation)}</span>` : ""}
       <button type="button" data-action="clear-pick" ${busy || waiting ? "disabled" : ""} title="Remove the pick">Clear</button>
     </div>
   </div>`;
 }
 
-// The Load saved dialog, mirroring the labelling page's: the
-// shared saved selections, filtered server-side to ad-hoc
-// (random) picks — album picks are not loadable in the sort step.
-// Choosing a row closes the dialog and loads (and sorts) right
-// away; the trash removes a stale save behind a confirmation.
-const ICON_TRASH = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>';
-
-function fmtSavedDate(iso) {
-  const d = new Date(iso);
-  if (isNaN(d)) return "";
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) +
-    ", " + d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-}
-
+// The Load saved dialog: the shared saved selections, filtered
+// server-side to ad-hoc (random) picks — album picks are not
+// loadable in the sort step. Rows come from the shared
+// PhotosyncSaved component (same markup/info as labelling; the
+// diff tool's inline list reuses the same pieces). Choosing a row
+// closes the dialog and loads (and sorts) right away; the pencil
+// renames in place; the trash removes behind a confirmation.
 function renderSavedDialog(force) {
   const dlg = $("saved-dialog");
   if (!dlg || (!force && !dlg.open)) return;
@@ -182,21 +187,15 @@ function renderSavedDialog(force) {
   const saved = (state && state.saved) || [];
   let html = "";
   if (state && state.savedCorrupt) {
-    html = `<p class="error-inline">The saved selections file is corrupt — the list is empty and saves are refused, so nothing is overwritten. Fix or delete <code>cache/saved-picker-sessions.json</code> to save again.</p>`;
+    html = window.PhotosyncSaved.corruptHTML;
   } else if (saved.length === 0) {
     html = `<p class="hint dialog-hint">No saved ad-hoc picks yet — Sort with Picker, then Save the pick to load it again later.</p>`;
   } else {
-    html = `<ul class="saved-list">`;
-    for (const sel of saved) {
-      html += `<li class="saved-row" title="${esc(sel.name)}">
-        <span class="saved-name">${esc(sel.name)}</span>
-        <span class="saved-kind">Random</span>
-        <span class="saved-meta">${sel.count} photo${sel.count === 1 ? "" : "s"} · ${esc(fmtSavedDate(sel.savedAt))}${sel.sessionExpired ? " · session expired" : ""}</span>
-        <button type="button" data-action="saved-load" data-saved="${esc(sel.id)}" data-name="${esc(sel.name)}">Load</button>
-        <button type="button" class="icon-only" data-action="saved-remove" data-saved="${esc(sel.id)}" data-name="${esc(sel.name)}" title="Remove" aria-label="Remove saved pick ${esc(sel.name)}">${ICON_TRASH}</button>
-      </li>`;
-    }
-    html += "</ul>";
+    html = `<ul class="saved-list">` + saved.map((sel) =>
+      window.PhotosyncSaved.rowHTML(sel, {
+        renaming: sel.id === renamingSavedId,
+        renameDraft: renamingSavedDraft === null ? undefined : renamingSavedDraft,
+      })).join("") + "</ul>";
   }
   $("saved-dialog-list").innerHTML = html;
 }
@@ -213,6 +212,8 @@ function openSavedDialog() {
 }
 
 function closeSavedDialog() {
+  renamingSavedId = null;
+  renamingSavedDraft = null;
   const dlg = $("saved-dialog");
   if (typeof dlg.close === "function" && dlg.open) {
     dlg.close();
@@ -268,7 +269,7 @@ async function savePick(name, decision) {
         type: "overwrite",
         name,
         title: "Saved pick already exists",
-        message: `A saved pick named "${existing.name || name}" already exists (${existing.count || 0} photos, saved ${fmtSavedDate(existing.savedAt)}). Overwrite it with this pick, or add a new saved pick?`,
+        message: `A saved pick named "${existing.name || name}" already exists (${existing.count || 0} photos, saved ${window.PhotosyncSaved.fmtDate(existing.savedAt)}). Overwrite it with this pick, or add a new saved pick?`,
       });
       return;
     }
@@ -293,6 +294,7 @@ async function savePick(name, decision) {
 // sorts the loose files with it, like a fresh pick completing.
 async function loadSavedPick(savedId, savedName) {
   closeSavedDialog();
+  loadingSavedName = savedName || "";
   busy = true;
   render();
   try {
@@ -307,6 +309,7 @@ async function loadSavedPick(savedId, savedName) {
   } catch (e) {
     showError("Could not reach the server: " + e.message);
   } finally {
+    loadingSavedName = "";
     busy = false;
     render();
   }
@@ -320,6 +323,19 @@ async function removeSaved(savedId) {
     return;
   }
   savedDialogError = "";
+  await loadState();
+}
+
+async function renameSaved(savedId, name) {
+  const data = await postJSON("/api/sort/saved/rename", { savedId, name });
+  if (!data.ok) {
+    savedDialogError = data.error || "Could not rename the saved pick.";
+    renderSavedDialog();
+    return;
+  }
+  savedDialogError = "";
+  renamingSavedId = null;
+  renamingSavedDraft = null;
   await loadState();
 }
 
@@ -486,9 +502,24 @@ async function sortWithPicker() {
   }
 }
 
+// The waiting line's countdown to the next poll check, matching
+// the album diff tool's: derived from the next check time so it
+// runs 3, 2, 1, 0 in step with the poll.
+function showPickCountdown() {
+  const el = document.querySelector("[data-pick-countdown]");
+  if (!el) return;
+  const left = Math.max(0, Math.ceil((pickNextCheckAt - Date.now()) / 1000));
+  el.textContent = `Next check in ${left}s…`;
+}
+
 function startPickPolling() {
   if (pickPoller !== null) return;
+  pickNextCheckAt = Date.now() + 3000;
+  showPickCountdown();
+  pickCountdownTimer = setInterval(showPickCountdown, 1000);
   pickPoller = setInterval(async () => {
+    pickNextCheckAt = Date.now() + 3000;
+    showPickCountdown();
     try {
       const res = await fetch("/api/sort/picker/status");
       const data = await res.json();
@@ -513,6 +544,10 @@ function stopPickPolling() {
     clearInterval(pickPoller);
     pickPoller = null;
   }
+  if (pickCountdownTimer !== null) {
+    clearInterval(pickCountdownTimer);
+    pickCountdownTimer = null;
+  }
 }
 
 document.addEventListener("click", (e) => {
@@ -531,12 +566,28 @@ document.addEventListener("click", (e) => {
   if (action === "open-saved-dialog") openSavedDialog();
   if (action === "close-saved-dialog") closeSavedDialog();
   if (action === "saved-load") loadSavedPick(btn.dataset.saved, btn.dataset.name);
+  if (action === "saved-rename") {
+    renamingSavedId = btn.dataset.saved;
+    renamingSavedDraft = btn.dataset.name || "";
+    renderSavedDialog();
+    const input = document.querySelector("#saved-dialog .rename-input");
+    if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+  }
+  if (action === "rename-save") {
+    const input = document.querySelector("#saved-dialog .rename-input");
+    renameSaved(btn.dataset.saved, input ? input.value : "");
+  }
+  if (action === "rename-cancel") {
+    renamingSavedId = null;
+    renamingSavedDraft = null;
+    renderSavedDialog();
+  }
   if (action === "saved-remove") {
     openSavedActionDialog({
       type: "delete",
       savedId: btn.dataset.saved,
-      title: "Remove saved pick",
-      message: `Remove the saved pick "${btn.dataset.name}"? This only removes the saved selection, not any photos.`,
+      title: "Delete saved pick?",
+      message: `Delete the saved pick "${btn.dataset.name}"? This cannot be undone.`,
     });
   }
   if (action === "saved-action-cancel") closeSavedActionDialog();
@@ -559,12 +610,23 @@ document.addEventListener("click", (e) => {
 
 document.addEventListener("input", (e) => {
   if (e.target.id === "save-name") saveNameDraft = e.target.value;
+  if (e.target.classList && e.target.classList.contains("rename-input")) renamingSavedDraft = e.target.value;
 });
 
 document.addEventListener("keydown", (e) => {
   if (e.target.id === "save-name" && e.key === "Enter") {
     e.preventDefault();
     savePick(e.target.value, "");
+  }
+  if (e.target.classList && e.target.classList.contains("rename-input")) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      renameSaved(renamingSavedId, e.target.value);
+    } else if (e.key === "Escape") {
+      renamingSavedId = null;
+      renamingSavedDraft = null;
+      renderSavedDialog();
+    }
   }
 });
 

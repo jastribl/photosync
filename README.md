@@ -156,7 +156,14 @@ The steps:
    **Load saved** to sort with an earlier pick instead of picking
    again — album picks are not offered here. Loading sorts the
    loose files right away, like a fresh pick completing; an expired
-   saved session loads from the stored items and says so. Only picture/video
+   saved session loads from the stored items and says so. The
+   Sort, Album diff, Label, and Create-album pages share one
+   stylesheet and saved-selection components (`webassets/`:
+   palette, buttons, save rows — labelled, with the default name
+   as the input placeholder — saved rows with badge/count/date/
+   expired label, dialogs, spinner), and every Picker wait shows
+   the same spinner + "Next check in Ns…" countdown + Open the
+   Picker ↗ fallback. Only picture/video
    files count as unsorted (`.jpg`, `.heic`, `.png`, `.mov`, …);
    `.DS_Store` and other files are ignored.
 2. **Name** (`/name`) — the suggestnames flow below, unchanged.
@@ -361,9 +368,11 @@ The flow, per album:
    closes the dialog right away and loads in the background (a
    spinner on that album's card), so another album can be loaded
    in parallel meanwhile; a failed load's message lands on the
-   card. Stale saves are removed with the trash control in that
-   dialog, after a confirmation; there is no saved section on the
-   page itself. **Refresh albums** sits right-aligned on the
+   card. Stale saves are renamed with the pencil control or
+   removed with the trash control in that dialog (delete asks for
+   confirmation first) — the same controls the sort step's dialog
+   and findmissing's saved list have; there is no saved section on
+   the page itself. **Refresh albums** sits right-aligned on the
    Albums heading line, and each album card (hidden albums too)
    has an **Open in Google Photos ↗** link right-aligned on its
    heading line, opening the album in a new tab.

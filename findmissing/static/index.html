@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Album diff tool</title>
 <script src="theme.js"></script>
+<link rel="stylesheet" href="shared.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -27,7 +28,7 @@
     <p id="album-stale" class="hint" hidden></p>
     <p id="album-picker" hidden><a id="album-link" href="#" target="_blank" rel="noopener">Open the Picker ↗</a></p>
     <div class="save-row" id="album-save-row" hidden>
-      <span>Save album selection</span>
+      <span>Save album pick</span>
       <input id="album-save-name" type="text" autocomplete="off" placeholder="Album · N photos">
       <button id="album-save" type="button">Save</button>
       <span id="album-save-confirmation" class="save-confirmation" role="status" hidden></span>
@@ -43,7 +44,7 @@
     <p id="pictures-stale" class="hint" hidden></p>
     <p id="pictures-picker" hidden><a id="pictures-link" href="#" target="_blank" rel="noopener">Open the Picker ↗</a></p>
     <div class="save-row" id="pictures-save-row" hidden>
-      <span>Save photo selection</span>
+      <span>Save pictures pick</span>
       <input id="pictures-save-name" type="text" autocomplete="off" placeholder="Pictures · N photos">
       <button id="pictures-save" type="button">Save</button>
       <span id="pictures-save-confirmation" class="save-confirmation" role="status" hidden></span>
@@ -52,10 +53,10 @@
 
   <section id="saved" class="card">
     <h2>Saved selections</h2>
-    <p id="saved-empty" class="status">No saved selections yet — pick something, then save it with a name.</p>
-    <p id="saved-corrupt" class="hint error" hidden>The saved selections file could not be read — it may be corrupt. Delete cache/saved-picker-sessions.json to start fresh.</p>
+    <p id="saved-empty" class="hint">No saved picks yet — pick the album or the pictures, then Save the pick to load it again later.</p>
+    <p id="saved-corrupt" class="error-inline" hidden>The saved selections file is corrupt — the list is empty and saves are refused, so nothing is overwritten. Fix or delete <code>cache/saved-picker-sessions.json</code> to save again.</p>
     <div id="saved-list"></div>
-    <span id="saved-error" class="hint error"></span>
+    <span id="saved-error" class="error-inline"></span>
   </section>
 
   <section id="results" class="card" hidden>
@@ -99,6 +100,7 @@
 </dialog>
 </div>
 </div>
+<script src="saved.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

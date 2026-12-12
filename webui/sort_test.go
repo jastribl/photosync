@@ -446,7 +446,7 @@ func TestFindmissingMountedInApp(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(body, `src="app.js"`) || !strings.Contains(body, `href="style.css"`) {
 		t.Errorf("GET /findmissing/ = %d, want the diff page with relative assets", status)
 	}
-	for _, path := range []string{"/findmissing/app.js", "/findmissing/style.css", "/findmissing/api/state"} {
+	for _, path := range []string{"/findmissing/app.js", "/findmissing/style.css", "/findmissing/shared.css", "/findmissing/saved.js", "/findmissing/api/state"} {
 		if status, _, _ := getPage(t, s, path); status != http.StatusOK {
 			t.Errorf("GET %s = %d, want 200", path, status)
 		}
@@ -504,7 +504,7 @@ func TestCreateAlbumMountedInApp(t *testing.T) {
 	if !strings.Contains(body, `<span class="rail-diff current" aria-current="page">Create album tool</span>`) {
 		t.Error("create page rail should mark the create album tool current")
 	}
-	for _, path := range []string{"/createalbum/app.js", "/createalbum/style.css", "/createalbum/api/state"} {
+	for _, path := range []string{"/createalbum/app.js", "/createalbum/style.css", "/createalbum/shared.css", "/createalbum/api/state"} {
 		if status, _, _ := getPage(t, s, path); status != http.StatusOK {
 			t.Errorf("GET %s = %d, want 200", path, status)
 		}
@@ -721,6 +721,15 @@ func TestSortPickSaveLoadAndClear(t *testing.T) {
 	_, body = postJSON(t, s, "/api/sort/picker/save", `{"name":"Nope"}`)
 	if body["ok"].(bool) {
 		t.Errorf("save after clear = %v, want refusal", body)
+	}
+
+	// Rename from the dialog (the pencil, matching labelling/diff).
+	if _, body := postJSON(t, s, "/api/sort/saved/rename", `{"savedId":"`+savedID+`","name":"Trip renamed"}`); !body["ok"].(bool) {
+		t.Fatalf("rename = %v, want ok", body)
+	}
+	_, body = getJSON(t, s, "/api/sort/state")
+	if saved := body["state"].(map[string]any)["saved"].([]any); len(saved) != 1 || saved[0].(map[string]any)["name"] != "Trip renamed" {
+		t.Errorf("state saved after rename = %v, want Trip renamed", saved)
 	}
 
 	// Delete removes it from the shared list; the album selection

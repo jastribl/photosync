@@ -35,6 +35,7 @@ import (
 	"github.com/jastribl/photosync/metadata"
 	"github.com/jastribl/photosync/preferences"
 	"github.com/jastribl/photosync/suggest"
+	"github.com/jastribl/photosync/webassets"
 )
 
 //go:embed static/index.html
@@ -472,6 +473,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /app.js", s.handleJS)
 	s.mux.HandleFunc("GET /style.css", s.handleCSS)
 	s.mux.HandleFunc("GET /theme.js", s.handleThemeJS)
+	s.mux.HandleFunc("GET /shared.css", webassets.ServeSharedCSS)
+	s.mux.HandleFunc("GET /saved.js", webassets.ServeSavedJS)
 	s.mux.HandleFunc("GET /api/preferences", s.handlePreferences)
 	s.mux.HandleFunc("POST /api/preferences", s.handlePreferences)
 	s.mux.HandleFunc("GET /api/state", s.handleState)

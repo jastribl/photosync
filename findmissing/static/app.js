@@ -158,9 +158,8 @@ function render() {
   }
 
   // Save rows are there whenever there is something to save, with a
-  // suggested name as the placeholder — a blank name saves under it.
-  // Save rows are there whenever there is something to save, with a
-  // suggested name as the placeholder — a blank name saves under it.
+  // suggested name as the placeholder — a blank name saves under it
+  // (the shared save-row pattern on every page).
   $('album-save-row').hidden = !state.albumDone;
   $('album-save-name').placeholder = `Album · ${state.albumCount} photo${state.albumCount === 1 ? '' : 's'}`;
   $('pictures-save-row').hidden = state.picturesCount === 0;
@@ -209,13 +208,9 @@ function setStaleNote(el, stale) {
     : 'Loaded from a saved selection — the Picker session could not be reached, so thumbnails may not show. The diff and Google Photos links still work.';
 }
 
-// formatSavedAt renders a saved time the way the list shows it:
-// "Dec 10, 6:30 PM".
-function formatSavedAt(iso) {
-  const d = new Date(iso);
-  if (isNaN(d)) return '';
-  return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-}
+// Saved-row info (kind badge, meta text, icons) comes from the
+// shared PhotosyncSaved component, so this list shows the same
+// information the same way as the sort/labelling dialogs.
 
 // savedLoading is the selection being loaded into each side right
 // now (its id, or null). A load re-lists the Picker session, which
@@ -238,11 +233,6 @@ let savedError = '';
 let renamingId = null;
 let renamingDraft = null;
 let pendingSavedAction = null; // overwrite prompt or delete confirmation awaiting a choice
-
-function savedKindLabel(kind) {
-  if (kind === 'album') return 'Album';
-  return 'Random';
-}
 
 function openSavedActionDialog(action) {
   pendingSavedAction = action;
@@ -273,10 +263,7 @@ function closeSavedActionDialog() {
 // it was saved, with Load as album, Load as pictures, Rename and
 // Remove for each. Names are user-typed, so they go in as text, never
 // HTML.
-// Small inline icons for the saved rows (static markup, no user
-// data): a pencil for rename, a trash can for remove.
-const ICON_PENCIL = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg>';
-const ICON_TRASH = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>';
+// Icons come from the shared PhotosyncSaved component.
 
 function renderSaved() {
   // Newest first, so the selection just saved is at the top — the
@@ -317,24 +304,23 @@ function renderSaved() {
       name.title = s.name;
       const renameBtn = document.createElement('button');
       renameBtn.type = 'button';
-      renameBtn.className = 'icon-btn';
+      renameBtn.className = 'icon-only';
       renameBtn.dataset.action = 'rename';
       renameBtn.dataset.id = s.id;
       renameBtn.title = 'Rename';
       renameBtn.setAttribute('aria-label', `Rename ${s.name}`);
-      renameBtn.innerHTML = ICON_PENCIL;
+      renameBtn.innerHTML = window.PhotosyncSaved.ICON_PENCIL;
       renameBtn.disabled = loadingAlbum || loadingPictures;
       const kind = document.createElement('span');
       kind.className = 'saved-kind';
-      kind.textContent = savedKindLabel(s.kind);
+      kind.textContent = window.PhotosyncSaved.kindLabel(s.kind);
       nameRow.append(name, kind, renameBtn);
       const sub = document.createElement('span');
-      sub.className = 'saved-sub hint';
-      let subText = `${s.count} photo${s.count === 1 ? '' : 's'} · saved ${formatSavedAt(s.savedAt)}`;
-      // An expired session still loads from the stored items, so the
-      // entry stays usable — but say so before it is picked.
-      if (s.sessionExpired) subText += ' · session expired';
-      sub.textContent = subText;
+      sub.className = 'saved-sub';
+      // Count, saved date, and the expired-session label — an
+      // expired session still loads from the stored items, so the
+      // entry stays usable, but say so before it is picked.
+      sub.textContent = window.PhotosyncSaved.metaText(s);
       meta.append(nameRow, sub);
     }
     const actions = document.createElement('div');
@@ -381,7 +367,7 @@ function renderSaved() {
       removeBtn.dataset.name = s.name;
       removeBtn.title = 'Remove';
       removeBtn.setAttribute('aria-label', `Remove ${s.name}`);
-      removeBtn.innerHTML = ICON_TRASH;
+      removeBtn.innerHTML = window.PhotosyncSaved.ICON_TRASH;
       removeBtn.disabled = loadingAlbum || loadingPictures;
       actions.appendChild(removeBtn);
     }
@@ -833,8 +819,8 @@ async function saveSelection(side, decision, nameOverride) {
         type: 'overwrite',
         side,
         name,
-        title: 'Saved selection already exists',
-        message: `A ${kindLabel} saved selection named "${existing.name || name}" already exists (${existing.count || 0} photos, saved ${formatSavedAt(existing.savedAt)}). Overwrite it with this selection, or add a new saved selection?`,
+        title: 'Saved pick already exists',
+        message: `A ${kindLabel} saved pick named "${existing.name || name}" already exists (${existing.count || 0} photos, saved ${window.PhotosyncSaved.fmtDate(existing.savedAt)}). Overwrite it with this pick, or add a new saved pick?`,
       });
       return;
     }
@@ -848,7 +834,7 @@ async function saveSelection(side, decision, nameOverride) {
   }
   savedError = '';
   input.value = '';
-  showSaveConfirmation(side, decision === 'overwrite' ? 'Saved! (overwrote the existing selection)' : 'Saved!');
+  showSaveConfirmation(side, decision === 'overwrite' ? 'Saved! (overwrote the existing pick)' : 'Saved!');
   loadState();
 }
 
@@ -1056,8 +1042,8 @@ $('saved-list').addEventListener('click', (e) => {
     openSavedActionDialog({
       type: 'delete',
       id: btn.dataset.id,
-      title: 'Delete saved selection?',
-      message: `Delete the saved selection "${btn.dataset.name || ''}"? This cannot be undone.`,
+      title: 'Delete saved pick?',
+      message: `Delete the saved pick "${btn.dataset.name || ''}"? This cannot be undone.`,
     });
   }
   else if (btn.dataset.action === 'rename') {
