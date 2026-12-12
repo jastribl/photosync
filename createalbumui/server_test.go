@@ -47,6 +47,7 @@ func (c *stubClient) CreateAlbum(title string) (*photos.Album, error) {
 		ID:              fmt.Sprintf("created-%d", len(c.created)+1),
 		Title:           title,
 		MediaItemsCount: "0",
+		ProductURL:      fmt.Sprintf("https://photos.google.com/album/created-%d", len(c.created)+1),
 	}
 	c.created = append(c.created, title)
 	c.albums = append(c.albums, album)
@@ -83,6 +84,21 @@ func doJSON(t *testing.T, s *Server, method, path string) map[string]any {
 	return body
 }
 
+func doJSONBody(t *testing.T, s *Server, path, body string) map[string]any {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST %s status = %d, body %s", path, rec.Code, rec.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("POST %s: bad JSON %v", path, err)
+	}
+	return out
+}
+
 func stateOf(t *testing.T, body map[string]any) map[string]any {
 	t.Helper()
 	state, ok := body["state"].(map[string]any)
@@ -92,11 +108,12 @@ func stateOf(t *testing.T, body map[string]any) map[string]any {
 	return state
 }
 
-// Slot computation: exact titles only, duplicates shown, counts
-// and hidden carried through, old Test names ignored.
+// Slot computation: exact titles only, duplicates shown, counts,
+// hidden and productUrl carried through (the page's Open in
+// Google Photos link), old Test names ignored.
 func TestComputeSlots(t *testing.T) {
 	entries := []albumcache.Album{
-		{ID: "a", Title: "NewScriptAlbum1", MediaItemsCount: "0", Hidden: true},
+		{ID: "a", Title: "NewScriptAlbum1", MediaItemsCount: "0", Hidden: true, ProductURL: "https://photos.google.com/album/stock-1"},
 		{ID: "b", Title: "NewScriptAlbum3", MediaItemsCount: "12"},
 		{ID: "c", Title: "NewScriptAlbum3", MediaItemsCount: "0", Hidden: true},
 		{ID: "d", Title: "NewScriptAlbumTest4", MediaItemsCount: "0", Hidden: true},
@@ -110,8 +127,9 @@ func TestComputeSlots(t *testing.T) {
 	if len(slots) != StockSize {
 		t.Fatalf("slots = %d, want %d", len(slots), StockSize)
 	}
-	if !slots[0].Present || len(slots[0].Albums) != 1 || !slots[0].Albums[0].Hidden {
-		t.Errorf("slot 1 = %+v, want present and hidden", slots[0])
+	if !slots[0].Present || len(slots[0].Albums) != 1 || !slots[0].Albums[0].Hidden ||
+		slots[0].Albums[0].ProductURL != "https://photos.google.com/album/stock-1" {
+		t.Errorf("slot 1 = %+v, want present, hidden, productUrl carried through", slots[0])
 	}
 	if slots[1].Present {
 		t.Errorf("slot 2 = %+v, want missing", slots[1])
@@ -243,6 +261,131 @@ func TestCreateMissingAbortsWhenRefreshFails(t *testing.T) {
 	}
 }
 
+// Named creation: empty/whitespace refused with no API call; a
+// non-stock name is created, refreshed into the cache, and stays
+// visible (not auto-hidden), with its productUrl for the
+// success link.
+func TestCreateNamed(t *testing.T) {
+	client := &stubClient{albums: []*photos.Album{
+		{ID: "trip", Title: "Japan 2027", MediaItemsCount: "300"},
+	}}
+	s := newTestServer(t, client)
+	for _, body := range []string{`{"title":""}`, `{"title":"   "}`} {
+		out := doJSONBody(t, s, "/api/create", body)
+		if out["ok"].(bool) {
+			t.Fatalf("empty name should refuse: %v", out)
+		}
+	}
+	if len(client.created) != 0 {
+		t.Fatalf("empty name made API calls: %v", client.created)
+	}
+	out := doJSONBody(t, s, "/api/create", `{"title":"  Whistler 2027  "}`)
+	if !out["ok"].(bool) {
+		t.Fatalf("named create not ok: %v", out)
+	}
+	created := out["created"].(map[string]any)
+	if created["title"] != "Whistler 2027" || created["productUrl"] == "" {
+		t.Errorf("created = %v, want trimmed title with productUrl", created)
+	}
+	found := false
+	for _, entry := range s.store.Albums() {
+		if entry.Title == "Whistler 2027" {
+			found = true
+			if entry.Hidden {
+				t.Errorf("named album auto-hidden; it is for immediate use")
+			}
+		}
+	}
+	if !found {
+		t.Errorf("named album not in refreshed cache: %+v", s.store.Albums())
+	}
+}
+
+// A named album with a stock title is stock creation: it fills
+// the slot and auto-hides like create-missing.
+func TestCreateNamedStockTitleAutoHides(t *testing.T) {
+	client := &stubClient{}
+	s := newTestServer(t, client)
+	out := doJSONBody(t, s, "/api/create", `{"title":"NewScriptAlbum3"}`)
+	if !out["ok"].(bool) {
+		t.Fatalf("stock named create not ok: %v", out)
+	}
+	state := stateOf(t, out)
+	if state["ready"].(float64) != 1 {
+		t.Errorf("ready = %v, want 1 after stock creation", state["ready"])
+	}
+	for _, entry := range s.store.Albums() {
+		if entry.Title == "NewScriptAlbum3" && !entry.Hidden {
+			t.Errorf("stock album not auto-hidden")
+		}
+	}
+}
+
+// Duplicate titles need confirmation: unconfirmed creates
+// nothing and flags duplicate; confirmed creates the second.
+func TestCreateNamedDuplicateNeedsConfirm(t *testing.T) {
+	client := &stubClient{albums: []*photos.Album{
+		{ID: "trip", Title: "Japan 2027", MediaItemsCount: "300"},
+	}}
+	s := newTestServer(t, client)
+	out := doJSONBody(t, s, "/api/create", `{"title":"Japan 2027"}`)
+	if out["ok"].(bool) || out["duplicate"] != true {
+		t.Fatalf("duplicate unconfirmed = %v, want ok=false duplicate=true", out)
+	}
+	if len(client.created) != 0 {
+		t.Fatalf("duplicate created without confirmation: %v", client.created)
+	}
+	out = doJSONBody(t, s, "/api/create", `{"title":"Japan 2027","confirmDuplicate":true}`)
+	if !out["ok"].(bool) || len(client.created) != 1 {
+		t.Fatalf("confirmed duplicate = %v created %v, want created", out, client.created)
+	}
+}
+
+// A failed named create reports the error and creates nothing.
+func TestCreateNamedFailure(t *testing.T) {
+	client := &stubClient{createErr: map[string]error{"Nope": errors.New("quota")}}
+	s := newTestServer(t, client)
+	out := doJSONBody(t, s, "/api/create", `{"title":"Nope"}`)
+	if out["ok"].(bool) || !strings.Contains(out["error"].(string), "quota") {
+		t.Fatalf("failed create = %v, want error with quota", out)
+	}
+}
+
+// The all-albums list carries every cached album in cache order
+// with counts, hidden, and productUrl for the row links.
+func TestStateAllAlbums(t *testing.T) {
+	client := &stubClient{albums: []*photos.Album{
+		{ID: "b", Title: "Beta", MediaItemsCount: "2", ProductURL: "https://photos.google.com/album/beta"},
+		{ID: "a", Title: "Alpha", MediaItemsCount: "0"},
+		{ID: "s1", Title: "NewScriptAlbum1", MediaItemsCount: "0"},
+	}}
+	s := newTestServer(t, client)
+	// Hide one through the store so the badge state travels.
+	doJSON(t, s, http.MethodGet, "/api/state")
+	if _, err := s.store.MarkHidden([]string{"s1"}); err != nil {
+		t.Fatal(err)
+	}
+	state := stateOf(t, doJSON(t, s, http.MethodGet, "/api/state"))
+	albums := state["albums"].([]any)
+	if len(albums) != 3 {
+		t.Fatalf("albums = %v, want 3", albums)
+	}
+	titles := []string{}
+	for _, raw := range albums {
+		titles = append(titles, raw.(map[string]any)["title"].(string))
+	}
+	if strings.Join(titles, ",") != "Beta,Alpha,NewScriptAlbum1" {
+		t.Errorf("album order = %v, want cache order preserved", titles)
+	}
+	first := albums[0].(map[string]any)
+	if first["mediaItemsCount"] != "2" || first["productUrl"] != "https://photos.google.com/album/beta" {
+		t.Errorf("first album = %v, want count + productUrl", first)
+	}
+	if albums[2].(map[string]any)["hidden"] != true {
+		t.Errorf("stock album = %v, want hidden true", albums[2])
+	}
+}
+
 // The page and assets serve with relative paths, and the
 // standalone rail links back to the app steps with this tool
 // current.
@@ -250,7 +393,7 @@ func TestPageAndStandaloneRail(t *testing.T) {
 	s := newTestServer(t, &stubClient{})
 	for path, want := range map[string]string{
 		"/":          "Create album tool",
-		"/app.js":    "create-missing",
+		"/app.js":    "Open in Google Photos ↗",
 		"/style.css": ".slot-list",
 		"/theme.js":  "data-theme-toggle",
 	} {

@@ -3,8 +3,10 @@
 // NewScriptAlbum6) so one is always ready to rename for use —
 // only app-created albums can be labelled, so the stock has to be
 // created by the app ahead of time. The page shows which of the
-// ten slots are present and which are missing, and one button
-// creates exactly the missing ones.
+// six slots are present and which are missing, one button
+// creates exactly the missing ones, a named album can be
+// created from the top of the page, and every cached album is
+// listed at the bottom.
 //
 // It shares the labelling page's album cache (cache/albums.json,
 // the albumcache package): the page loads instantly from the
@@ -153,6 +155,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/refresh", s.handleRefresh)
 	s.mux.HandleFunc("POST /api/create-missing", s.handleCreateMissing)
+	s.mux.HandleFunc("POST /api/create", s.handleCreateNamed)
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -190,28 +193,53 @@ func (s *Server) handleCSS(w http.ResponseWriter, r *http.Request) {
 	w.Write(styleCSS)
 }
 
-// stateJSON is the page's whole state: the ten slots, how many
-// are ready, and the cache's refreshing/warning status.
+// albumRow is one album in the page's all-albums list at the
+// bottom: every album in the shared cache, cache (API) order
+// preserved exactly, like labelling.
+type albumRow struct {
+	ID              string `json:"id"`
+	Title           string `json:"title"`
+	MediaItemsCount string `json:"mediaItemsCount"`
+	Hidden          bool   `json:"hidden"`
+	ProductURL      string `json:"productUrl,omitempty"`
+}
+
+// stateJSON is the page's whole state: the stock slots, how many
+// are ready, every cached album for the all-albums list, and the
+// cache's refreshing/warning status.
 type stateJSON struct {
-	Slots      []slot   `json:"slots"`
-	Ready      int      `json:"ready"`
-	Total      int      `json:"total"`
-	Missing    []string `json:"missing"`
-	Refreshing bool     `json:"refreshing,omitempty"`
-	Warning    string   `json:"warning,omitempty"`
+	Slots      []slot     `json:"slots"`
+	Ready      int        `json:"ready"`
+	Total      int        `json:"total"`
+	Missing    []string   `json:"missing"`
+	Albums     []albumRow `json:"albums"`
+	Refreshing bool       `json:"refreshing,omitempty"`
+	Warning    string     `json:"warning,omitempty"`
 }
 
 func (s *Server) state() stateJSON {
-	slots := computeSlots(s.store.Albums())
+	entries := s.store.Albums()
+	slots := computeSlots(entries)
 	missing := missingTitles(slots)
 	if missing == nil {
 		missing = []string{}
+	}
+	albums := make([]albumRow, 0, len(entries))
+	for _, entry := range entries {
+		albums = append(albums, albumRow{
+			ID:              entry.ID,
+			Title:           entry.Title,
+			MediaItemsCount: entry.MediaItemsCount,
+			Hidden:          entry.Hidden,
+			ProductURL:      entry.ProductURL,
+		})
 	}
 	return stateJSON{
 		Slots:      slots,
 		Ready:      readyCount(slots),
 		Total:      StockSize,
 		Missing:    missing,
+		Albums:     albums,
 		Refreshing: s.store.Refreshing(),
 		Warning:    s.store.Warning(),
 	}
@@ -252,6 +280,10 @@ type createResult struct {
 	Title string `json:"title"`
 	ID    string `json:"id,omitempty"`
 	Error string `json:"error,omitempty"`
+	// ProductURL is the new album's Google Photos page, for the
+	// success message's Open in Google Photos link; the page
+	// falls back to /lr/album/<id> when it is empty.
+	ProductURL string `json:"productUrl,omitempty"`
 }
 
 // handleCreateMissing creates exactly the missing stock albums,
@@ -320,6 +352,109 @@ func (s *Server) handleCreateMissing(w http.ResponseWriter, r *http.Request) {
 		"ok":      true,
 		"created": created,
 		"failed":  failed,
+		"warning": strings.Join(warnings, " "),
+		"state":   s.state(),
+	})
+}
+
+// handleCreateNamed creates one album with a specific name from
+// the top of the page. The name is trimmed; empty is refused
+// with no API call. The list is refreshed synchronously first
+// (like create-missing) so the duplicate-title check runs
+// against the current list: Google allows duplicate titles, but
+// they confuse the labelling list, so an exact-title match
+// needs confirmDuplicate set (the page asks first) before
+// another is created. After creating, the cache refreshes from
+// the API right away. A specifically-named album is for
+// immediate use and is NOT auto-hidden — except a stock title
+// (NewScriptAlbum1–6), which is stock creation and auto-hides
+// for consistency with create-missing.
+func (s *Server) handleCreateNamed(w http.ResponseWriter, r *http.Request) {
+	if s.client == nil {
+		writeJSON(w, map[string]any{"ok": false, "error": "no Photos client"})
+		return
+	}
+	var req struct {
+		Title            string `json:"title"`
+		ConfirmDuplicate bool   `json:"confirmDuplicate"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, map[string]any{"ok": false, "error": "could not read the album name"})
+		return
+	}
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		writeJSON(w, map[string]any{"ok": false, "error": "Enter an album name first."})
+		return
+	}
+	if !s.createMu.TryLock() {
+		writeJSON(w, map[string]any{"ok": false, "error": "already creating albums — wait for that to finish"})
+		return
+	}
+	defer s.createMu.Unlock()
+	if !s.ensureState(w) {
+		return
+	}
+	if err := s.store.RefreshSync(); err != nil {
+		writeJSON(w, map[string]any{
+			"ok":    false,
+			"error": fmt.Sprintf("could not refresh the album list before creating, so nothing was created: %v", err),
+			"state": s.state(),
+		})
+		return
+	}
+	if !req.ConfirmDuplicate {
+		for _, entry := range s.store.Albums() {
+			if entry.Title == title {
+				writeJSON(w, map[string]any{
+					"ok":        false,
+					"duplicate": true,
+					"error":     fmt.Sprintf("An album named %q already exists.", title),
+					"state":     s.state(),
+				})
+				return
+			}
+		}
+	}
+	album, err := s.client.CreateAlbum(title)
+	if err != nil {
+		log.Printf("create album %q: %v", title, err)
+		writeJSON(w, map[string]any{
+			"ok":    false,
+			"error": fmt.Sprintf("Could not create %q: %v", title, err),
+			"state": s.state(),
+		})
+		return
+	}
+	created := createResult{Title: title, ID: album.ID, ProductURL: album.ProductURL}
+	var warnings []string
+	if err := s.store.RefreshSync(); err != nil {
+		warning := fmt.Sprintf("Created %q but could not refresh the album list (%v) — press Refresh to see it here.", title, err)
+		if isStockTitle(title) {
+			warning += " It was not auto-hidden; hide it on the Label step if it shows there."
+		}
+		warnings = append(warnings, warning)
+	} else {
+		// Prefer the refreshed cache entry's productUrl for the
+		// success link; the create response may not carry one.
+		for _, entry := range s.store.Albums() {
+			if entry.ID == album.ID && entry.ProductURL != "" {
+				created.ProductURL = entry.ProductURL
+			}
+		}
+		if isStockTitle(title) {
+			if notHidden, err := s.store.MarkHidden([]string{album.ID}); err != nil {
+				warnings = append(warnings, fmt.Sprintf(
+					"Created %q but could not auto-hide it (%v) — hide it on the Label step if it shows there.", title, err))
+			} else if len(notHidden) > 0 {
+				warnings = append(warnings, fmt.Sprintf(
+					"Created %q but it did not appear in the refreshed list yet, so it was not auto-hidden — press Refresh, and hide it on the Label step if it shows there.", title))
+			}
+		}
+	}
+	writeJSON(w, map[string]any{
+		"ok":      true,
+		"created": created,
 		"warning": strings.Join(warnings, " "),
 		"state":   s.state(),
 	})

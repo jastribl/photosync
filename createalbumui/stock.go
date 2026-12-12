@@ -29,6 +29,19 @@ func StockTitle(n int) string {
 	return fmt.Sprintf("NewScriptAlbum%d", n)
 }
 
+// isStockTitle reports whether title is a stock slot title
+// (NewScriptAlbum1–6). A named album created with a stock title
+// is stock creation, so it auto-hides like create-missing does;
+// any other named album is for immediate use and stays visible.
+func isStockTitle(title string) bool {
+	for n := 1; n <= StockSize; n++ {
+		if title == StockTitle(n) {
+			return true
+		}
+	}
+	return false
+}
+
 // slotAlbum is one album holding a stock title. Normally one per
 // slot; duplicates (the title created twice by hand) are all
 // shown rather than hidden, so the extra can be dealt with.
@@ -36,6 +49,11 @@ type slotAlbum struct {
 	ID              string `json:"id"`
 	MediaItemsCount string `json:"mediaItemsCount"`
 	Hidden          bool   `json:"hidden"`
+	// ProductURL is the album's Google Photos page from the album
+	// cache, for the row's "Open in Google Photos" link; empty
+	// until a refresh fills it in, when the page falls back to
+	// https://photos.google.com/lr/album/<id> (same as labelling).
+	ProductURL string `json:"productUrl,omitempty"`
 }
 
 // slot is one stock slot as the page shows it.
@@ -56,6 +74,7 @@ func computeSlots(entries []albumcache.Album) []slot {
 			ID:              entry.ID,
 			MediaItemsCount: entry.MediaItemsCount,
 			Hidden:          entry.Hidden,
+			ProductURL:      entry.ProductURL,
 		})
 	}
 	slots := make([]slot, 0, StockSize)

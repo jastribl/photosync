@@ -14,11 +14,21 @@
 <header>
   <div>
     <h1>Create album tool</h1>
-    <p>Keep 10 empty albums ready to rename</p>
+    <p>Keep 6 empty albums ready to rename</p>
   </div>
   <button id="refresh" type="button">↻ Refresh</button>
 </header>
 <main>
+  <section class="card">
+    <h2>Create a named album</h2>
+    <form id="create-named-form" class="named-create">
+      <input id="named-title" type="text" placeholder="Album name" autocomplete="off" aria-label="Album name">
+      <button id="create-named" class="primary" type="submit">Create album</button>
+      <span id="creating-named" class="status" hidden><span class="spinner" aria-hidden="true"></span>Creating…</span>
+    </form>
+    <div id="named-result" aria-live="polite"></div>
+    <p class="hint">A named album is ready to use right away — it is not hidden on the Label step (a stock name, NewScriptAlbum1–6, is hidden like stock).</p>
+  </section>
   <section class="card">
     <div class="stock-heading">
       <h2 id="summary">Loading albums…</h2>
@@ -34,6 +44,11 @@
     </div>
     <div id="result" aria-live="polite"></div>
     <p class="hint">Stock albums are hidden on the Label step until you rename one in Google Photos — renaming unhides it. New albums created here are hidden automatically.</p>
+  </section>
+  <section class="card">
+    <h2 id="all-albums-heading">All albums</h2>
+    <p id="all-albums-empty" class="hint">Loading albums…</p>
+    <ul id="all-albums" class="slot-list"></ul>
   </section>
 </main>
 </div>

@@ -1,6 +1,6 @@
-// Create album tool: shows the ten stock slots
-// (NewScriptAlbum1–6), which are present and which are missing,
-// and creates exactly the missing ones. State comes from the
+// Create album tool: creates a named album, shows the six stock
+// slots (NewScriptAlbum1–6) present or missing and creates
+// exactly the missing ones, and lists every cached album. State comes from the
 // shared album cache (served immediately, refreshed from the API
 // in the background — the page polls while a refresh is in
 // flight, like the labelling page). Relative paths throughout, so
@@ -32,12 +32,24 @@ function showError(message) {
   el.hidden = !message;
 }
 
+// The album's Google Photos page: the API's productUrl from the
+// album cache when a refresh has filled it in, else the /lr/album/
+// form, which redirects to the canonical page. Same as labelling.
+function albumPhotosURL(a) {
+  return a.productUrl || `https://photos.google.com/lr/album/${encodeURIComponent(a.id)}`;
+}
+
+function openAlbumLink(a) {
+  return `<a class="album-open-link" href="${esc(albumPhotosURL(a))}" target="_blank" rel="noopener">Open in Google Photos ↗</a>`;
+}
+
 // One slot row: the stock title, then present (with each holding
-// album's photo count, duplicates included) or missing. A present
-// album with photos is called out — stock is supposed to be
-// empty, so photos mean it was used without being renamed. The
-// hidden badge says whether labelling is keeping it out of the
-// list.
+// album's photo count, duplicates included, and a right-aligned
+// link to open it in Google Photos) or missing (no link — there
+// is no album to open). A present album with photos is called
+// out — stock is supposed to be empty, so photos mean it was
+// used without being renamed. The hidden badge says whether
+// labelling is keeping it out of the list.
 function slotRow(slot) {
   if (!slot.present) {
     return `<li class="slot missing">
@@ -53,15 +65,28 @@ function slotRow(slot) {
     const hidden = a.hidden
       ? `<span class="badge">hidden</span>`
       : `<span class="badge badge-shown">shown in labelling</span>`;
-    return `<span class="slot-album ${count > 0 ? "not-empty" : ""}">${esc(countText)} ${hidden}</span>`;
+    return `<span class="slot-album ${count > 0 ? "not-empty" : ""}">${esc(countText)} ${hidden} ${openAlbumLink(a)}</span>`;
   }).join("");
   const duplicate = (slot.albums || []).length > 1
     ? `<span class="slot-state duplicate-state">Duplicate — ${slot.albums.length} albums with this title</span>`
     : "";
   return `<li class="slot present">
     <span class="slot-title">${esc(slot.title)}</span>
-    <span class="slot-albums">${albums}</span>
     ${duplicate}
+    <span class="slot-albums">${albums}</span>
+  </li>`;
+}
+
+// One row of the all-albums list: title, photo count, hidden
+// badge when hidden, and the right-aligned Google Photos link.
+// Cache (API) order is preserved, like labelling.
+function albumRow(a) {
+  const count = Number(a.mediaItemsCount || 0);
+  const countText = count === 0 ? "empty" : `${count} photo${count === 1 ? "" : "s"}`;
+  const hidden = a.hidden ? `<span class="badge">hidden</span>` : "";
+  return `<li class="slot">
+    <span class="album-title">${esc(a.title)}</span>
+    <span class="album-meta"><span class="slot-album">${esc(countText)} ${hidden}</span> ${openAlbumLink(a)}</span>
   </li>`;
 }
 
@@ -70,10 +95,21 @@ function render() {
   $("summary").textContent = `${state.ready} of ${state.total} ready`;
   $("refreshing").hidden = !state.refreshing;
   $("refresh").disabled = !!state.refreshing || creating;
+  $("create-named").disabled = creating;
+  $("named-title").disabled = creating;
+  $("creating-named").hidden = !creating;
   const warning = $("warning");
   warning.textContent = state.warning || "";
   warning.hidden = !state.warning;
   $("slots").innerHTML = (state.slots || []).map(slotRow).join("");
+  const albums = state.albums || [];
+  $("all-albums-heading").textContent = `All albums (${albums.length})`;
+  $("all-albums").innerHTML = albums.map(albumRow).join("");
+  const empty = $("all-albums-empty");
+  empty.hidden = albums.length !== 0;
+  empty.textContent = state.refreshing
+    ? "Loading albums…"
+    : "No albums in the cache yet — press Refresh.";
   const missing = state.missing || [];
   const button = $("create-missing");
   button.hidden = missing.length === 0;
@@ -170,6 +206,68 @@ async function createMissing() {
   }
 }
 
+// Create one album with a specific name. Empty is refused
+// inline with no API call. A duplicate title comes back flagged
+// from the server (nothing created yet) and is confirmed here
+// before resending — cancel makes no second call. Success
+// clears the input and links to the new album; failure keeps
+// the input so the name is not lost.
+async function createNamed(event) {
+  event.preventDefault();
+  if (creating) return;
+  const input = $("named-title");
+  const title = input.value.trim();
+  const result = $("named-result");
+  if (!title) {
+    result.innerHTML = `<p class="hint error">Enter an album name first.</p>`;
+    input.focus();
+    return;
+  }
+  creating = true;
+  showError("");
+  render();
+  try {
+    let data = await fetchJSON("api/create", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }),
+    });
+    if (data.state) state = data.state;
+    if (!data.ok && data.duplicate) {
+      const again = window.confirm(
+        `An album named "${title}" already exists. Create another with the same name?`);
+      if (!again) {
+        result.innerHTML = `<p class="hint">Not created — an album named ${esc(title)} already exists.</p>`;
+        return;
+      }
+      data = await fetchJSON("api/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, confirmDuplicate: true }),
+      });
+      if (data.state) state = data.state;
+    }
+    if (!data.ok) {
+      result.innerHTML = `<p class="hint error">${esc(data.error || "Could not create the album.")}</p>`;
+    } else {
+      input.value = "";
+      const link = openAlbumLink(data.created);
+      const warning = data.warning ? `<p class="hint error">${esc(data.warning)}</p>` : "";
+      result.innerHTML = `<p class="result-ok">✓ Created ${esc(data.created.title)}. ${link}</p>${warning}`;
+    }
+  } catch (err) {
+    result.innerHTML = `<p class="hint error">Could not reach the server: ${esc(err.message)}</p>`;
+  } finally {
+    creating = false;
+    render();
+    schedulePoll();
+  }
+}
+
 $("refresh").addEventListener("click", refresh);
 $("create-missing").addEventListener("click", createMissing);
-loadState();
+$("create-named-form").addEventListener("submit", createNamed);
+// Load instantly from the cache, then refresh from the API in
+// the background on every page load; the poll picks the
+// refreshed list (stock slots and all albums) up when it lands.
+loadState().then(() => { if (state) refresh(); });

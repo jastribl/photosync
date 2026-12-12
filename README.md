@@ -458,8 +458,8 @@ interval between Library calls) is still parked.
 ## Create album stock
 Only albums created by this app can be labelled, so empty albums
 are pre-created as stock and renamed when needed. The
-create-album tool maintains a stock of ten — `NewScriptAlbum1`
-through `NewScriptAlbum10`:
+create-album tool maintains a stock of six — `NewScriptAlbum1`
+through `NewScriptAlbum6`:
 
 ```
 ./bin/createalbumui
@@ -469,11 +469,18 @@ through `NewScriptAlbum10`:
 at `/createalbum/`; standalone it serves at http://127.0.0.1:8769,
 `--port` to change it). The page shows all six slots — present
 (with each album's photo count, so a stock album that was used
-without being renamed stands out, and duplicates are shown rather
-than hidden) or missing — with an "N of 6 ready" summary. It
+without being renamed stands out, duplicates shown rather than
+hidden, and an **Open in Google Photos ↗** link per album) or
+missing — with an "N of 6 ready" summary. It
 loads instantly from the shared album cache
 (`cache/albums.json`, the same one labelling uses) and refreshes
-from the API in the background; **Refresh** forces a refresh.
+from the API in the background on page load; **Refresh** forces
+a refresh. At the top, **Create album** makes one album with a
+specific name — ready to use immediately, so it is not hidden
+(a stock name is hidden like stock; an exact duplicate title
+asks for confirmation first). At the bottom, **All albums (N)**
+lists every cached album in cache order with its photo count,
+hidden badge, and Open in Google Photos link.
 When slots are missing, **Create missing albums (N)** creates
 exactly those, refreshes the cache and page from the API right
 away, and auto-hides the new albums so they stay out of labelling
