@@ -1,0 +1,89 @@
+package createalbumui
+
+import (
+	"fmt"
+
+	"github.com/jastribl/photosync/albumcache"
+)
+
+// The stock: StockSize pre-created empty albums titled
+// NewScriptAlbum1 … NewScriptAlbum10, kept ready so one can be
+// renamed for use whenever a new album is needed (only app-created
+// albums can be labelled, and renaming a hidden stock album
+// unhides it — the albumcache ID+title rule). Justin takes one at
+// random, so any slot in the middle can be missing; this tool
+// shows which slots are present and creates exactly the missing
+// ones. The old NewScriptAlbumTest* names are not stock anymore
+// and are ignored here.
+const StockSize = 10
+
+// StockTitle is the title of stock slot n (1-based).
+func StockTitle(n int) string {
+	return fmt.Sprintf("NewScriptAlbum%d", n)
+}
+
+// slotAlbum is one album holding a stock title. Normally one per
+// slot; duplicates (the title created twice by hand) are all
+// shown rather than hidden, so the extra can be dealt with.
+type slotAlbum struct {
+	ID              string `json:"id"`
+	MediaItemsCount string `json:"mediaItemsCount"`
+	Hidden          bool   `json:"hidden"`
+}
+
+// slot is one stock slot as the page shows it.
+type slot struct {
+	Number  int         `json:"number"`
+	Title   string      `json:"title"`
+	Present bool        `json:"present"`
+	Albums  []slotAlbum `json:"albums,omitempty"`
+}
+
+// computeSlots matches the cached album list against the stock
+// titles. A slot is present when at least one album carries its
+// exact title; albums keep cache (API) order within a slot.
+func computeSlots(entries []albumcache.Album) []slot {
+	byTitle := map[string][]slotAlbum{}
+	for _, entry := range entries {
+		byTitle[entry.Title] = append(byTitle[entry.Title], slotAlbum{
+			ID:              entry.ID,
+			MediaItemsCount: entry.MediaItemsCount,
+			Hidden:          entry.Hidden,
+		})
+	}
+	slots := make([]slot, 0, StockSize)
+	for n := 1; n <= StockSize; n++ {
+		title := StockTitle(n)
+		albums := byTitle[title]
+		slots = append(slots, slot{
+			Number:  n,
+			Title:   title,
+			Present: len(albums) > 0,
+			Albums:  albums,
+		})
+	}
+	return slots
+}
+
+// missingTitles is the stock titles with no album, in slot order:
+// exactly what Create missing creates.
+func missingTitles(slots []slot) []string {
+	var missing []string
+	for _, s := range slots {
+		if !s.Present {
+			missing = append(missing, s.Title)
+		}
+	}
+	return missing
+}
+
+// readyCount is how many slots hold at least one album.
+func readyCount(slots []slot) int {
+	ready := 0
+	for _, s := range slots {
+		if s.Present {
+			ready++
+		}
+	}
+	return ready
+}

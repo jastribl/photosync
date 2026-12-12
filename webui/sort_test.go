@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jastribl/photosync/albumcache"
+	"github.com/jastribl/photosync/createalbumui"
 	"github.com/jastribl/photosync/findmissing"
 	"github.com/jastribl/photosync/photos"
 	"github.com/jastribl/photosync/suggest"
@@ -39,7 +40,12 @@ func newPhotosyncTestServer(t *testing.T, root string) (*Server, *stubPhotosClie
 	s.prefsPath = filepath.Join(dir, "preferences.json")
 	diff := findmissing.NewServer(nil)
 	diff.SetPreferencesPath(s.prefsPath)
-	s.mountFindmissing(diff.Handler())
+	diff.SetRailRenderer(func() string { return s.stepNav("diff") })
+	s.mountTool("/findmissing", diff.Handler())
+	create := createalbumui.NewServer(stub, s.label.store)
+	create.SetPreferencesPath(s.prefsPath)
+	create.SetRailRenderer(func() string { return s.stepNav("createalbum") })
+	s.mountTool("/createalbum", create.Handler())
 	s.sort = newSortState()
 	s.lastFolderPath = filepath.Join(dir, "photosync-last-folder.txt")
 	return s, stub
@@ -381,11 +387,14 @@ func TestStepNavOnPages(t *testing.T) {
 		}
 	}
 
-	// The rail links the album diff tool in a new tab — not a
-	// step, so no number and no aria-current.
+	// The rail links the side tools in new tabs — not steps, so
+	// no numbers and no aria-current.
 	_, _, body = getPage(t, s, "/label")
 	if !strings.Contains(body, `<a class="rail-diff" href="/findmissing/" target="_blank"`) {
 		t.Error("rail should link the album diff tool in a new tab")
+	}
+	if !strings.Contains(body, `<a class="rail-diff" href="/createalbum/" target="_blank"`) {
+		t.Error("rail should link the create album tool in a new tab")
 	}
 
 	// The backup tools keep their old chrome: no sort step, naming
@@ -430,5 +439,71 @@ func TestFindmissingMountedInApp(t *testing.T) {
 	// The naming API still owns /api/state at the top level.
 	if status, _, _ := getPage(t, s, "/api/state"); status != http.StatusOK {
 		t.Errorf("GET /api/state = %d, want 200 (naming)", status)
+	}
+}
+
+// The create-album tool is hosted in the app under /createalbum/:
+// page, assets, and API serve under the subpath, the bare path
+// redirects, it works before a folder is chosen, and creating the
+// missing stock albums auto-hides them in the shared album cache
+// so the labelling step lists them as hidden.
+func TestCreateAlbumMountedInApp(t *testing.T) {
+	s, stub := newPhotosyncTestServer(t, "")
+	stub.setAlbums([]*photos.Album{
+		{ID: "album-1", Title: "Trip A"},
+		{ID: "stock-2", Title: "NewScriptAlbum2", MediaItemsCount: "0"},
+	})
+
+	status, location, _ := getPage(t, s, "/createalbum")
+	if status != http.StatusFound || location != "/createalbum/" {
+		t.Errorf("GET /createalbum = %d -> %q, want redirect to /createalbum/", status, location)
+	}
+	status, _, body := getPage(t, s, "/createalbum/")
+	if status != http.StatusOK || !strings.Contains(body, `src="app.js"`) || !strings.Contains(body, `href="style.css"`) {
+		t.Errorf("GET /createalbum/ = %d, want the create page with relative assets", status)
+	}
+	if !strings.Contains(body, `<span class="rail-diff current" aria-current="page">Create album tool</span>`) {
+		t.Error("create page rail should mark the create album tool current")
+	}
+	for _, path := range []string{"/createalbum/app.js", "/createalbum/style.css", "/createalbum/api/state"} {
+		if status, _, _ := getPage(t, s, path); status != http.StatusOK {
+			t.Errorf("GET %s = %d, want 200", path, status)
+		}
+	}
+
+	// One slot present, nine missing; creating makes exactly those
+	// nine and hides them (plus only them) in the shared cache.
+	_, stateBody := getJSON(t, s, "/createalbum/api/state")
+	state := stateBody["state"].(map[string]any)
+	if state["ready"].(float64) != 1 || len(state["missing"].([]any)) != 9 {
+		t.Fatalf("stock state = ready %v missing %v, want 1 ready, 9 missing", state["ready"], state["missing"])
+	}
+	_, created := postJSON(t, s, "/createalbum/api/create-missing", "{}")
+	if !created["ok"].(bool) || len(created["created"].([]any)) != 9 || len(created["failed"].([]any)) != 0 {
+		t.Fatalf("create missing = %v, want 9 created, none failed", created)
+	}
+	state = created["state"].(map[string]any)
+	if state["ready"].(float64) != 10 || len(state["missing"].([]any)) != 0 {
+		t.Fatalf("stock after create = ready %v missing %v, want 10 ready", state["ready"], state["missing"])
+	}
+	if len(stub.createdAlbums) != 9 {
+		t.Errorf("stub created %v, want 9 albums", stub.createdAlbums)
+	}
+	for _, title := range stub.createdAlbums {
+		if title == "NewScriptAlbum2" {
+			t.Error("the present slot must not be recreated")
+		}
+	}
+	// Labelling sees the new stock albums as hidden; the
+	// pre-existing stock album and the trip album stay shown
+	// (auto-hide touches only what the tool just created).
+	labelState := waitAlbumsRefreshed(t, s)
+	hidden := hiddenAlbumsFromState(t, s)
+	if len(hidden) != 9 {
+		t.Fatalf("hidden albums in labelling = %v, want the 9 created stock albums", hidden)
+	}
+	visible := labelState["albums"].([]any)
+	if len(visible) != 2 {
+		t.Fatalf("visible albums in labelling = %v, want Trip A and NewScriptAlbum2", visible)
 	}
 }

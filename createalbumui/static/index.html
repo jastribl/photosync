@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Create album tool</title>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app-layout">
+<!--STEP_NAV-->
+<div class="app-main">
+<header>
+  <div>
+    <h1>Create album tool</h1>
+    <p>Keep 10 empty albums ready to rename</p>
+  </div>
+  <button id="refresh" type="button">↻ Refresh</button>
+</header>
+<main>
+  <section class="card">
+    <div class="stock-heading">
+      <h2 id="summary">Loading albums…</h2>
+      <span id="refreshing" class="status" hidden><span class="spinner" aria-hidden="true"></span>Refreshing the album list…</span>
+    </div>
+    <p id="warning" class="hint error" hidden></p>
+    <p id="error" class="hint error" hidden></p>
+    <ul id="slots" class="slot-list"></ul>
+    <div class="actions">
+      <button id="create-missing" class="primary" type="button" hidden></button>
+      <span id="all-ready" class="all-ready" hidden>All 10 ready</span>
+      <span id="creating" class="status" hidden><span class="spinner" aria-hidden="true"></span>Creating albums…</span>
+    </div>
+    <div id="result" aria-live="polite"></div>
+    <p class="hint">Stock albums are hidden on the Label step until you rename one in Google Photos — renaming unhides it. New albums created here are hidden automatically.</p>
+  </section>
+</main>
+</div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

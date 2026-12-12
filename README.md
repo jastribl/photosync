@@ -8,7 +8,8 @@ overview): `sortlocal` (sorts local photos into date folders),
 `suggestnames` (proposes names for those folders from the places near
 where each day's photos were taken), `labelui` (names folders, then
 labels albums, from the same page), `labelphotos` (adds folder-name
-labels inside an album), `createalbum`, and `findmissing`.
+labels inside an album), `createalbum`, `createalbumui` (keeps a
+stock of empty albums ready to rename), and `findmissing`.
 There is no database — local state is just
 `config/config.json` + `config/token.json` and the `cache/` folder.
 
@@ -24,7 +25,7 @@ listing the app's albums); if your token predates that scope, delete
 
 ## Build
 ```
-make build_all   # builds all 7 tools into bin/
+make build_all   # builds all 8 tools into bin/
 go vet ./...     # vet everything
 ```
 
@@ -41,6 +42,9 @@ go run cmd/sortlocal/main.go /Users/justinstribling/Desktop/To\ sort/
 
 // Create an album:
 go run cmd/createalbum/main.go "Album name"
+
+// Top up the stock of empty albums (web UI):
+go run cmd/createalbumui/main.go
 
 // Find which pictures are missing from an album:
 go run cmd/findmissing/main.go
@@ -92,9 +96,11 @@ re-initializes every step for the new folder), then the steps as a
 vertical tab list, with the main content to the right. Below the
 steps, **Album diff tool ↗** opens the findmissing diff tool in a
 new tab, hosted in this same app at `/findmissing/` and sharing the
-saved-selections list — it is not a step and works before a folder
-is chosen. The diff tool carries the same sidebar and styling, so
-it reads as part of the app. Everything is dark by default; the
+saved-selections list, and **Create album tool ↗** opens the
+album-stock tool at `/createalbum/` (see "Create album stock"
+below) — neither is a step and both work before a folder is
+chosen. The tools carry the same sidebar and styling, so they
+read as part of the app. Everything is dark by default; the
 theme toggle at the bottom left of the sidebar switches to light.
 The choice is a single server-side value in the general website
 preferences file (`cache/preferences.json`, a JSON object —
@@ -309,7 +315,8 @@ The flow, per album:
    are no tick boxes, and **Clear** on a picked album's card
    removes the pick and its plan. Only albums created by this app
    appear here — the Library API cannot list any others — so run
-   `createalbum` first for an album made in the Photos UI. That
+   `createalbum` (or the create-album tool's stock) first for an
+   album made in the Photos UI. That
    pick is the album's known contents: the plan is built from what
    is actually in the album, not from anchor probing. Once an
    album has picked photos, "Add more" accumulates another pick
@@ -404,3 +411,33 @@ A corrupt tally file restarts at zero. There is no local cap — the
 console quota is the hard stop — and a quota failure reads as
 "daily quota reached" instead of the raw error. Pacing (a minimum
 interval between Library calls) is still parked.
+
+## Create album stock
+Only albums created by this app can be labelled, so empty albums
+are pre-created as stock and renamed when needed. The
+create-album tool maintains a stock of ten — `NewScriptAlbum1`
+through `NewScriptAlbum10`:
+
+```
+./bin/createalbumui
+```
+
+(or **Create album tool ↗** in the `photosync` app's rail, hosted
+at `/createalbum/`; standalone it serves at http://127.0.0.1:8769,
+`--port` to change it). The page shows all ten slots — present
+(with each album's photo count, so a stock album that was used
+without being renamed stands out, and duplicates are shown rather
+than hidden) or missing — with an "N of 10 ready" summary. It
+loads instantly from the shared album cache
+(`cache/albums.json`, the same one labelling uses) and refreshes
+from the API in the background; **Refresh** forces a refresh.
+When slots are missing, **Create missing albums (N)** creates
+exactly those, refreshes the cache and page from the API right
+away, and auto-hides the new albums so they stay out of labelling
+until one is renamed for use (renaming unhides it). A partial
+failure reports which albums were created and which failed, and
+the button remains for whatever is still missing; with full
+stock it reads "All 10 ready". Take a stock album at random,
+rename it in Google Photos, and top the stock back up here
+whenever. The `createalbum` CLI remains for one-off albums with
+any title.

@@ -1,0 +1,361 @@
+// Package createalbumui is the create-album tool: it maintains a
+// stock of pre-created empty albums (NewScriptAlbum1 …
+// NewScriptAlbum10) so one is always ready to rename for use —
+// only app-created albums can be labelled, so the stock has to be
+// created by the app ahead of time. The page shows which of the
+// ten slots are present and which are missing, and one button
+// creates exactly the missing ones.
+//
+// It shares the labelling page's album cache (cache/albums.json,
+// the albumcache package): the page loads instantly from the
+// cache and refreshes from the API in the background, like
+// labelling. Newly created stock albums are auto-hidden in the
+// cache so they stay out of labelling until one is renamed for
+// use (renaming unhides it — hidden is keyed by album ID + title).
+// Mounted in the photosync app it shares the app's in-process
+// albumcache.Store with the labelling step, so the created albums
+// are labelling's list too, already hidden; standalone it has its
+// own store over the same file (the usual load-once caveat when
+// both run at once).
+//
+// The frontend uses relative paths throughout (assets, api/
+// calls), so the same server works standalone at /
+// (cmd/createalbumui, the manual backup) and mounted under a
+// subpath in the photosync app (/createalbum/, via
+// http.StripPrefix), like the album diff tool. It needs no root
+// folder and is not a step in the sort/name/label flow. The
+// createalbum CLI stays as the manual backup for one-off albums.
+package createalbumui
+
+import (
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"runtime"
+	"strings"
+	"sync"
+	"syscall"
+
+	"github.com/jastribl/photosync/albumcache"
+	"github.com/jastribl/photosync/photos"
+	"github.com/jastribl/photosync/preferences"
+)
+
+//go:embed static/index.html
+var indexHTML []byte
+
+//go:embed static/app.js
+var appJS []byte
+
+//go:embed static/style.css
+var styleCSS []byte
+
+//go:embed static/theme.js
+var themeJS []byte
+
+// DefaultPort is the port the standalone web UI listens on. The
+// other tools use 8765–8768, so this one uses 8769 — they can all
+// run at once.
+const DefaultPort = 8769
+
+// Client is the Photos calls the tool needs: list albums (through
+// the shared cache store) and create one. The real *photos.Client
+// satisfies it; tests pass a stub.
+type Client interface {
+	albumcache.Client
+	CreateAlbum(title string) (*photos.Album, error)
+}
+
+// Server is the create-album web UI.
+type Server struct {
+	client Client
+	store  *albumcache.Store
+	mux    *http.ServeMux
+	// createMu serializes create runs: a second Create missing
+	// while one is in flight is refused rather than racing it
+	// into duplicate titles.
+	createMu sync.Mutex
+	// railRenderer renders the left sidebar. Mounted in the
+	// photosync app, the app supplies its own rail (folder block,
+	// steps, theme toggle); standalone, a matching rail links back
+	// to the app's steps.
+	railRenderer func() string
+	// prefsPath is the shared website-preferences file
+	// (cache/preferences.json — theme today, extensible), the same
+	// one the app reads, so the theme is a single value across
+	// mounted and standalone. Tests point it at a temp file.
+	prefsPath string
+}
+
+// NewServer builds the web UI around an already-authenticated
+// Photos client. A nil store gets its own over the default cache
+// paths (standalone); the photosync app passes the labelling
+// step's store so both pages share one in-memory album list.
+func NewServer(client Client, store *albumcache.Store) *Server {
+	if store == nil {
+		store = albumcache.NewStore(client, albumcache.DefaultPath, albumcache.DefaultHiddenPath)
+	}
+	s := &Server{client: client, store: store, mux: http.NewServeMux(), prefsPath: preferences.DefaultPath}
+	s.routes()
+	return s
+}
+
+// Handler returns the server's HTTP handler.
+func (s *Server) Handler() http.Handler { return s.mux }
+
+// SetRailRenderer supplies the sidebar HTML for the page,
+// replacing the standalone rail. The photosync app uses it so the
+// mounted tool carries the app's rail (current folder, steps,
+// theme toggle) and looks like part of the app.
+func (s *Server) SetRailRenderer(render func() string) {
+	s.railRenderer = render
+}
+
+// SetPreferencesPath points the tool at a specific website-
+// preferences file. The photosync app passes its own path so the
+// mounted tool and the app share the one theme value.
+func (s *Server) SetPreferencesPath(path string) {
+	s.prefsPath = path
+}
+
+// standaloneRail is the sidebar when the tool runs on its own
+// port: the same rail shape as the app, with the steps and the
+// album diff tool linking to the photosync app and this tool
+// marked current.
+func standaloneRail(theme string) string {
+	return `<div class="rail">` +
+		`<nav class="step-nav" aria-label="Steps">` +
+		`<a class="step" data-step="sort" href="http://127.0.0.1:8768/sort">1 · Sort</a>` +
+		`<a class="step" data-step="name" href="http://127.0.0.1:8768/name">2 · Name folders</a>` +
+		`<a class="step" data-step="label" href="http://127.0.0.1:8768/label">3 · Label albums</a>` +
+		`</nav>` +
+		`<div class="rail-tools">` +
+		`<a class="rail-diff" href="http://127.0.0.1:8768/findmissing/" target="_blank" rel="noopener">Album diff tool ↗</a>` +
+		`<span class="rail-diff current" aria-current="page">Create album tool</span>` +
+		`</div>` +
+		preferences.ToggleButton(theme) +
+		`</div>`
+}
+
+func (s *Server) routes() {
+	s.mux.HandleFunc("GET /", s.handleIndex)
+	s.mux.HandleFunc("GET /app.js", s.handleJS)
+	s.mux.HandleFunc("GET /style.css", s.handleCSS)
+	s.mux.HandleFunc("GET /theme.js", s.handleThemeJS)
+	s.mux.HandleFunc("GET /api/preferences", s.handlePreferences)
+	s.mux.HandleFunc("POST /api/preferences", s.handlePreferences)
+	s.mux.HandleFunc("GET /api/state", s.handleState)
+	s.mux.HandleFunc("POST /api/refresh", s.handleRefresh)
+	s.mux.HandleFunc("POST /api/create-missing", s.handleCreateMissing)
+}
+
+func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	rail := standaloneRail(preferences.Theme(s.prefsPath))
+	if s.railRenderer != nil {
+		rail = s.railRenderer()
+	}
+	html := strings.Replace(string(indexHTML), "<!--STEP_NAV-->", rail, 1)
+	// Stamp the stored theme on <html> so the first paint is
+	// already right — no flash of the wrong theme.
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write(preferences.InjectTheme([]byte(html), s.prefsPath))
+}
+
+// handlePreferences serves the shared website preferences
+// (cache/preferences.json): GET the object, POST merges into it.
+// Same file the app uses, so the theme toggle here and there are
+// one value.
+func (s *Server) handlePreferences(w http.ResponseWriter, r *http.Request) {
+	preferences.Handler(s.prefsPath)(w, r)
+}
+
+func (s *Server) handleThemeJS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Write(themeJS)
+}
+
+func (s *Server) handleJS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Write(appJS)
+}
+
+func (s *Server) handleCSS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.Write(styleCSS)
+}
+
+// stateJSON is the page's whole state: the ten slots, how many
+// are ready, and the cache's refreshing/warning status.
+type stateJSON struct {
+	Slots      []slot   `json:"slots"`
+	Ready      int      `json:"ready"`
+	Total      int      `json:"total"`
+	Missing    []string `json:"missing"`
+	Refreshing bool     `json:"refreshing,omitempty"`
+	Warning    string   `json:"warning,omitempty"`
+}
+
+func (s *Server) state() stateJSON {
+	slots := computeSlots(s.store.Albums())
+	missing := missingTitles(slots)
+	if missing == nil {
+		missing = []string{}
+	}
+	return stateJSON{
+		Slots:      slots,
+		Ready:      readyCount(slots),
+		Total:      StockSize,
+		Missing:    missing,
+		Refreshing: s.store.Refreshing(),
+		Warning:    s.store.Warning(),
+	}
+}
+
+// ensureState makes sure the album list is available and writes
+// the error response when it is not: only a first run with the
+// API down is an error; a corrupt cache with the API down still
+// serves state carrying the warning, like labelling.
+func (s *Server) ensureState(w http.ResponseWriter) bool {
+	if err := s.store.EnsureLoaded(); err != nil && s.store.CacheWarning() == "" {
+		writeJSON(w, map[string]any{"ok": false, "error": fmt.Sprintf("could not list albums: %v", err)})
+		return false
+	}
+	return true
+}
+
+func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
+	if !s.ensureState(w) {
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "state": s.state()})
+}
+
+// handleRefresh kicks off a background album-list refresh and
+// returns the current (cached) state immediately; the page's
+// state poll picks the refreshed list up when it lands.
+func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
+	if !s.ensureState(w) {
+		return
+	}
+	s.store.RefreshAsync()
+	writeJSON(w, map[string]any{"ok": true, "state": s.state()})
+}
+
+// createResult is one album a create run made, or failed to make.
+type createResult struct {
+	Title string `json:"title"`
+	ID    string `json:"id,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+// handleCreateMissing creates exactly the missing stock albums,
+// then refreshes the cache from the API right away and auto-hides
+// the new albums so they stay out of labelling until renamed for
+// use. The list is refreshed synchronously before deciding what
+// is missing, so a stale cache cannot create a duplicate of a
+// slot that is actually present (or miss one renamed away since
+// the cache was written); if that refresh fails nothing is
+// created. One failure does not abort the rest: created and
+// failed are both reported, and the button remains for whatever
+// is still missing.
+func (s *Server) handleCreateMissing(w http.ResponseWriter, r *http.Request) {
+	if s.client == nil {
+		writeJSON(w, map[string]any{"ok": false, "error": "no Photos client"})
+		return
+	}
+	if !s.createMu.TryLock() {
+		writeJSON(w, map[string]any{"ok": false, "error": "already creating albums — wait for that to finish"})
+		return
+	}
+	defer s.createMu.Unlock()
+	if !s.ensureState(w) {
+		return
+	}
+	if err := s.store.RefreshSync(); err != nil {
+		writeJSON(w, map[string]any{
+			"ok":    false,
+			"error": fmt.Sprintf("could not refresh the album list before creating, so nothing was created: %v", err),
+			"state": s.state(),
+		})
+		return
+	}
+	missing := missingTitles(computeSlots(s.store.Albums()))
+	created := []createResult{}
+	failed := []createResult{}
+	var createdIDs []string
+	for _, title := range missing {
+		album, err := s.client.CreateAlbum(title)
+		if err != nil {
+			log.Printf("create album %q: %v", title, err)
+			failed = append(failed, createResult{Title: title, Error: err.Error()})
+			continue
+		}
+		created = append(created, createResult{Title: title, ID: album.ID})
+		createdIDs = append(createdIDs, album.ID)
+	}
+	var warnings []string
+	if len(createdIDs) > 0 {
+		// Refresh cache + page from the API right away, then
+		// auto-hide exactly the albums just created.
+		if err := s.store.RefreshSync(); err != nil {
+			warnings = append(warnings, fmt.Sprintf(
+				"Created %d album(s) but could not refresh the album list (%v), so they were not auto-hidden — press Refresh, and hide them on the Label step if they show there.",
+				len(createdIDs), err))
+		} else if notHidden, err := s.store.MarkHidden(createdIDs); err != nil {
+			warnings = append(warnings, fmt.Sprintf(
+				"Created the albums but could not auto-hide them (%v) — hide them on the Label step if they show there.", err))
+		} else if len(notHidden) > 0 {
+			warnings = append(warnings, fmt.Sprintf(
+				"%d created album(s) did not appear in the refreshed list yet, so they were not auto-hidden — press Refresh, and hide them on the Label step if they show there.",
+				len(notHidden)))
+		}
+	}
+	writeJSON(w, map[string]any{
+		"ok":      true,
+		"created": created,
+		"failed":  failed,
+		"warning": strings.Join(warnings, " "),
+		"state":   s.state(),
+	})
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("write json: %v", err)
+	}
+}
+
+// Serve starts the standalone tool on 127.0.0.1:port and blocks
+// until Ctrl-C, like findmissing standalone.
+func Serve(client Client, port int) error {
+	s := NewServer(client, nil)
+	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return fmt.Errorf("cannot listen on 127.0.0.1:%d (is another create-album web UI already running? use --port to pick another): %w", port, err)
+	}
+	url := "http://" + listener.Addr().String()
+	fmt.Printf("Create album tool running at %s\n", url)
+	fmt.Println("Open that page in your browser, and press Ctrl-C here when done.")
+	if runtime.GOOS == "darwin" {
+		// Best-effort: the server works fine if the browser open
+		// fails and the user pastes the URL by hand.
+		_ = exec.Command("open", url).Start()
+	}
+
+	server := &http.Server{Handler: s.Handler()}
+	go func() {
+		_ = server.Serve(listener)
+	}()
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	<-stop
+	fmt.Println("\nStopping the web UI.")
+	return server.Close()
+}

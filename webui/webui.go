@@ -135,11 +135,6 @@ type Server struct {
 	sort           *sortState
 	lastFolderPath string
 	chooseFolder   func() (string, error)
-	// diff is the album diff tool (findmissing) mounted under
-	// /findmissing/ in the photosync app. It is not a step: no
-	// number, no gating on folder or step state. Nil in the
-	// backup tools.
-	diff http.Handler
 
 	// prefsPath is the shared website-preferences file
 	// (cache/preferences.json — theme today, extensible). One
@@ -148,18 +143,17 @@ type Server struct {
 	prefsPath string
 }
 
-// mountFindmissing hosts the album diff tool under /findmissing/,
-// sharing the app's Photos client (and the shared saved-selections
-// list). The bare /findmissing redirects to the trailing-slash
-// form so the tool's relative asset/API paths resolve inside the
-// subpath.
-func (s *Server) mountFindmissing(handler http.Handler) {
-	s.diff = handler
-	stripped := http.StripPrefix("/findmissing", handler)
-	s.mux.Handle("GET /findmissing/", stripped)
-	s.mux.Handle("POST /findmissing/", stripped)
-	s.mux.HandleFunc("GET /findmissing", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/findmissing/", http.StatusFound)
+// mountTool hosts a side tool (the album diff tool under
+// /findmissing/, the create-album tool under /createalbum/) in
+// the photosync app, sharing the app's Photos client. The bare
+// path redirects to the trailing-slash form so the tool's
+// relative asset/API paths resolve inside the subpath.
+func (s *Server) mountTool(prefix string, handler http.Handler) {
+	stripped := http.StripPrefix(prefix, handler)
+	s.mux.Handle("GET "+prefix+"/", stripped)
+	s.mux.Handle("POST "+prefix+"/", stripped)
+	s.mux.HandleFunc("GET "+prefix, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, prefix+"/", http.StatusFound)
 	})
 }
 
@@ -601,14 +595,21 @@ func (s *Server) stepNav(current string) string {
 	}
 	b.WriteString(`</nav>`)
 	if s.endToEnd {
-		// Not a step: the diff tool opens in a new tab and works
-		// regardless of folder/step state. On the diff page itself
-		// (current == "diff") it is the current item instead.
+		// Not steps: the side tools open in a new tab and work
+		// regardless of folder/step state. On a tool's own page it
+		// is the current item instead of a link.
+		b.WriteString(`<div class="rail-tools">`)
 		if current == "diff" {
-			b.WriteString(`<div class="rail-tools"><span class="rail-diff current" aria-current="page">Album diff tool</span></div>`)
+			b.WriteString(`<span class="rail-diff current" aria-current="page">Album diff tool</span>`)
 		} else {
-			b.WriteString(`<div class="rail-tools"><a class="rail-diff" href="/findmissing/" target="_blank" rel="noopener">Album diff tool ↗</a></div>`)
+			b.WriteString(`<a class="rail-diff" href="/findmissing/" target="_blank" rel="noopener">Album diff tool ↗</a>`)
 		}
+		if current == "createalbum" {
+			b.WriteString(`<span class="rail-diff current" aria-current="page">Create album tool</span>`)
+		} else {
+			b.WriteString(`<a class="rail-diff" href="/createalbum/" target="_blank" rel="noopener">Create album tool ↗</a>`)
+		}
+		b.WriteString(`</div>`)
 	}
 	// Theme toggle at the bottom left of the sidebar: dark is the
 	// default; the choice is the shared preferences file's single

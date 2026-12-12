@@ -37,7 +37,11 @@ type stubPhotosClient struct {
 	sessionGate         chan struct{}
 	sessionFetchEntered chan string
 	enrichments         []enrichmentCall
-	missingAnchors      map[string]bool
+	// createdAlbums records CreateAlbum titles (the create-album
+	// tool); created albums join the stub's list like the real API.
+	createdAlbums  []string
+	createErr      error
+	missingAnchors map[string]bool
 	// thumbFetches records the URLs DoWithAuth was asked for (the
 	// thumbnail proxy); thumbStatus is the upstream status it
 	// answers with (0 means 200).
@@ -76,6 +80,25 @@ func (c *stubPhotosClient) setAlbumsErr(err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.albumsErr = err
+}
+
+// CreateAlbum stands in for albums.create: the new album joins
+// the stub's list (empty, app-created) so a following list refresh
+// returns it, as the real API does.
+func (c *stubPhotosClient) CreateAlbum(title string) (*photos.Album, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.createErr != nil {
+		return nil, c.createErr
+	}
+	album := &photos.Album{
+		ID:              fmt.Sprintf("created-%d", len(c.createdAlbums)+1),
+		Title:           title,
+		MediaItemsCount: "0",
+	}
+	c.createdAlbums = append(c.createdAlbums, title)
+	c.albums = append(c.albums, album)
+	return album, nil
 }
 
 func (c *stubPhotosClient) NewPickerSession() (*photos.PickerSession, error) {

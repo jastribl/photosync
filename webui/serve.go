@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/jastribl/photosync/albumcache"
+	"github.com/jastribl/photosync/createalbumui"
 	"github.com/jastribl/photosync/findmissing"
 	"github.com/jastribl/photosync/photos"
 	"github.com/jastribl/photosync/savedselections"
@@ -55,9 +56,13 @@ func ServeLabel(cfg suggest.Config, photosClient PhotosClient, port int) error {
 // (8765 suggestnames, 8766 findmissing, 8767 labelui) so it can run
 // alongside them. cfg.RootDir may be empty: the app then starts on
 // the folder-choice screen. The last-used folder is remembered in
-// cache/ and offered there. The album diff tool (findmissing) is
-// hosted in the same server under /findmissing/, sharing the
-// Photos client; it needs no folder and is not a step.
+// cache/ and offered there. The side tools are hosted in the same
+// server — the album diff tool (findmissing) under /findmissing/
+// and the create-album tool under /createalbum/ — sharing the
+// Photos client; neither needs a folder and neither is a step.
+// The create-album tool shares the labelling step's album cache
+// store, so albums it creates (auto-hidden) are labelling's list
+// too.
 func ServePhotosync(cfg suggest.Config, photosClient *photos.Client, port int) error {
 	s, err := NewServer(cfg)
 	if err != nil {
@@ -71,8 +76,12 @@ func ServePhotosync(cfg suggest.Config, photosClient *photos.Client, port int) e
 	// (folder block, steps linking back, theme toggle), rendered
 	// per request so the folder shown is the current one.
 	diff.SetRailRenderer(func() string { return s.stepNav("diff") })
-	s.mountFindmissing(diff.Handler())
+	s.mountTool("/findmissing", diff.Handler())
 	s.label = newLabelState(savedselections.DefaultPath, albumcache.NewStore(photosClient, albumcache.DefaultPath, albumcache.DefaultHiddenPath), photos.DefaultUsagePath)
+	create := createalbumui.NewServer(photosClient, s.label.store)
+	create.SetPreferencesPath(s.prefsPath)
+	create.SetRailRenderer(func() string { return s.stepNav("createalbum") })
+	s.mountTool("/createalbum", create.Handler())
 	s.sort = newSortState()
 	s.lastFolderPath = DefaultLastFolderPath
 	if root := s.currentRoot(); root != "" {

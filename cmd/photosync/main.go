@@ -20,14 +20,17 @@
 // photos to an album.
 //
 // The older single-step tools (sortlocal, suggestnames, labelui,
-// labelphotos, findmissing, createalbum) remain as manual backups.
+// labelphotos, findmissing, createalbum, createalbumui) remain as
+// manual backups. The album diff tool and the create-album tool
+// are also hosted in this app (/findmissing/, /createalbum/).
 //
 // Usage:
 //
 //	photosync [flags] [root dir]
 //
 // The server listens on 127.0.0.1:8768 by default (8765
-// suggestnames, 8766 findmissing, 8767 labelui, 8768 photosync), so
+// suggestnames, 8766 findmissing, 8767 labelui, 8768 photosync,
+// 8769 createalbumui), so
 // it can run alongside the backup tools. It needs a Photos client
 // (OAuth, from config/config.json + config/token.json) and a Places
 // API key (for the naming step), so both are required at startup.
