@@ -127,7 +127,9 @@ root never block labelling.
 
 The steps:
 
-1. **Sort** (`/sort`) — pictures sitting loose at the top level
+1. **Sort** (`/sort`) — the folder can be changed right here
+   (Choose folder… / paste a path at the top of the tab; the rail
+   keeps its Change folder link too). Pictures sitting loose at the top level
    of the folder (not yet split into `YYYY-MM-DD` date folders).
    Two buttons, both
    available: **Sort with Picker** picks the new photos in Google

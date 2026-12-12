@@ -125,6 +125,14 @@ func TestSortStateAndByDates(t *testing.T) {
 	root := sortRoot(t)
 	s, _ := newPhotosyncTestServer(t, root)
 
+	// The sort tab body carries its own folder controls (the rail
+	// keeps Change folder too).
+	if status, _, page := getPage(t, s, "/sort"); status != http.StatusOK ||
+		!strings.Contains(page, `id="folder-choose-btn"`) ||
+		!strings.Contains(page, `id="folder-path-input"`) {
+		t.Errorf("sort page = %d, want folder controls in the tab body", status)
+	}
+
 	_, body := getJSON(t, s, "/api/sort/state")
 	state := body["state"].(map[string]any)
 	unsorted := state["unsorted"].([]any)

@@ -61,6 +61,13 @@ async function loadState() {
 
 function render() {
   if (window.photosyncUpdateStepGate) window.photosyncUpdateStepGate(state.gate);
+  const folderRoot = $("folder-root");
+  if (folderRoot) folderRoot.textContent = state.root || "";
+  const folderBusy = busy || state.pickPhase === "waiting" || state.pickPhase === "fetching";
+  for (const id of ["folder-choose-btn", "folder-path-btn", "folder-path-input"]) {
+    const el = $(id);
+    if (el) el.disabled = folderBusy;
+  }
   const gate = state.gate || {};
   const cont = $("continue-naming");
   const note = $("continue-note");
@@ -356,6 +363,62 @@ async function clearPick() {
 }
 
 
+// Folder change from the sort tab body: same native dialog and
+// paste-a-path fallback as the choice screen and the rail's Change
+// folder link, driving the same server folder state (switching
+// resets naming/sort/labelling; a running label run refuses).
+// Success goes through the landing rule, like the choice screen:
+// loose pictures land back here, otherwise naming.
+function showFolderError(msg) {
+  const el = $("folder-error");
+  if (!el) return;
+  el.hidden = !msg;
+  el.textContent = msg || "";
+}
+
+function folderOpened(data) {
+  if (!data.ok) {
+    showFolderError(data.error || "Could not open that folder.");
+    return;
+  }
+  if (data.cancelled) {
+    showFolderError("");
+    return;
+  }
+  window.location.href = "/";
+}
+
+async function chooseFolderHere() {
+  const btn = $("folder-choose-btn");
+  busy = true;
+  render();
+  if (btn) btn.textContent = "Waiting for the folder dialog…";
+  try {
+    folderOpened(await postJSON("/api/root/choose"));
+  } catch (e) {
+    showFolderError("Could not reach the server: " + e.message);
+  } finally {
+    busy = false;
+    if (btn) btn.textContent = "Choose folder…";
+    render();
+  }
+}
+
+async function openFolderPathHere() {
+  const input = $("folder-path-input");
+  busy = true;
+  render();
+  try {
+    folderOpened(await postJSON("/api/root", { path: input ? input.value : "" }));
+  } catch (e) {
+    showFolderError("Could not reach the server: " + e.message);
+  } finally {
+    busy = false;
+    render();
+  }
+}
+
+
 async function refresh() {
   busy = true;
   render();
@@ -504,6 +567,17 @@ document.addEventListener("keydown", (e) => {
     savePick(e.target.value, "");
   }
 });
+
+const folderChooseBtn = $("folder-choose-btn");
+if (folderChooseBtn) folderChooseBtn.addEventListener("click", chooseFolderHere);
+const folderPathBtn = $("folder-path-btn");
+if (folderPathBtn) folderPathBtn.addEventListener("click", openFolderPathHere);
+const folderPathInput = $("folder-path-input");
+if (folderPathInput) {
+  folderPathInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") openFolderPathHere();
+  });
+}
 
 loadState().then(() => {
   if (state && (state.pickPhase === "waiting" || state.pickPhase === "fetching")) {

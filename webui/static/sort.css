@@ -254,3 +254,9 @@ button.danger:hover:not(:disabled) { color: var(--danger); border-color: var(--d
 .saved-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .saved-meta { flex-shrink: 0; color: var(--muted); font-size: 12px; }
 .saved-kind { flex-shrink: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--badge-text); background: var(--badge-bg); border-radius: 999px; padding: 2px 7px; }
+
+/* Folder controls in the sort tab body (the rail keeps its own
+   Change folder link; both drive the same folder state). */
+.folder-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+#folder-main .hint { margin: 6px 0; }
+#folder-main .error { margin: 8px 0; }
