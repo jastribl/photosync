@@ -550,10 +550,10 @@ func (s *Server) handlePreferences(w http.ResponseWriter, r *http.Request) {
 }
 
 // stockStatus is the pre-created album stock as the rail warning
-// needs it: how many of the NewScriptAlbum1–10 slots the album
+// needs it: how many of the NewScriptAlbum1–6 slots the album
 // cache fills, whether that count is known yet (cache loaded at
-// least once — before that, no warning), and whether it is below
-// the low-stock threshold. A refresh failure keeps the last known
+// least once — before that, no warning), and whether it is at or
+// below the low-stock threshold. A refresh failure keeps the last known
 // count, since the cache keeps serving it. Pages that never read
 // albums still warm the cache in the background so the warning
 // can appear on a later render.

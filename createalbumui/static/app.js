@@ -1,5 +1,5 @@
 // Create album tool: shows the ten stock slots
-// (NewScriptAlbum1–10), which are present and which are missing,
+// (NewScriptAlbum1–6), which are present and which are missing,
 // and creates exactly the missing ones. State comes from the
 // shared album cache (served immediately, refreshed from the API
 // in the background — the page polls while a refresh is in

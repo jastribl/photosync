@@ -502,22 +502,22 @@ func TestCreateAlbumMountedInApp(t *testing.T) {
 	}
 
 	// One slot present, nine missing; creating makes exactly those
-	// nine and hides them (plus only them) in the shared cache.
+	// five and hides them (plus only them) in the shared cache.
 	_, stateBody := getJSON(t, s, "/createalbum/api/state")
 	state := stateBody["state"].(map[string]any)
-	if state["ready"].(float64) != 1 || len(state["missing"].([]any)) != 9 {
-		t.Fatalf("stock state = ready %v missing %v, want 1 ready, 9 missing", state["ready"], state["missing"])
+	if state["ready"].(float64) != 1 || len(state["missing"].([]any)) != 5 {
+		t.Fatalf("stock state = ready %v missing %v, want 1 ready, 5 missing", state["ready"], state["missing"])
 	}
 	_, created := postJSON(t, s, "/createalbum/api/create-missing", "{}")
-	if !created["ok"].(bool) || len(created["created"].([]any)) != 9 || len(created["failed"].([]any)) != 0 {
-		t.Fatalf("create missing = %v, want 9 created, none failed", created)
+	if !created["ok"].(bool) || len(created["created"].([]any)) != 5 || len(created["failed"].([]any)) != 0 {
+		t.Fatalf("create missing = %v, want 5 created, none failed", created)
 	}
 	state = created["state"].(map[string]any)
-	if state["ready"].(float64) != 10 || len(state["missing"].([]any)) != 0 {
-		t.Fatalf("stock after create = ready %v missing %v, want 10 ready", state["ready"], state["missing"])
+	if state["ready"].(float64) != 6 || len(state["missing"].([]any)) != 0 {
+		t.Fatalf("stock after create = ready %v missing %v, want 6 ready", state["ready"], state["missing"])
 	}
-	if len(stub.createdAlbums) != 9 {
-		t.Errorf("stub created %v, want 9 albums", stub.createdAlbums)
+	if len(stub.createdAlbums) != 5 {
+		t.Errorf("stub created %v, want 5 albums", stub.createdAlbums)
 	}
 	for _, title := range stub.createdAlbums {
 		if title == "NewScriptAlbum2" {
@@ -529,8 +529,8 @@ func TestCreateAlbumMountedInApp(t *testing.T) {
 	// (auto-hide touches only what the tool just created).
 	labelState := waitAlbumsRefreshed(t, s)
 	hidden := hiddenAlbumsFromState(t, s)
-	if len(hidden) != 9 {
-		t.Fatalf("hidden albums in labelling = %v, want the 9 created stock albums", hidden)
+	if len(hidden) != 5 {
+		t.Fatalf("hidden albums in labelling = %v, want the 5 created stock albums", hidden)
 	}
 	visible := labelState["albums"].([]any)
 	if len(visible) != 2 {
@@ -539,8 +539,9 @@ func TestCreateAlbumMountedInApp(t *testing.T) {
 }
 
 // The rail's low-stock warning: beside the Create album tool link
-// on every step when the cached stock is below the threshold,
-// hidden at/above it and while the count is unknown. The label
+// on every step when the cached stock is at or below the
+// threshold, hidden above it and while the count is unknown. The
+// label
 // state carries the count so its page can update the badge live.
 func TestRailLowStockWarning(t *testing.T) {
 	root := sortRoot(t)
@@ -559,31 +560,31 @@ func TestRailLowStockWarning(t *testing.T) {
 	if strings.Contains(body, "rail-stock-warning") {
 		t.Error("unknown stock count should not warn")
 	}
-	// 7 of 10 ready: warning beside the link, with count + tooltip.
+	// 4 of 6 ready: warning beside the link, with count + tooltip.
 	s, stub = newPhotosyncTestServer(t, root)
-	stub.setAlbums(stock(7))
+	stub.setAlbums(stock(4))
 	if err := s.label.store.EnsureLoaded(); err != nil {
 		t.Fatal(err)
 	}
 	_, _, body = getPage(t, s, "/sort")
-	if !strings.Contains(body, `class="rail-stock-warning"`) || !strings.Contains(body, "⚠ 7/10") ||
-		!strings.Contains(body, "Only 7 of 10 pre-created albums left") {
-		t.Error("7/10 stock should warn in the rail")
+	if !strings.Contains(body, `class="rail-stock-warning"`) || !strings.Contains(body, "⚠ 4/6") ||
+		!strings.Contains(body, "Only 4 of 6 pre-created albums left") {
+		t.Error("4/6 stock should warn in the rail")
 	}
 	// The label state carries the count for the live badge update.
 	_, stateBody := getJSON(t, s, "/api/label/state")
 	state := stateBody["state"].(map[string]any)
-	if state["stockReady"].(float64) != 7 || state["stockLow"] != true {
-		t.Errorf("label state stock = %v/%v, want 7/true", state["stockReady"], state["stockLow"])
+	if state["stockReady"].(float64) != 4 || state["stockLow"] != true {
+		t.Errorf("label state stock = %v/%v, want 4/true", state["stockReady"], state["stockLow"])
 	}
-	// 8 of 10: at the threshold, no warning.
-	stub.setAlbums(stock(8))
+	// 5 of 6: above the threshold, no warning.
+	stub.setAlbums(stock(5))
 	if err := s.label.store.RefreshSync(); err != nil {
 		t.Fatal(err)
 	}
 	_, _, body = getPage(t, s, "/sort")
 	if strings.Contains(body, "rail-stock-warning") {
-		t.Error("8/10 stock should not warn")
+		t.Error("5/6 stock should not warn")
 	}
 	// The create-album page itself shows the stock, so no badge
 	// there even when low.

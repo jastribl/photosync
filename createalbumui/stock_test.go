@@ -14,20 +14,20 @@ func stockEntries(titles ...string) []albumcache.Album {
 	return entries
 }
 
-// The low-stock warning threshold: warn below 8 ready, not at 8,
-// and never while the count is unknown.
+// The low-stock warning threshold: warn at 4 or fewer ready, not
+// at 5, and never while the count is unknown.
 func TestStockLowThreshold(t *testing.T) {
-	if StockLow(8, true) {
-		t.Error("8 ready should not warn")
+	if StockLow(6, true) {
+		t.Error("full stock should not warn")
 	}
-	if !StockLow(7, true) {
-		t.Error("7 ready should warn")
+	if StockLow(5, true) {
+		t.Error("5 ready should not warn")
+	}
+	if !StockLow(4, true) {
+		t.Error("4 ready should warn")
 	}
 	if StockLow(0, false) {
 		t.Error("unknown count should not warn")
-	}
-	if StockLow(10, true) {
-		t.Error("full stock should not warn")
 	}
 }
 

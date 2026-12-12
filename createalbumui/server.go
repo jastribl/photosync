@@ -1,6 +1,6 @@
 // Package createalbumui is the create-album tool: it maintains a
 // stock of pre-created empty albums (NewScriptAlbum1 …
-// NewScriptAlbum10) so one is always ready to rename for use —
+// NewScriptAlbum6) so one is always ready to rename for use —
 // only app-created albums can be labelled, so the stock has to be
 // created by the app ahead of time. The page shows which of the
 // ten slots are present and which are missing, and one button

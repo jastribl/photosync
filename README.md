@@ -464,10 +464,10 @@ through `NewScriptAlbum10`:
 
 (or **Create album tool ↗** in the `photosync` app's rail, hosted
 at `/createalbum/`; standalone it serves at http://127.0.0.1:8769,
-`--port` to change it). The page shows all ten slots — present
+`--port` to change it). The page shows all six slots — present
 (with each album's photo count, so a stock album that was used
 without being renamed stands out, and duplicates are shown rather
-than hidden) or missing — with an "N of 10 ready" summary. It
+than hidden) or missing — with an "N of 6 ready" summary. It
 loads instantly from the shared album cache
 (`cache/albums.json`, the same one labelling uses) and refreshes
 from the API in the background; **Refresh** forces a refresh.
@@ -477,13 +477,13 @@ away, and auto-hides the new albums so they stay out of labelling
 until one is renamed for use (renaming unhides it). A partial
 failure reports which albums were created and which failed, and
 the button remains for whatever is still missing; with full
-stock it reads "All 10 ready". Take a stock album at random,
+stock it reads "All 6 ready". Take a stock album at random,
 rename it in Google Photos, and top the stock back up here
 whenever. The `createalbum` CLI remains for one-off albums with
 any title.
 
-In the app, the rail warns when stock runs low: below 8 of 10
-ready, a **⚠ N/10** badge appears beside the Create album tool
+In the app, the rail warns when stock runs low: at 4 or fewer of 6
+ready, a **⚠ N/6** badge appears beside the Create album tool
 link on every step, linking to the tool. The count is recomputed
 from the album cache, so every cache refresh re-checks it (the
 label page updates the badge live; a failed refresh keeps the

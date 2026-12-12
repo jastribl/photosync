@@ -198,8 +198,8 @@ function renderStockWarning() {
     badge.rel = "noopener";
     tools.appendChild(badge);
   }
-  badge.textContent = `⚠ ${state.stockReady}/10`;
-  badge.title = `Only ${state.stockReady} of 10 pre-created albums left — create more`;
+  badge.textContent = `⚠ ${state.stockReady}/6`;
+  badge.title = `Only ${state.stockReady} of 6 pre-created albums left — create more`;
 }
 
 function render() {

@@ -7,7 +7,7 @@ import (
 )
 
 // The stock: StockSize pre-created empty albums titled
-// NewScriptAlbum1 … NewScriptAlbum10, kept ready so one can be
+// NewScriptAlbum1 … NewScriptAlbum6, kept ready so one can be
 // renamed for use whenever a new album is needed (only app-created
 // albums can be labelled, and renaming a hidden stock album
 // unhides it — the albumcache ID+title rule). Justin takes one at
@@ -15,14 +15,14 @@ import (
 // shows which slots are present and creates exactly the missing
 // ones. The old NewScriptAlbumTest* names are not stock anymore
 // and are ignored here.
-const StockSize = 10
+const StockSize = 6
 
-// LowStockThreshold is the ready count below which the app rail
-// warns that stock is running low (Justin: warn under 8 of 10).
-// The check is automated; creation is not — he rejected
-// auto-creation as risky (a logic bug could endlessly create
-// albums), so the warning only links to this tool.
-const LowStockThreshold = 8
+// LowStockThreshold is the ready count at or below which the app
+// rail warns that stock is running low (Justin: warn at 4 or
+// fewer of 6). The check is automated; creation is not — he
+// rejected auto-creation as risky (a logic bug could endlessly
+// create albums), so the warning only links to this tool.
+const LowStockThreshold = 4
 
 // StockTitle is the title of stock slot n (1-based).
 func StockTitle(n int) string {
@@ -103,9 +103,10 @@ func ReadyCount(entries []albumcache.Album) int {
 }
 
 // StockLow reports whether the ready count should warn: known and
-// below LowStockThreshold. An unknown count (no cache loaded yet)
+// at or below LowStockThreshold. An unknown count (no cache
+// loaded yet)
 // never warns, and a refresh failure keeps the last known count
 // because the cache keeps serving it.
 func StockLow(ready int, known bool) bool {
-	return known && ready < LowStockThreshold
+	return known && ready <= LowStockThreshold
 }

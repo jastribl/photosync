@@ -101,7 +101,8 @@ func TestComputeSlots(t *testing.T) {
 		{ID: "c", Title: "NewScriptAlbum3", MediaItemsCount: "0", Hidden: true},
 		{ID: "d", Title: "NewScriptAlbumTest4", MediaItemsCount: "0", Hidden: true},
 		{ID: "e", Title: "Japan 2027", MediaItemsCount: "300"},
-		{ID: "f", Title: "NewScriptAlbum10", MediaItemsCount: "0", Hidden: true},
+		{ID: "f", Title: "NewScriptAlbum6", MediaItemsCount: "0", Hidden: true},
+		{ID: "i", Title: "NewScriptAlbum7", MediaItemsCount: "0", Hidden: true},
 		{ID: "g", Title: "NewScriptAlbum0", MediaItemsCount: "0"},
 		{ID: "h", Title: "NewScriptAlbum11", MediaItemsCount: "0"},
 	}
@@ -122,15 +123,14 @@ func TestComputeSlots(t *testing.T) {
 	if slots[3].Present {
 		t.Errorf("slot 4 = %+v, want missing (the Test name is not stock)", slots[3])
 	}
-	if !slots[9].Present || slots[9].Title != "NewScriptAlbum10" {
-		t.Errorf("slot 10 = %+v, want present", slots[9])
+	if !slots[5].Present || slots[5].Title != "NewScriptAlbum6" {
+		t.Errorf("slot 6 = %+v, want present (7 and up are not stock)", slots[5])
 	}
 	if ready := readyCount(slots); ready != 3 {
 		t.Errorf("ready = %d, want 3", ready)
 	}
 	missing := missingTitles(slots)
-	want := []string{"NewScriptAlbum2", "NewScriptAlbum4", "NewScriptAlbum5", "NewScriptAlbum6",
-		"NewScriptAlbum7", "NewScriptAlbum8", "NewScriptAlbum9"}
+	want := []string{"NewScriptAlbum2", "NewScriptAlbum4", "NewScriptAlbum5"}
 	if strings.Join(missing, ",") != strings.Join(want, ",") {
 		t.Errorf("missing = %v, want %v", missing, want)
 	}
@@ -148,20 +148,20 @@ func TestCreateMissing(t *testing.T) {
 
 	body := doJSON(t, s, http.MethodGet, "/api/state")
 	state := stateOf(t, body)
-	if state["ready"].(float64) != 2 || len(state["missing"].([]any)) != 8 {
-		t.Fatalf("initial state ready %v missing %v, want 2 and 8", state["ready"], state["missing"])
+	if state["ready"].(float64) != 2 || len(state["missing"].([]any)) != 4 {
+		t.Fatalf("initial state ready %v missing %v, want 2 and 4", state["ready"], state["missing"])
 	}
 
 	body = doJSON(t, s, http.MethodPost, "/api/create-missing")
 	if !body["ok"].(bool) {
 		t.Fatalf("create missing not ok: %v", body)
 	}
-	if len(body["created"].([]any)) != 8 || len(body["failed"].([]any)) != 0 {
-		t.Fatalf("created %v failed %v, want 8 and 0", body["created"], body["failed"])
+	if len(body["created"].([]any)) != 4 || len(body["failed"].([]any)) != 0 {
+		t.Fatalf("created %v failed %v, want 4 and 0", body["created"], body["failed"])
 	}
 	state = stateOf(t, body)
-	if state["ready"].(float64) != 10 || len(state["missing"].([]any)) != 0 {
-		t.Fatalf("state after create ready %v missing %v, want 10 and 0", state["ready"], state["missing"])
+	if state["ready"].(float64) != 6 || len(state["missing"].([]any)) != 0 {
+		t.Fatalf("state after create ready %v missing %v, want 6 and 0", state["ready"], state["missing"])
 	}
 	for _, title := range client.created {
 		if title == "NewScriptAlbum2" || title == "NewScriptAlbum5" {
@@ -181,13 +181,13 @@ func TestCreateMissing(t *testing.T) {
 	}
 	// Persisted in the cache file.
 	cache, exists, err := albumcache.Load(s.store.Path())
-	if err != nil || !exists || len(cache.Albums) != 11 {
+	if err != nil || !exists || len(cache.Albums) != 7 {
 		t.Fatalf("cache after create: %d albums, exists %v, err %v", len(cache.Albums), exists, err)
 	}
 
 	// A second run with full stock creates nothing.
 	body = doJSON(t, s, http.MethodPost, "/api/create-missing")
-	if len(body["created"].([]any)) != 0 || len(client.created) != 8 {
+	if len(body["created"].([]any)) != 0 || len(client.created) != 4 {
 		t.Errorf("second create run made albums: %v", body["created"])
 	}
 }
@@ -204,15 +204,15 @@ func TestCreateMissingPartialFailure(t *testing.T) {
 	if !body["ok"].(bool) {
 		t.Fatalf("partial create not ok: %v", body)
 	}
-	if len(body["created"].([]any)) != 8 || len(body["failed"].([]any)) != 1 {
-		t.Fatalf("created %v failed %v, want 8 and 1", body["created"], body["failed"])
+	if len(body["created"].([]any)) != 4 || len(body["failed"].([]any)) != 1 {
+		t.Fatalf("created %v failed %v, want 4 and 1", body["created"], body["failed"])
 	}
 	failed := body["failed"].([]any)[0].(map[string]any)
 	if failed["title"] != "NewScriptAlbum3" || failed["error"] != "quota" {
 		t.Errorf("failed = %v, want NewScriptAlbum3 with its error", failed)
 	}
 	state := stateOf(t, body)
-	if state["ready"].(float64) != 9 || len(state["missing"].([]any)) != 1 {
+	if state["ready"].(float64) != 5 || len(state["missing"].([]any)) != 1 {
 		t.Fatalf("state after partial ready %v missing %v, want 9 and 1", state["ready"], state["missing"])
 	}
 	for _, entry := range s.store.Albums() {
