@@ -1,8 +1,42 @@
-/* Sort step + folder choice: same palette and spacing as the naming
+/* Sort step + folder choice: shared palette and spacing with the naming
    and labelling pages, so the steps read as one app. */
+/* Shared palette: dark by default, light when the sidebar toggle
+   sets data-theme="light" on <html> (theme.js). The same variables
+   are used by the app pages and the album diff tool so the tools
+   read as one app. */
 :root {
+  color-scheme: dark;
+  --bg: #111827;
+  --surface: #1f2937;
+  --surface-raised: #273449;
+  --input-bg: #111827;
+  --hover: #273449;
+  --text: #f3f4f6;
+  --muted: #9ca3af;
+  --border: #374151;
+  --accent: #60a5fa;
+  --accent-soft: #1e3a5f;
+  --accent-hover: #93c5fd;
+  --ok: #4ade80;
+  --ok-soft: #123524;
+  --warn: #f59e0b;
+  --warn-text: #fbbf24;
+  --danger: #f87171;
+  --danger-soft: #3f1d24;
+  --danger-border: #7f1d1d;
+  --badge-bg: #273449;
+  --badge-text: #cbd5e1;
+  --radius: 10px;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
   --bg: #f7f7f5;
   --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --input-bg: #ffffff;
+  --hover: #f3f4f6;
   --text: #1f2937;
   --muted: #6b7280;
   --border: #e3e3e0;
@@ -10,13 +44,19 @@
   --accent-soft: #eaf1fe;
   --accent-hover: #1d4ed8;
   --ok: #15803d;
+  --ok-soft: #e8f5ec;
+  --warn: #d97706;
+  --warn-text: #92400e;
   --danger: #b91c1c;
   --danger-soft: #fdf2f2;
-  --radius: 10px;
+  --danger-border: #f3c2c2;
+  --badge-bg: #eef2f7;
+  --badge-text: #475569;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.08);
 }
 
 * { box-sizing: border-box; }
+input[type="checkbox"] { accent-color: var(--accent); }
 
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -49,6 +89,7 @@ header p { margin: 0; color: var(--muted); font-size: 13px; }
 .app-main { flex: 1; min-width: 0; min-height: 0; }
 .rail {
   width: 208px; flex-shrink: 0;
+  display: flex; flex-direction: column;
   overflow-y: auto;
   padding: 16px 12px 16px 20px;
   border-right: 1px solid var(--border);
@@ -77,6 +118,17 @@ header p { margin: 0; color: var(--muted); font-size: 13px; }
 .rail-tools { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); }
 .rail-diff { display: block; padding: 7px 10px; border-radius: 8px; color: var(--accent); text-decoration: none; }
 .rail-diff:hover { background: var(--accent-soft); }
+.rail-diff.current {
+  color: var(--text); font-weight: 600; background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.rail-theme { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border); }
+.theme-toggle {
+  display: block; width: 100%; text-align: left;
+  padding: 7px 10px; border: none; border-radius: 8px;
+  background: transparent; color: var(--accent); font-size: 13px; cursor: pointer;
+}
+.theme-toggle:hover { background: var(--accent-soft); color: var(--accent); }
 @media (max-width: 760px) {
   .app-layout { flex-direction: column; }
   .rail {
@@ -86,13 +138,14 @@ header p { margin: 0; color: var(--muted); font-size: 13px; }
   }
   .rail-folder { margin-bottom: 10px; }
   .step-nav { flex-direction: row; flex-wrap: wrap; }
+  .rail-theme { margin-top: 12px; }
 }
 .nav-link { display: inline-block; margin-top: 8px; font-size: 13px; color: var(--accent); text-decoration: none; }
 .nav-link:hover { text-decoration: underline; }
 
 .hint { color: var(--muted); font-size: 13px; margin: 12px 24px; max-width: 900px; }
 section .hint { margin: 12px 0; }
-.error { color: var(--danger); background: var(--danger-soft); border: 1px solid #f3c2c2; border-radius: var(--radius); padding: 8px 12px; margin: 12px 24px; font-size: 13px; }
+.error { color: var(--danger); background: var(--danger-soft); border: 1px solid var(--danger-border); border-radius: var(--radius); padding: 8px 12px; margin: 12px 24px; font-size: 13px; }
 section .error { margin: 12px 0; }
 
 section { max-width: 1100px; margin: 0 auto; padding: 8px 24px; }

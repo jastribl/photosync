@@ -81,6 +81,9 @@ var appJS []byte
 //go:embed static/style.css
 var styleCSS []byte
 
+//go:embed static/theme.js
+var themeJS []byte
+
 // DefaultPort is the port the web UI listens on. suggestnames uses
 // 8765, so this one uses 8766 — the two can run at once.
 const DefaultPort = 8766
@@ -154,6 +157,11 @@ type Server struct {
 	// newPickerSession creates a Picker session. It is a field so
 	// tests can stub it; in production it is the client's call.
 	newPickerSession func() (*photos.PickerSession, error)
+	// railRenderer renders the left sidebar. Mounted in the
+	// photosync app, the app supplies its own rail (folder block,
+	// steps, theme toggle); standalone, a matching rail links back
+	// to the app's steps.
+	railRenderer func() string
 }
 
 // NewServer builds the web UI around an already-authenticated Photos
@@ -182,10 +190,34 @@ func NewServer(client *photos.Client) *Server {
 // Handler returns the server's HTTP handler.
 func (s *Server) Handler() http.Handler { return s.mux }
 
+// SetRailRenderer supplies the sidebar HTML for the page, replacing
+// the standalone rail. The photosync app uses it so the mounted
+// diff tool carries the app's rail (current folder, steps, theme
+// toggle) and looks like part of the app.
+func (s *Server) SetRailRenderer(render func() string) {
+	s.railRenderer = render
+}
+
+// standaloneRail is the sidebar when the tool runs on its own port:
+// the same rail shape as the app, with the steps linking to the
+// photosync app and the diff tool marked current.
+func standaloneRail() string {
+	return `<div class="rail">` +
+		`<nav class="step-nav" aria-label="Steps">` +
+		`<a class="step" href="http://127.0.0.1:8768/sort">1 · Sort</a>` +
+		`<a class="step" href="http://127.0.0.1:8768/name">2 · Name folders</a>` +
+		`<a class="step" href="http://127.0.0.1:8768/label">3 · Label albums</a>` +
+		`</nav>` +
+		`<div class="rail-tools"><span class="rail-diff current" aria-current="page">Album diff tool</span></div>` +
+		`<div class="rail-theme"><button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false">☀ Light theme</button></div>` +
+		`</div>`
+}
+
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /", s.handleIndex)
 	s.mux.HandleFunc("GET /app.js", s.handleJS)
 	s.mux.HandleFunc("GET /style.css", s.handleCSS)
+	s.mux.HandleFunc("GET /theme.js", s.handleThemeJS)
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("GET /api/thumb", s.handleThumb)
 	s.mux.HandleFunc("GET /api/video", s.handleVideo)
@@ -205,8 +237,18 @@ func (s *Server) routes() {
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	rail := standaloneRail()
+	if s.railRenderer != nil {
+		rail = s.railRenderer()
+	}
+	html := strings.Replace(string(indexHTML), "<!--STEP_NAV-->", rail, 1)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write(indexHTML)
+	w.Write([]byte(html))
+}
+
+func (s *Server) handleThemeJS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Write(themeJS)
 }
 
 func (s *Server) handleJS(w http.ResponseWriter, r *http.Request) {

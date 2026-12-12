@@ -68,6 +68,9 @@ var chooseHTML []byte
 //go:embed static/choose.js
 var chooseJS []byte
 
+//go:embed static/theme.js
+var themeJS []byte
+
 const (
 	statusPending   = "pending"   // not looked at yet
 	statusRenamed   = "renamed"   // renamed via the UI
@@ -466,6 +469,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /name", s.handleNameIndex)
 	s.mux.HandleFunc("GET /app.js", s.handleJS)
 	s.mux.HandleFunc("GET /style.css", s.handleCSS)
+	s.mux.HandleFunc("GET /theme.js", s.handleThemeJS)
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/refresh", s.handleRefresh)
 	s.mux.HandleFunc("GET /api/usage", s.handleUsage)
@@ -571,9 +575,17 @@ func (s *Server) stepNav(current string) string {
 	b.WriteString(`</nav>`)
 	if s.endToEnd {
 		// Not a step: the diff tool opens in a new tab and works
-		// regardless of folder/step state.
-		b.WriteString(`<div class="rail-tools"><a class="rail-diff" href="/findmissing/" target="_blank" rel="noopener">Album diff ↗</a></div>`)
+		// regardless of folder/step state. On the diff page itself
+		// (current == "diff") it is the current item instead.
+		if current == "diff" {
+			b.WriteString(`<div class="rail-tools"><span class="rail-diff current" aria-current="page">Album diff tool</span></div>`)
+		} else {
+			b.WriteString(`<div class="rail-tools"><a class="rail-diff" href="/findmissing/" target="_blank" rel="noopener">Album diff tool ↗</a></div>`)
+		}
 	}
+	// Theme toggle at the bottom left of the sidebar: dark is the
+	// default, light is remembered in localStorage (theme.js).
+	b.WriteString(`<div class="rail-theme"><button type="button" class="theme-toggle" data-theme-toggle aria-pressed="false">☀ Light theme</button></div>`)
 	b.WriteString(`</div>`)
 	return b.String()
 }
@@ -581,6 +593,11 @@ func (s *Server) stepNav(current string) string {
 func (s *Server) handleJS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	w.Write(appJS)
+}
+
+func (s *Server) handleThemeJS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Write(themeJS)
 }
 
 func (s *Server) handleCSS(w http.ResponseWriter, r *http.Request) {

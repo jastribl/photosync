@@ -63,9 +63,14 @@ func ServePhotosync(cfg suggest.Config, photosClient *photos.Client, port int) e
 		return err
 	}
 	s.photos = photosClient
-	s.mountFindmissing(findmissing.NewServer(photosClient).Handler())
-	s.label = newLabelState(savedselections.DefaultPath, DefaultAlbumCachePath, DefaultHiddenAlbumsPath, photos.DefaultUsagePath)
 	s.endToEnd = true
+	diff := findmissing.NewServer(photosClient)
+	// The diff page carries the same left rail as the app pages
+	// (folder block, steps linking back, theme toggle), rendered
+	// per request so the folder shown is the current one.
+	diff.SetRailRenderer(func() string { return s.stepNav("diff") })
+	s.mountFindmissing(diff.Handler())
+	s.label = newLabelState(savedselections.DefaultPath, DefaultAlbumCachePath, DefaultHiddenAlbumsPath, photos.DefaultUsagePath)
 	s.sort = newSortState()
 	s.lastFolderPath = DefaultLastFolderPath
 	if root := s.currentRoot(); root != "" {
