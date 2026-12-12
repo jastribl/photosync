@@ -854,8 +854,13 @@ func (s *Server) labelRunViewLocked() *labelRunView {
 
 // labelAlbumView is one album as the page sees it.
 type labelAlbumView struct {
-	ID             string `json:"id"`
-	Title          string `json:"title"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	// ProductURL is the album's Google Photos page from the album
+	// cache, for the card's "Open in Google Photos" link; empty
+	// until a refresh fills it in, and the page falls back to
+	// https://photos.google.com/lr/album/<id>.
+	ProductURL     string `json:"productUrl,omitempty"`
 	PickedCount    int    `json:"pickedCount"`
 	PickPhase      string `json:"pickPhase"` // "", "waiting", "fetching", "done"
 	PickStale      string `json:"pickStale,omitempty"`
@@ -873,8 +878,9 @@ type labelAlbumView struct {
 // labelHiddenAlbumView is one hidden album as the page sees it, in
 // the collapsed hidden section at the bottom of the album list.
 type labelHiddenAlbumView struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	ProductURL string `json:"productUrl,omitempty"`
 }
 
 // labelStateView is the labelling page's whole state, read on every
@@ -912,8 +918,10 @@ func (s *Server) labelStateViewLocked() labelStateView {
 		Albums: []labelAlbumView{},
 	}
 	hiddenByID := map[string]bool{}
+	productURLByID := map[string]string{}
 	for _, entry := range s.label.store.Albums() {
 		hiddenByID[entry.ID] = entry.Hidden
+		productURLByID[entry.ID] = entry.ProductURL
 	}
 	for _, album := range s.label.albums {
 		if hiddenByID[album.id] {
@@ -922,6 +930,7 @@ func (s *Server) labelStateViewLocked() labelStateView {
 		av := labelAlbumView{
 			ID:          album.id,
 			Title:       album.title,
+			ProductURL:  productURLByID[album.id],
 			PickedCount: len(album.items),
 			PickStale:   album.stale,
 			Loading:     album.loading,
@@ -946,7 +955,7 @@ func (s *Server) labelStateViewLocked() labelStateView {
 	for _, album := range s.label.albums {
 		if hiddenByID[album.id] {
 			view.HiddenAlbums = append(view.HiddenAlbums, labelHiddenAlbumView{
-				ID: album.id, Title: album.title,
+				ID: album.id, Title: album.title, ProductURL: productURLByID[album.id],
 			})
 		}
 	}

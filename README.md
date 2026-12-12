@@ -341,7 +341,9 @@ The flow, per album:
    card. Stale saves are removed with the trash control in that
    dialog, after a confirmation; there is no saved section on the
    page itself. **Refresh albums** sits right-aligned on the
-   Albums heading line.
+   Albums heading line, and each album card (hidden albums too)
+   has an **Open in Google Photos ↗** link right-aligned on its
+   heading line, opening the album in a new tab.
 2. Read the plan before writing anything: every folder is a row
    with a checkbox. A folder with photos in the album starts
    checked; unticking it greys the row ("not enabled for this
@@ -373,7 +375,8 @@ The flow, per album:
 
 The album list is cached in `cache/albums.json` (the full list,
 hidden and shown, in the API's order — which is preserved exactly,
-never re-sorted): the page serves the cache immediately and
+never re-sorted; each entry also carries the album's Google
+Photos `productUrl` for the open link, filled in on refresh): the page serves the cache immediately and
 refreshes it from the API in the background, so new albums appear
 (shown by default), albums that are gone drop out (with a note if
 one was in use), and titles/counts update. The first run fetches

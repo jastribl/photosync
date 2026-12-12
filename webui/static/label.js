@@ -164,6 +164,17 @@ function pickedAlbums() {
   return (state.albums || []).filter((a) => a.pickedCount > 0);
 }
 
+// The album's Google Photos page: the API's productUrl from the
+// album cache when a refresh has filled it in, else the /lr/album/
+// form, which redirects to the canonical page.
+function albumPhotosURL(a) {
+  return a.productUrl || `https://photos.google.com/lr/album/${encodeURIComponent(a.id)}`;
+}
+
+function openAlbumLink(a) {
+  return `<a class="album-open-link" href="${esc(albumPhotosURL(a))}" target="_blank" rel="noopener">Open in Google Photos ↗</a>`;
+}
+
 function renderHiddenAlbums(hidden, open) {
   if (!hidden.length) return "";
   let html = `<details class="hidden-albums" ${open ? "open" : ""}>
@@ -173,6 +184,7 @@ function renderHiddenAlbums(hidden, open) {
   for (const a of hidden) {
     html += `<li class="hidden-row" data-album="${esc(a.id)}">
       <span class="hidden-title">${esc(a.title)}</span>
+      ${openAlbumLink(a)}
       <button type="button" data-action="unhide-album">Unhide</button>
     </li>`;
   }
@@ -230,7 +242,7 @@ function renderAlbums() {
       ? `<div class="album-loading"><span class="spinner" aria-hidden="true"></span> Loading saved pick…</div>`
       : "";
     html += `<li class="album" data-album="${esc(a.id)}">
-      <div class="album-title">${esc(a.title)}</div>
+      <div class="album-heading"><div class="album-title">${esc(a.title)}</div>${openAlbumLink(a)}</div>
       <div class="album-status">${status}</div>
       ${loadingLine}${loadError}
       <div class="album-actions">

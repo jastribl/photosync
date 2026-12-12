@@ -135,7 +135,10 @@ input[type="text"], select {
   padding: 12px 14px;
   margin-bottom: 10px;
 }
-.album-title { font-weight: 600; overflow-wrap: anywhere; }
+/* Album heading line: title left, "Open in Google Photos" right. */
+.album-heading { display: flex; align-items: baseline; gap: 12px; }
+.album-title { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.album-open-link { margin-left: auto; flex-shrink: 0; font-size: 13px; white-space: nowrap; }
 .album-status { margin: 6px 0 8px; font-size: 13px; color: var(--muted); }
 .pick-done { color: var(--ok); font-weight: 600; }
 .pick-waiting { color: var(--muted); }
@@ -194,6 +197,7 @@ input[type="text"], select {
 .hidden-row:last-child { border-bottom: none; }
 .hidden-title { min-width: 0; overflow-wrap: anywhere; color: var(--muted); }
 .hidden-row button { flex-shrink: 0; }
+.hidden-row .album-open-link { margin-left: auto; }
 
 /* Load saved dialog: one picker for the shared saved selections,
    opened from an album instead of a dropdown on every album. Wide

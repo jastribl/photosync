@@ -68,3 +68,34 @@ func TestAlbumCacheFileRoundTripAndReconcile(t *testing.T) {
 		t.Errorf("after albums vanish: entries %+v, removed %+v, want 1 kept, 2 removed", entries, removed)
 	}
 }
+
+// productUrl is additive in the cache: old entries without it load
+// fine, and a refresh fills it in (an API response without one
+// does not clear a stored value).
+func TestCacheProductURLAdditive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "albums.json")
+	if err := os.WriteFile(path, []byte(`{"albums":[{"id":"a","title":"A","hidden":true}]}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, exists, err := Load(path)
+	if err != nil || !exists || len(loaded.Albums) != 1 || loaded.Albums[0].ProductURL != "" || !loaded.Albums[0].Hidden {
+		t.Fatalf("legacy cache load = %+v, exists %v, err %v", loaded, exists, err)
+	}
+	entries, _ := Reconcile(loaded.Albums, []*photos.Album{
+		{ID: "a", Title: "A", ProductURL: "https://photos.google.com/album/xyz"},
+	})
+	if entries[0].ProductURL != "https://photos.google.com/album/xyz" || !entries[0].Hidden {
+		t.Errorf("reconciled = %+v, want productUrl filled, hidden kept", entries[0])
+	}
+	entries, _ = Reconcile(entries, []*photos.Album{{ID: "a", Title: "A"}})
+	if entries[0].ProductURL != "https://photos.google.com/album/xyz" {
+		t.Errorf("reconciled without productUrl = %+v, want stored value kept", entries[0])
+	}
+	if err := (File{Albums: entries}).Save(path); err != nil {
+		t.Fatal(err)
+	}
+	loaded, _, err = Load(path)
+	if err != nil || loaded.Albums[0].ProductURL != "https://photos.google.com/album/xyz" {
+		t.Errorf("round trip = %+v, err %v, want productUrl persisted", loaded, err)
+	}
+}

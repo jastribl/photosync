@@ -44,8 +44,14 @@ const DefaultHiddenPath = "cache/hidden-albums.json"
 // order, preserved exactly in the cache and on the page: it
 // already reads as most-recent-first, so nothing re-sorts it.
 type Album struct {
-	ID              string `json:"id"`
-	Title           string `json:"title"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	// ProductURL is the album's Google Photos page, for the
+	// labelling page's "Open in Google Photos" link. Additive:
+	// cache entries written before it existed load without it
+	// (the page falls back to the /lr/album/<id> form) and the
+	// next refresh fills it in.
+	ProductURL      string `json:"productUrl,omitempty"`
 	MediaItemsCount string `json:"mediaItemsCount,omitempty"`
 	Hidden          bool   `json:"hidden,omitempty"`
 }
@@ -159,6 +165,9 @@ func Reconcile(old []Album, apiAlbums []*photos.Album) (entries, removed []Album
 			entry.Hidden = false
 		}
 		entry.Title = album.Title
+		if album.ProductURL != "" {
+			entry.ProductURL = album.ProductURL
+		}
 		entry.MediaItemsCount = album.MediaItemsCount
 		entries = append(entries, entry)
 	}

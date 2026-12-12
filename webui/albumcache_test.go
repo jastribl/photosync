@@ -416,3 +416,31 @@ func TestAlbumCacheMigrationHiddenTitleMismatchStaysShown(t *testing.T) {
 		t.Errorf("migrated cache entry = %+v, want shown", entry)
 	}
 }
+
+// Every album in the labelling state carries its Google Photos
+// productUrl for the "Open in Google Photos" link — visible and
+// hidden alike; an album the API gave none for travels without
+// one and the page falls back to /lr/album/<id>.
+func TestLabelStateCarriesProductURL(t *testing.T) {
+	s, _ := newLabelTestServer(t)
+	state := waitAlbumsRefreshed(t, s)
+	albums := state["albums"].([]any)
+	if albums[0].(map[string]any)["productUrl"] != "https://photos.google.com/album/trip-a" {
+		t.Errorf("album-1 productUrl = %v, want the API value", albums[0].(map[string]any)["productUrl"])
+	}
+	if _, ok := albums[1].(map[string]any)["productUrl"]; ok {
+		t.Errorf("album-2 should travel without a productUrl, got %v", albums[1])
+	}
+	// Hidden albums carry it too.
+	if _, body := postJSON(t, s, "/api/label/albums/album-1/hidden", `{"hidden":true}`); !body["ok"].(bool) {
+		t.Fatalf("hide: %v", body)
+	}
+	hidden := hiddenAlbumsFromState(t, s)
+	if len(hidden) != 1 || hidden[0].(map[string]any)["productUrl"] != "https://photos.google.com/album/trip-a" {
+		t.Errorf("hidden albums = %v, want album-1 with its productUrl", hidden)
+	}
+	// And it persisted into the cache file.
+	if entry := cachedEntry(t, s, "album-1"); entry.ProductURL != "https://photos.google.com/album/trip-a" {
+		t.Errorf("cache entry productUrl = %q, want persisted", entry.ProductURL)
+	}
+}

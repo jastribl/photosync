@@ -203,7 +203,7 @@ func newLabelTestServer(t *testing.T) (*Server, *stubPhotosClient) {
 	s := newTestServer(t, root, suggest.NewStubClient())
 	stub := &stubPhotosClient{
 		albums: []*photos.Album{
-			{ID: "album-1", Title: "Trip A"},
+			{ID: "album-1", Title: "Trip A", ProductURL: "https://photos.google.com/album/trip-a"},
 			{ID: "album-2", Title: "Trip B"},
 		},
 		sessionItems:   labelItems(),
