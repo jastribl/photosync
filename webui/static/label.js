@@ -160,7 +160,7 @@ function renderAlbums() {
       <div class="album-status">${status}</div>
       <div class="album-actions">
         <button type="button" data-action="pick-album" ${picking ? "disabled" : ""}>${a.pickedCount ? "Re-pick the album" : "Pick the album"}</button>
-        <button type="button" data-action="add-album" ${picking ? "disabled" : ""}>Add more</button>
+        ${a.pickedCount ? `<button type="button" data-action="add-album" ${picking ? "disabled" : ""}>Add more</button>` : ""}
         ${a.pickedCount ? `<input type="text" class="save-name" placeholder="Save as…" value="${esc(a.title)}" aria-label="Save name for ${esc(a.title)}">
         <button type="button" data-action="save-pick">Save</button>` : ""}
         ${state.saved && state.saved.length ? `<select class="load-saved" aria-label="Saved selection to load for ${esc(a.title)}">
