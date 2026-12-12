@@ -181,7 +181,7 @@ function renderUsage() {
   $("usage-since").textContent = u.since ? `counting since ${u.since}` : "";
 }
 
-// The rail's low-stock badge beside the Create album tool link,
+// The rail's low-stock badge beside the Manage Albums link,
 // updated live from the state poll: a cache refresh that drops
 // the pre-created stock below the threshold warns here without a
 // page reload. Hidden at/above the threshold and while the count

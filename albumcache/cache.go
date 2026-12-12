@@ -1,12 +1,12 @@
 // Package albumcache is the cached album list shared by the
-// labelling page and the create-album tool: cache/albums.json, the
+// labelling page and Manage Albums: cache/albums.json, the
 // full app-created album list (hidden and shown) in API order, plus
 // each album's hidden flag — the one piece of local state the API
 // does not know about. Listing albums through the Library API is
 // slow enough to notice on every page load, so pages serve this
 // cache immediately and refresh it from the API in the background
 // (see Store). The cache is account-level, not per root dir or per
-// tool: photosync, labelui, and the create-album tool all share it.
+// tool: photosync, labelui, and Manage Albums all share it.
 package albumcache
 
 import (

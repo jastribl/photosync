@@ -132,7 +132,7 @@ func TestStoreMarkHidden(t *testing.T) {
 
 // A background refresh that started before a synchronous one must
 // not land afterwards and reconcile its older list over the newer
-// one (the create-album tool creates, then refreshes
+// one (Manage Albums creates, then refreshes
 // synchronously; a background fetch from before the creation does
 // not know the new albums and would drop them from the cache).
 func TestStoreRefreshOrdering(t *testing.T) {

@@ -1,4 +1,4 @@
-// Create album tool: creates a named album, shows the six stock
+// Manage Albums: creates a named album, shows the six stock
 // slots (NewScriptAlbum1–6) present or missing and creates
 // exactly the missing ones, and lists every cached album. State comes from the
 // shared album cache (served immediately, refreshed from the API

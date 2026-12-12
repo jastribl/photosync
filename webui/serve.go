@@ -60,9 +60,9 @@ func ServeLabel(cfg suggest.Config, photosClient PhotosClient, port int) error {
 // cache/preferences.json and offered there. The side tools are hosted in the same
 // server — the album diff tool (findmissing) under /findmissing/
 // as step 3 (never gated; its state survives step switches) and
-// the create-album tool under /createalbum/ as a side tool —
+// Manage Albums under /createalbum/ as a side tool —
 // sharing the Photos client; neither needs a folder.
-// The create-album tool shares the labelling step's album cache
+// Manage Albums shares the labelling step's album cache
 // store, so albums it creates (auto-hidden) are labelling's list
 // too.
 func ServePhotosync(cfg suggest.Config, photosClient *photos.Client, port int) error {

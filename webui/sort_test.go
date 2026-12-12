@@ -398,7 +398,7 @@ func TestStepNavOnPages(t *testing.T) {
 	}
 
 	// The album diff is step 3 in the same tab; only the
-	// create-album tool is a new-tab side link.
+	// Manage Albums is a new-tab side link.
 	_, _, body = getPage(t, s, "/label")
 	if !strings.Contains(body, `<a class="step" data-step="diff" href="/findmissing/">3 · Album diff</a>`) {
 		t.Error("rail should carry the album diff as step 3, same tab")
@@ -407,7 +407,7 @@ func TestStepNavOnPages(t *testing.T) {
 		t.Error("the album diff should no longer open in a new tab")
 	}
 	if !strings.Contains(body, `<a class="rail-diff" href="/createalbum/" target="_blank"`) {
-		t.Error("rail should link the create album tool in a new tab")
+		t.Error("rail should link Manage Albums in a new tab")
 	}
 
 	// The backup tools keep their old chrome: no sort step, naming
@@ -481,7 +481,7 @@ func TestFindmissingMountedInApp(t *testing.T) {
 	}
 }
 
-// The create-album tool is hosted in the app under /createalbum/:
+// Manage Albums is hosted in the app under /createalbum/:
 // page, assets, and API serve under the subpath, the bare path
 // redirects, it works before a folder is chosen, and creating the
 // missing stock albums auto-hides them in the shared album cache
@@ -501,8 +501,8 @@ func TestCreateAlbumMountedInApp(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(body, `src="app.js"`) || !strings.Contains(body, `href="style.css"`) {
 		t.Errorf("GET /createalbum/ = %d, want the create page with relative assets", status)
 	}
-	if !strings.Contains(body, `<span class="rail-diff current" aria-current="page">Create album tool</span>`) {
-		t.Error("create page rail should mark the create album tool current")
+	if !strings.Contains(body, `<span class="rail-diff current" aria-current="page">Manage Albums</span>`) {
+		t.Error("create page rail should mark Manage Albums current")
 	}
 	for _, path := range []string{"/createalbum/app.js", "/createalbum/style.css", "/createalbum/shared.css", "/createalbum/api/state"} {
 		if status, _, _ := getPage(t, s, path); status != http.StatusOK {
@@ -547,7 +547,7 @@ func TestCreateAlbumMountedInApp(t *testing.T) {
 	}
 }
 
-// The rail's low-stock warning: beside the Create album tool link
+// The rail's low-stock warning: beside the Manage Albums link
 // on every step when the cached stock is at or below the
 // threshold, hidden above it and while the count is unknown. The
 // label

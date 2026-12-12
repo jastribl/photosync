@@ -145,7 +145,7 @@ type Server struct {
 }
 
 // mountTool hosts a side tool (the album diff tool under
-// /findmissing/, the create-album tool under /createalbum/) in
+// /findmissing/, Manage Albums under /createalbum/) in
 // the photosync app, sharing the app's Photos client. The bare
 // path redirects to the trailing-slash form so the tool's
 // relative asset/API paths resolve inside the subpath.
@@ -628,14 +628,14 @@ func (s *Server) stepNav(current string) string {
 	}
 	b.WriteString(`</nav>`)
 	if s.endToEnd {
-		// Not a step: the create-album tool opens in a new tab and
+		// Not a step: Manage Albums opens in a new tab and
 		// works regardless of folder/step state. On its own page
 		// it is the current item instead of a link.
 		b.WriteString(`<div class="rail-tools">`)
 		if current == "createalbum" {
-			b.WriteString(`<span class="rail-diff current" aria-current="page">Create album tool</span>`)
+			b.WriteString(`<span class="rail-diff current" aria-current="page">Manage Albums</span>`)
 		} else {
-			b.WriteString(`<a class="rail-diff" href="/createalbum/" target="_blank" rel="noopener">Create album tool ↗</a>`)
+			b.WriteString(`<a class="rail-diff" href="/createalbum/" target="_blank" rel="noopener">Manage Albums ↗</a>`)
 			// Low-stock warning beside the link, visible from
 			// every step: the check is automated (recomputed
 			// from the album cache, so every refresh re-checks

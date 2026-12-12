@@ -97,8 +97,8 @@ offered for one-click reopening. Every page has a left rail: the
 current folder and a Change folder link at the top (switching
 re-initializes every step for the new folder), then the steps as a
 vertical tab list, with the main content to the right. Below the
-steps, **Create album tool ↗** opens the album-stock tool in a new
-tab at `/createalbum/` (see "Create album stock" below); it is not
+steps, **Manage Albums ↗** opens the album-stock tool in a new
+tab at `/createalbum/` (see "Manage Albums" below); it is not
 a step and works before a folder is chosen. Everything is dark by default; the
 theme toggle at the bottom left of the sidebar switches to light.
 The choice is a single server-side value in the general website
@@ -346,7 +346,7 @@ The flow, per album:
    are no tick boxes, and **Clear** on a picked album's card
    removes the pick and its plan. Only albums created by this app
    appear here — the Library API cannot list any others — so run
-   `createalbum` (or the create-album tool's stock) first for an
+   `createalbum` (or the Manage Albums stock) first for an
    album made in the Photos UI. That
    pick is the album's known contents: the plan is built from what
    is actually in the album, not from anchor probing. Once an
@@ -473,17 +473,16 @@ console quota is the hard stop — and a quota failure reads as
 "daily quota reached" instead of the raw error. Pacing (a minimum
 interval between Library calls) is still parked.
 
-## Create album stock
+## Manage Albums
 Only albums created by this app can be labelled, so empty albums
-are pre-created as stock and renamed when needed. The
-create-album tool maintains a stock of six — `NewScriptAlbum1`
+are pre-created as stock and renamed when needed. Manage Albums maintains a stock of six — `NewScriptAlbum1`
 through `NewScriptAlbum6`:
 
 ```
 ./bin/createalbumui
 ```
 
-(or **Create album tool ↗** in the `photosync` app's rail, hosted
+(or **Manage Albums ↗** in the `photosync` app's rail, hosted
 at `/createalbum/`; standalone it serves at http://127.0.0.1:8769,
 `--port` to change it). The page shows all six slots — present
 (with each album's photo count, so a stock album that was used
@@ -511,8 +510,7 @@ whenever. The `createalbum` CLI remains for one-off albums with
 any title.
 
 In the app, the rail warns when stock runs low: at 4 or fewer of 6
-ready, a **⚠ N/6** badge appears beside the Create album tool
-link on every step, linking to the tool. The count is recomputed
+ready, a **⚠ N/6** badge appears beside the Manage Albums link on every step, linking to the tool. The count is recomputed
 from the album cache, so every cache refresh re-checks it (the
 label page updates the badge live; a failed refresh keeps the
 last known count; no warning before the cache first loads). The

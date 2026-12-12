@@ -1,4 +1,4 @@
-/* Create album tool: plain CSS, no dependencies. Dark by default (light via the sidebar toggle),
+/* Manage Albums: plain CSS, no dependencies. Dark by default (light via the sidebar toggle),
    one accent colour; the same palette and rail as the app and the album diff tool. */
 
 header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }

@@ -392,7 +392,7 @@ func TestStateAllAlbums(t *testing.T) {
 func TestPageAndStandaloneRail(t *testing.T) {
 	s := newTestServer(t, &stubClient{})
 	for path, want := range map[string]string{
-		"/":           "Create album tool",
+		"/":           "Manage Albums",
 		"/app.js":     "Open in Google Photos ↗",
 		"/style.css":  ".slot-list",
 		"/shared.css": ".saved-row",
@@ -412,7 +412,7 @@ func TestPageAndStandaloneRail(t *testing.T) {
 	for _, want := range []string{
 		`src="app.js"`, `href="shared.css"`, `href="style.css"`, `src="theme.js"`,
 		"http://127.0.0.1:8768/label",
-		`<span class="rail-diff current" aria-current="page">Create album tool</span>`,
+		`<span class="rail-diff current" aria-current="page">Manage Albums</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page missing %q", want)

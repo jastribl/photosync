@@ -160,7 +160,7 @@ type labelState struct {
 	savedPath    string
 	// store is the shared album cache (cache/albums.json): entries
 	// in API order, loaded once, refreshed in the background. In
-	// the photosync app the create-album tool shares the same
+	// the photosync app Manage Albums shares the same
 	// store, so albums it creates (auto-hidden) are this page's
 	// list too. seenVersion is the store version the in-memory
 	// album states were last rebuilt from.
@@ -273,7 +273,7 @@ func (s *Server) ensureLabelAlbumsLocked() error {
 
 // syncLabelAlbumsLocked rebuilds the in-memory album states when
 // the shared store has changed since the last sync — a background
-// refresh landed, a hide/unhide, or the create-album tool created
+// refresh landed, a hide/unhide, or Manage Albums created
 // albums. Each surviving album keeps its pick. An album the API
 // stopped returning that was in use — picked, or mid-pick — gets a
 // note on the page instead of silently vanishing.

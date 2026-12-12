@@ -226,7 +226,7 @@ func standaloneRail(theme string) string {
 		`<span class="step current" data-step="diff" aria-current="step">3 · Album diff</span>` +
 		`<a class="step" data-step="label" href="http://127.0.0.1:8768/label">4 · Label albums</a>` +
 		`</nav>` +
-		`<div class="rail-tools"><a class="rail-diff" href="http://127.0.0.1:8768/createalbum/" target="_blank" rel="noopener">Create album tool ↗</a></div>` +
+		`<div class="rail-tools"><a class="rail-diff" href="http://127.0.0.1:8768/createalbum/" target="_blank" rel="noopener">Manage Albums ↗</a></div>` +
 		preferences.ToggleButton(theme) +
 		`</div>`
 }

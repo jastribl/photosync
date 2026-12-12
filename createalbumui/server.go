@@ -1,4 +1,4 @@
-// Package createalbumui is the create-album tool: it maintains a
+// Package createalbumui is Manage Albums: it maintains a
 // stock of pre-created empty albums (NewScriptAlbum1 …
 // NewScriptAlbum6) so one is always ready to rename for use —
 // only app-created albums can be labelled, so the stock has to be
@@ -140,7 +140,7 @@ func standaloneRail(theme string) string {
 		`<a class="step" data-step="label" href="http://127.0.0.1:8768/label">4 · Label albums</a>` +
 		`</nav>` +
 		`<div class="rail-tools">` +
-		`<span class="rail-diff current" aria-current="page">Create album tool</span>` +
+		`<span class="rail-diff current" aria-current="page">Manage Albums</span>` +
 		`</div>` +
 		preferences.ToggleButton(theme) +
 		`</div>`
@@ -478,7 +478,7 @@ func Serve(client Client, port int) error {
 		return fmt.Errorf("cannot listen on 127.0.0.1:%d (is another create-album web UI already running? use --port to pick another): %w", port, err)
 	}
 	url := "http://" + listener.Addr().String()
-	fmt.Printf("Create album tool running at %s\n", url)
+	fmt.Printf("Manage Albums running at %s\n", url)
 	fmt.Println("Open that page in your browser, and press Ctrl-C here when done.")
 	if runtime.GOOS == "darwin" {
 		// Best-effort: the server works fine if the browser open

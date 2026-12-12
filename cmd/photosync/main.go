@@ -25,7 +25,7 @@
 //
 // The older single-step tools (sortlocal, suggestnames, labelui,
 // labelphotos, findmissing, createalbum, createalbumui) remain as
-// manual backups. The create-album tool is also hosted in this
+// manual backups. Manage Albums is also hosted in this
 // app as a side tool (/createalbum/).
 //
 // Usage:

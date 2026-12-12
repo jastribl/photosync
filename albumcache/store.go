@@ -193,7 +193,7 @@ func (s *Store) RefreshAsync() {
 
 // RefreshSync fetches the album list now and folds it into the
 // cache before returning, so the caller reads the API's current
-// list — the create-album tool after creating albums, and the
+// list — Manage Albums after creating albums, and the
 // first build when there is no cache to serve. It runs even if a
 // background refresh is in flight; the fetch ordering in
 // applyLocked keeps the older fetch from landing over this one.
@@ -380,7 +380,7 @@ func (s *Store) SetHidden(id string, hidden bool) error {
 }
 
 // MarkHidden hides the given albums in one cache write — the
-// create-album tool auto-hiding the stock albums it just created,
+// Manage Albums auto-hiding the stock albums it just created,
 // so they stay out of labelling until one is renamed for use
 // (the ID+title rule unhides it then). Only the named albums are
 // touched. IDs not in the cache (the refresh after creation did
