@@ -597,40 +597,32 @@ func TestRailLowStockWarning(t *testing.T) {
 	}
 }
 
-// The remembered folder lives in preferences.json now. A leftover
-// cache/photosync-last-folder.txt is adopted into preferences on
-// first read and deleted; remembering a folder never writes the
-// text file again.
-func TestLastFolderInPreferencesWithLegacyAdoption(t *testing.T) {
+// The remembered folder lives in preferences.json: remembering
+// writes the lastFolder key (preserving the theme sharing the
+// file), and lastFolder reads it back. The old
+// cache/photosync-last-folder.txt is gone for good — nothing
+// reads or writes it.
+func TestLastFolderInPreferences(t *testing.T) {
 	root := gateRoot(t, []string{"2026-11-19 - Souvla"}, nil)
 	s, _ := newPhotosyncTestServer(t, "")
-	legacyPath := filepath.Join(filepath.Dir(s.prefsPath), legacyLastFolderName)
-	if err := os.WriteFile(legacyPath, []byte(root+"\n"), 0o644); err != nil {
-		t.Fatal(err)
+	if got := s.lastFolder(); got != "" {
+		t.Fatalf("lastFolder with nothing stored = %q, want empty", got)
 	}
-	if got := s.lastFolder(); got != root {
-		t.Fatalf("lastFolder after adoption = %q, want %q", got, root)
-	}
-	if got := preferences.LastFolder(s.prefsPath); got != root {
-		t.Errorf("preferences lastFolder = %q, want adopted %q", got, root)
-	}
-	if _, err := os.Stat(legacyPath); !os.IsNotExist(err) {
-		t.Errorf("legacy last-folder file should be deleted after adoption, stat err = %v", err)
-	}
-
-	// Remembering writes preferences only — no text file reappears,
-	// and the theme sharing the file is preserved.
 	if err := preferences.SetTheme(s.prefsPath, preferences.ThemeLight); err != nil {
 		t.Fatal(err)
 	}
 	s.rememberFolder(root)
-	if _, err := os.Stat(legacyPath); !os.IsNotExist(err) {
-		t.Errorf("rememberFolder must not write the legacy text file, stat err = %v", err)
+	if got := preferences.LastFolder(s.prefsPath); got != root {
+		t.Errorf("preferences lastFolder = %q, want %q", got, root)
 	}
 	if got := preferences.Theme(s.prefsPath); got != preferences.ThemeLight {
 		t.Errorf("theme after rememberFolder = %q, want light preserved", got)
 	}
 	if got := s.lastFolder(); got != root {
 		t.Errorf("lastFolder = %q, want %q", got, root)
+	}
+	legacyPath := filepath.Join(filepath.Dir(s.prefsPath), "photosync-last-folder.txt")
+	if _, err := os.Stat(legacyPath); !os.IsNotExist(err) {
+		t.Errorf("the legacy last-folder text file must never be written, stat err = %v", err)
 	}
 }

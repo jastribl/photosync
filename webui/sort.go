@@ -33,12 +33,6 @@ import (
 	"github.com/jastribl/photosync/sorting"
 )
 
-// legacyLastFolderName is the old plain-text file the last-used
-// root folder used to be remembered in, beside preferences.json.
-// It is only read once, to adopt its value into preferences (see
-// lastFolder); nothing writes it anymore.
-const legacyLastFolderName = "photosync-last-folder.txt"
-
 // sortState is the sort step's state, guarded by its own mutex so a
 // sort (or a Picker wait) does not block naming or labelling.
 type sortState struct {
@@ -419,41 +413,11 @@ func (s *Server) lastFolder() string {
 	if s.prefsPath == "" {
 		return ""
 	}
-	folder := preferences.LastFolder(s.prefsPath)
-	if folder == "" {
-		folder = s.adoptLegacyLastFolder()
-	}
-	root, err := validateRootPath(folder)
+	root, err := validateRootPath(preferences.LastFolder(s.prefsPath))
 	if err != nil {
 		return ""
 	}
 	return root
-}
-
-// adoptLegacyLastFolder is the one-time adoption of the old
-// cache/photosync-last-folder.txt: when preferences has no
-// lastFolder yet but the text file does, its value moves into
-// preferences and the text file is deleted, so the remembered
-// folder survives the move. Returns the adopted value, or "".
-func (s *Server) adoptLegacyLastFolder() string {
-	legacyPath := filepath.Join(filepath.Dir(s.prefsPath), legacyLastFolderName)
-	data, err := os.ReadFile(legacyPath)
-	if err != nil {
-		return ""
-	}
-	folder := strings.TrimSpace(string(data))
-	if folder == "" {
-		return ""
-	}
-	if err := preferences.SetLastFolder(s.prefsPath, folder); err != nil {
-		// Keep the text file: it is still the only copy.
-		log.Printf("last folder: cannot adopt %s into %s: %v", legacyPath, s.prefsPath, err)
-		return folder
-	}
-	if err := os.Remove(legacyPath); err != nil {
-		log.Printf("last folder: adopted %s but cannot delete it: %v", legacyPath, err)
-	}
-	return folder
 }
 
 func (s *Server) handleChooseIndex(w http.ResponseWriter, r *http.Request) {
