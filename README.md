@@ -293,7 +293,12 @@ The flow, per album:
    goes after (with how many fallbacks follow if that photo is
    missing), or "at the front" for the last folder's label. A checked
    folder with no photos in the album is shown as skipped, not
-   silently dropped.
+   silently dropped. Label text is editable per album in the plan —
+   one album's label for a folder can differ from another album's
+   and from the local folder name; edited labels are marked, Reset
+   restores the folder name (empty text does too), and edits are
+   remembered with the matrix choices. The preview always shows
+   exactly the text the run will write.
 5. Run it: one label at a time, in plan order, with per-label results
    and the same log lines the CLI prints. Stop finishes the current
    label, then stops — the labels already added stay.

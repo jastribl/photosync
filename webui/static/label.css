@@ -214,6 +214,10 @@ input[type="text"], select {
 .plan-list li { padding: 4px 0; border-bottom: 1px solid var(--border); }
 .plan-list li:last-child { border-bottom: none; }
 .plan-text { font-weight: 600; }
+.plan-hint { margin: 4px 0 8px; }
+.plan-text-input { width: min(340px, 60%); font-weight: 600; }
+.plan-edited { color: #92400e; font-size: 12px; font-weight: 600; }
+.plan-reset { padding: 2px 8px; font-size: 12px; color: var(--muted); }
 .plan-note { color: var(--muted); }
 .plan-skipped .plan-text { color: var(--muted); font-weight: 400; }
 

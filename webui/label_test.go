@@ -466,3 +466,80 @@ func TestLabelPickSaveDefaultNameAndDelete(t *testing.T) {
 		t.Error("loading a deleted saved selection should be refused")
 	}
 }
+
+// Edited label text is scoped per album: the preview and the run
+// write the edited text for that album only, the other album keeps
+// the folder name, edits persist across servers (like the matrix),
+// and empty text resets to the folder name.
+func TestLabelEditedTextPerAlbum(t *testing.T) {
+	s, stub := newLabelTestServer(t)
+	pickAlbum(t, s, "album-1", 3)
+	pickAlbum(t, s, "album-2", 3)
+
+	status, body := postJSON(t, s, "/api/label/albums/album-1/label-text",
+		`{"folderId":"2026-11-20","text":"Beach day"}`)
+	if status != http.StatusOK || !body["ok"].(bool) || body["text"] != "Beach day" || body["edited"] != true {
+		t.Fatalf("set label text: status %d, body %v", status, body)
+	}
+	planText := func(srv *Server, albumID string) (string, bool) {
+		t.Helper()
+		_, planBody := getJSON(t, srv, "/api/label/plan/"+albumID)
+		items := planBody["items"].([]any)
+		first := items[0].(map[string]any)
+		edited, _ := first["edited"].(bool)
+		return first["text"].(string), edited
+	}
+	if text, edited := planText(s, "album-1"); text != "Beach day" || !edited {
+		t.Errorf("album-1 plan text = %q edited %v, want the edited text marked edited", text, edited)
+	}
+	if text, edited := planText(s, "album-2"); text != "2026-11-20" || edited {
+		t.Errorf("album-2 plan text = %q edited %v, want the folder name, unedited", text, edited)
+	}
+
+	// The run writes the edited text.
+	status, body = postJSON(t, s, "/api/label/run/album-1", "{}")
+	if status != http.StatusOK || !body["ok"].(bool) {
+		t.Fatalf("run start: status %d, body %v", status, body)
+	}
+	for i := 0; i < 50; i++ {
+		_, body = getJSON(t, s, "/api/label/run/status")
+		if body["run"].(map[string]any)["done"].(bool) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if len(stub.enrichments) != 2 || stub.enrichments[0].text != "Beach day" ||
+		stub.enrichments[1].text != "2026-11-21" {
+		t.Fatalf("enrichments = %+v, want the edited text then the folder name", stub.enrichments)
+	}
+
+	// The edit persists across servers, like the matrix choices.
+	s2 := newTestServer(t, s.rootDir, suggest.NewStubClient())
+	stub2 := &stubPhotosClient{
+		albums:         []*photos.Album{{ID: "album-1", Title: "Trip A"}, {ID: "album-2", Title: "Trip B"}},
+		sessionItems:   labelItems(),
+		missingAnchors: map[string]bool{},
+	}
+	s2.photos = stub2
+	s2.label = newLabelState(s.label.savedPath, s.label.selectionsPath, s.label.albumsPath, s.label.hiddenPath, s.label.usagePath)
+	waitAlbumsRefreshed(t, s2)
+	pickAlbum(t, s2, "album-1", 3)
+	if text, edited := planText(s2, "album-1"); text != "Beach day" || !edited {
+		t.Errorf("album-1 plan text on a fresh server = %q edited %v, want the remembered edit", text, edited)
+	}
+
+	// Whitespace-only text resets to the folder name.
+	status, body = postJSON(t, s, "/api/label/albums/album-1/label-text",
+		`{"folderId":"2026-11-20","text":"   "}`)
+	if status != http.StatusOK || !body["ok"].(bool) || body["text"] != "2026-11-20" || body["edited"] != false {
+		t.Fatalf("reset label text: status %d, body %v", status, body)
+	}
+	if text, edited := planText(s, "album-1"); text != "2026-11-20" || edited {
+		t.Errorf("album-1 plan text after reset = %q edited %v, want the folder name", text, edited)
+	}
+	// An unknown folder is refused.
+	if _, body := postJSON(t, s, "/api/label/albums/album-1/label-text",
+		`{"folderId":"nope","text":"x"}`); body["ok"].(bool) {
+		t.Error("editing a label for an unknown folder should be refused")
+	}
+}

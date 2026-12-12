@@ -15,6 +15,7 @@ let planKey = {}; // album ID -> key the plan was fetched for
 let pickPollers = {}; // album ID -> interval id
 let refreshTimer = null; // quick state re-poll while albums refresh
 let saveNameDrafts = {}; // album ID -> typed save name, kept across re-renders
+let labelTextDrafts = {}; // "albumID|folderID" -> typed label text, kept across re-renders
 let savedDialogAlbumId = null; // album the Load saved dialog loads into
 let savedDialogLoadingId = null; // saved selection currently loading
 let savedDialogError = "";
@@ -333,15 +334,18 @@ function renderPlans() {
       html += `<p class="hint">Nothing to label: no checked folder has photos in this album.</p>`;
     } else {
       const addable = items.filter((i) => !i.skipped);
-      html += `<ul class="plan-list">`;
+      html += `<p class="hint plan-hint">Label text is editable per album — editing one album's label does not change another album's, or the local folder name. Empty text reverts to the folder name.</p><ul class="plan-list">`;
       for (const item of items) {
         if (item.skipped) {
           html += `<li class="plan-skipped"><span class="plan-text">${esc(item.text)}</span> <span class="plan-note">skipped — ${esc(item.skipReason)}</span></li>`;
-        } else if (item.front) {
-          html += `<li><span class="plan-text">${esc(item.text)}</span> <span class="plan-note">at the front of the album</span></li>`;
-        } else {
-          html += `<li><span class="plan-text">${esc(item.text)}</span> <span class="plan-note">after ${esc(item.anchor)}${item.fallbacks ? ` (${item.fallbacks} fallback${item.fallbacks === 1 ? "" : "s"} if that photo is missing)` : ""}</span></li>`;
+          continue;
         }
+        const draftKey = `${a.id}|${item.folderId}`;
+        const value = labelTextDrafts[draftKey] !== undefined ? labelTextDrafts[draftKey] : item.text;
+        const note = item.front
+          ? "at the front of the album"
+          : `after ${esc(item.anchor)}${item.fallbacks ? ` (${item.fallbacks} fallback${item.fallbacks === 1 ? "" : "s"} if that photo is missing)` : ""}`;
+        html += `<li><input type="text" class="plan-text-input" data-album="${esc(a.id)}" data-folder="${esc(item.folderId)}" value="${esc(value)}" aria-label="Label text for ${esc(item.folderId)} in ${esc(a.title)}">${item.edited ? ` <span class="plan-edited" title="Edited for this album — the folder name is unchanged">edited</span> <button type="button" class="plan-reset" data-action="reset-label-text" data-folder="${esc(item.folderId)}" title="Reset to the folder name">Reset</button>` : ""} <span class="plan-note">${note}</span></li>`;
       }
       html += `</ul>`;
       if (addable.length) {
@@ -552,6 +556,10 @@ document.addEventListener("click", async (e) => {
     openSavedDialog(albumId, album ? album.title : "");
     return;
   }
+  if (action === "reset-label-text") {
+    await setLabelText(albumId, target.dataset.folder, "");
+    return;
+  }
   if (action === "run-album") {
     const data = await postJSON(`/api/label/run/${encodeURIComponent(albumId)}`);
     if (!data.ok) {
@@ -566,6 +574,11 @@ document.addEventListener("click", async (e) => {
 });
 
 document.addEventListener("change", async (e) => {
+  const textInput = e.target.closest(".plan-text-input");
+  if (textInput) {
+    await setLabelText(textInput.dataset.album, textInput.dataset.folder, textInput.value);
+    return;
+  }
   const target = e.target.closest("[data-action]");
   if (!target) return;
   const action = target.dataset.action;
@@ -589,11 +602,39 @@ document.addEventListener("change", async (e) => {
   }
 });
 
+// setLabelText posts one album's edited label text for one folder
+// (empty resets to the folder name), then refetches that album's
+// plan so the preview shows exactly what the run will write.
+async function setLabelText(albumId, folderId, text) {
+  const data = await postJSON(`/api/label/albums/${encodeURIComponent(albumId)}/label-text`, { folderId, text });
+  if (!data.ok) {
+    showError(data.error || "Could not save the label text.");
+    return;
+  }
+  delete labelTextDrafts[`${albumId}|${folderId}`];
+  delete plans[albumId];
+  delete planKey[albumId];
+  await loadState();
+}
+
 document.addEventListener("input", (e) => {
-  const input = e.target.closest(".save-name");
-  if (!input) return;
-  const albumEl = input.closest("[data-album]");
-  if (albumEl) saveNameDrafts[albumEl.dataset.album] = input.value;
+  const saveInput = e.target.closest(".save-name");
+  if (saveInput) {
+    const albumEl = saveInput.closest("[data-album]");
+    if (albumEl) saveNameDrafts[albumEl.dataset.album] = saveInput.value;
+    return;
+  }
+  const textInput = e.target.closest(".plan-text-input");
+  if (textInput) {
+    labelTextDrafts[`${textInput.dataset.album}|${textInput.dataset.folder}`] = textInput.value;
+  }
+});
+
+// Enter commits a label-text edit (blur fires change).
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.closest && e.target.closest(".plan-text-input")) {
+    e.target.blur();
+  }
 });
 
 // Backdrop click closes the dialog (a click on the dialog element
