@@ -16,6 +16,7 @@ import (
 	"github.com/jastribl/photosync/findmissing"
 	"github.com/jastribl/photosync/photos"
 	"github.com/jastribl/photosync/preferences"
+	"github.com/jastribl/photosync/savedselections"
 	"github.com/jastribl/photosync/suggest"
 	"github.com/jastribl/photosync/testutil"
 )
@@ -625,5 +626,132 @@ func TestLastFolderInPreferences(t *testing.T) {
 	legacyPath := filepath.Join(filepath.Dir(s.prefsPath), "photosync-last-folder.txt")
 	if _, err := os.Stat(legacyPath); !os.IsNotExist(err) {
 		t.Errorf("the legacy last-folder text file must never be written, stat err = %v", err)
+	}
+}
+
+// TestSortPickSaveLoadAndClear: a sort pick is retained after
+// sorting, saves into the shared list as a random selection
+// (duplicate name asks first), loads back to sort newly-loose
+// files, and clears. Album selections are neither listed nor
+// loadable in the sort step.
+func TestSortPickSaveLoadAndClear(t *testing.T) {
+	root := sortRoot(t)
+	s, stub := newPhotosyncTestServer(t, root)
+	// Seed an album selection: it must stay in the file untouched
+	// but never show or load in the sort step.
+	albumSel := savedselections.Selection{
+		ID: "album-1", Name: "Album pick", Kind: savedselections.KindAlbum,
+		SavedAt: time.Now(), Items: labelItems(),
+	}
+	if err := savedselections.Write(s.label.savedPath, []savedselections.Selection{albumSel}); err != nil {
+		t.Fatal(err)
+	}
+	stub.sessionItems = []*photos.MediaItem{
+		{ID: "1", Filename: "dated.jpg", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-20T15:00:00Z"}},
+		{ID: "2", Filename: "later.jpg", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-21T15:00:00Z"}},
+	}
+	postJSON(t, s, "/api/sort/picker/start", "{}")
+	if _, body := getJSON(t, s, "/api/sort/picker/status"); !body["done"].(bool) {
+		t.Fatalf("pick status = %v, want done", body)
+	}
+	_, body := getJSON(t, s, "/api/sort/state")
+	state := body["state"].(map[string]any)
+	if state["pickCount"].(float64) != 2 {
+		t.Fatalf("pickCount = %v, want 2 retained after sorting", state["pickCount"])
+	}
+	if _, ok := state["saved"]; ok {
+		t.Errorf("saved = %v, want none listed (album kind is not offered)", state["saved"])
+	}
+
+	// Save under a name; the same name again asks first.
+	_, body = postJSON(t, s, "/api/sort/picker/save", `{"name":"Trip"}`)
+	if !body["ok"].(bool) || body["saved"].(map[string]any)["kind"] != "random" {
+		t.Fatalf("save = %v, want ok random selection", body)
+	}
+	savedID := body["saved"].(map[string]any)["id"].(string)
+	_, body = postJSON(t, s, "/api/sort/picker/save", `{"name":"Trip"}`)
+	if body["ok"].(bool) || !body["duplicate"].(bool) {
+		t.Fatalf("duplicate save = %v, want duplicate prompt", body)
+	}
+	_, body = postJSON(t, s, "/api/sort/picker/save", `{"name":"Trip","decision":"overwrite"}`)
+	if !body["ok"].(bool) || body["saved"].(map[string]any)["id"] != savedID {
+		t.Fatalf("overwrite = %v, want ok keeping ID %s", body, savedID)
+	}
+	_, body = getJSON(t, s, "/api/sort/state")
+	saved := body["state"].(map[string]any)["saved"].([]any)
+	if len(saved) != 1 || saved[0].(map[string]any)["name"] != "Trip" {
+		t.Fatalf("state saved = %v, want just Trip", saved)
+	}
+
+	// Album selections refuse to load here.
+	_, body = postJSON(t, s, "/api/sort/picker/load", `{"savedId":"album-1"}`)
+	if body["ok"].(bool) || !strings.Contains(body["error"].(string), "album pick") {
+		t.Fatalf("album load = %v, want refusal", body)
+	}
+
+	// A newly-loose file sorts by loading the saved pick.
+	if err := os.WriteFile(filepath.Join(root, "later.jpg"), []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, body = postJSON(t, s, "/api/sort/picker/load", `{"savedId":"`+savedID+`"}`)
+	if !body["ok"].(bool) {
+		t.Fatalf("load = %v, want ok", body)
+	}
+	if _, err := os.Stat(filepath.Join(root, "2026-11-21", "later.jpg")); err != nil {
+		t.Errorf("later.jpg should be sorted by the loaded pick: %v", err)
+	}
+	state = body["state"].(map[string]any)
+	if state["pickName"] != "Trip" || state["pickCount"].(float64) != 2 {
+		t.Errorf("pick after load = %v/%v, want Trip/2", state["pickName"], state["pickCount"])
+	}
+
+	// Clear drops the pick; saving then has nothing to save.
+	_, body = postJSON(t, s, "/api/sort/picker/clear", "{}")
+	if body["state"].(map[string]any)["pickCount"].(float64) != 0 {
+		t.Errorf("pickCount after clear = %v, want 0", body["state"])
+	}
+	_, body = postJSON(t, s, "/api/sort/picker/save", `{"name":"Nope"}`)
+	if body["ok"].(bool) {
+		t.Errorf("save after clear = %v, want refusal", body)
+	}
+
+	// Delete removes it from the shared list; the album selection
+	// seeded earlier is still in the file.
+	_, body = postJSON(t, s, "/api/sort/saved/delete", `{"savedId":"`+savedID+`"}`)
+	if !body["ok"].(bool) {
+		t.Fatalf("delete = %v, want ok", body)
+	}
+	onDisk, err := savedselections.Read(s.label.savedPath)
+	if err != nil || len(onDisk) != 1 || onDisk[0].ID != "album-1" {
+		t.Errorf("on disk = %v, %v; want only the album selection", onDisk, err)
+	}
+}
+
+// TestSortPickLoadExpiredSession: an expired saved session loads
+// from the stored items, marked stale, and still sorts.
+func TestSortPickLoadExpiredSession(t *testing.T) {
+	root := sortRoot(t)
+	s, _ := newPhotosyncTestServer(t, root)
+	expired := savedselections.Selection{
+		ID: "old-1", Name: "Old", Kind: savedselections.KindRandom,
+		SavedAt: time.Now(), SessionID: "gone",
+		SessionExpires: time.Now().Add(-time.Hour),
+		Items: []*photos.MediaItem{
+			{ID: "1", Filename: "dated.jpg", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-20T15:00:00Z"}},
+		},
+	}
+	if err := savedselections.Write(s.label.savedPath, []savedselections.Selection{expired}); err != nil {
+		t.Fatal(err)
+	}
+	_, body := postJSON(t, s, "/api/sort/picker/load", `{"savedId":"old-1"}`)
+	if !body["ok"].(bool) {
+		t.Fatalf("load = %v, want ok from stored items", body)
+	}
+	state := body["state"].(map[string]any)
+	if state["pickStale"] != "expired" {
+		t.Errorf("pickStale = %v, want expired", state["pickStale"])
+	}
+	if _, err := os.Stat(filepath.Join(root, "2026-11-20", "dated.jpg")); err != nil {
+		t.Errorf("dated.jpg should be sorted by the expired pick: %v", err)
 	}
 }

@@ -146,7 +146,13 @@ The steps:
    King`), sorted files go into it instead of a bare date folder
    beside it, so an already-named day is never split in two; with
    several named folders for one date the file is left over rather
-   than guessed into one of them. Only picture/video
+   than guessed into one of them. A Picker pick is retained after
+   sorting: **Save** it under a name in the shared saved-selections
+   list (ad-hoc/random kind, like a findmissing pictures pick), or
+   **Load saved** to sort with an earlier pick instead of picking
+   again — album picks are not offered here. Loading sorts the
+   loose files right away, like a fresh pick completing; an expired
+   saved session loads from the stored items and says so. Only picture/video
    files count as unsorted (`.jpg`, `.heic`, `.png`, `.mov`, …);
    `.DS_Store` and other files are ignored.
 2. **Name** (`/name`) — the suggestnames flow below, unchanged.
