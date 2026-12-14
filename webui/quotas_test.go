@@ -16,8 +16,9 @@ import (
 )
 
 // quotasTestServer is the photosync app with both tally files in a
-// temp dir, pre-seeded relative to today so history/warning
-// assertions hold on any run date.
+// temp dir, pre-seeded relative to today so the warning
+// assertions hold on any run date. Earlier periods ride along
+// to prove seeding preserves them.
 func quotasTestServer(t *testing.T) (*Server, string, string) {
 	t.Helper()
 	s, _ := newPhotosyncTestServer(t, t.TempDir())
@@ -29,14 +30,14 @@ func quotasTestServer(t *testing.T) (*Server, string, string) {
 
 	now := time.Now()
 	days := map[string]int{}
-	for i := 0; i < 9; i++ { // today + 8 earlier days; history caps at 7
+	for i := 0; i < 9; i++ { // today + 8 earlier days
 		days[now.AddDate(0, 0, -i).Format("2006-01-02")] = 100 + i
 	}
 	days[now.Format("2006-01-02")] = 8500 // past the 80% warning line
 	writeTally(t, libraryPath, map[string]any{"days": days, "since": "2026-12-01"})
 
 	months := map[string]int{}
-	for i := 0; i < 8; i++ { // this month + 7 earlier; history caps at 6
+	for i := 0; i < 8; i++ { // this month + 7 earlier
 		months[now.AddDate(0, -i, 0).Format("2006-01")] = 200 + i
 	}
 	months[now.Format("2006-01")] = 194
@@ -127,15 +128,10 @@ func TestQuotasState(t *testing.T) {
 	if library["cacheFile"] != "photos-usage.json" || library["consoleUrl"] != quotas.LibraryConsoleURL {
 		t.Errorf("library cache/console = %v / %v", library["cacheFile"], library["consoleUrl"])
 	}
-	history, _ := library["history"].([]any)
-	if len(history) != 7 {
-		t.Fatalf("library history = %d entries, want capped at 7", len(history))
-	}
-	first, _ := history[0].(map[string]any)
-	if first["period"] != time.Now().Format("2006-01-02") || first["count"] != float64(8500) {
-		t.Errorf("library history should start today newest-first, got %v", first)
-	}
 
+	if _, ok := library["history"]; ok {
+		t.Error("history should no longer be served")
+	}
 	places := quotaByID(t, body, "places")
 	if places["count"] != float64(194) || places["limit"] != float64(suggest.MonthlyFreeTierCalls) {
 		t.Errorf("places count/limit = %v/%v, want 194/%d", places["count"], places["limit"], suggest.MonthlyFreeTierCalls)
@@ -146,10 +142,7 @@ func TestQuotasState(t *testing.T) {
 	if places["cacheFile"] != "places-usage.json" || places["consoleUrl"] != quotas.PlacesConsoleURL {
 		t.Errorf("places cache/console = %v / %v", places["cacheFile"], places["consoleUrl"])
 	}
-	placesHistory, _ := places["history"].([]any)
-	if len(placesHistory) != 6 {
-		t.Errorf("places history = %d entries, want capped at 6", len(placesHistory))
-	}
+
 }
 
 func TestQuotasSeedBoth(t *testing.T) {

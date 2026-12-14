@@ -436,7 +436,7 @@ tracked tallies in one place — Photos Library API calls today
 against 10,000/day (`cache/photos-usage.json`) and Places Nearby
 Search calls this month against the 5,000/month free tier
 (`cache/places-usage.json`) — with what counts against each,
-recent history (last 7 days / last 6 months), a link to each
+counting-since, a link to each
 API's Google Cloud Console quotas page (select the right
 project there; no project is hardcoded), and a seed/edit control
 per quota that sets the current period's count to an exact value

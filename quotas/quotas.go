@@ -6,14 +6,16 @@
 // API quotas management page, served by the photosync app and by
 // the standalone tools alike so the numbers cannot drift between
 // pages. The Picker API quota (100,000 requests/minute) is not
-// tracked; it is effectively unlimited at this app's volume.
+// tracked; it is effectively unlimited at this app's volume. Only
+// the current period is displayed (history lists were cut Dec 13,
+// 2026); the stored per-period maps stay on disk — tiny, and they
+// are the seeding/verification record.
 package quotas
 
 import (
 	"encoding/json"
 	"net/http"
 	"path/filepath"
-	"sort"
 	"time"
 
 	"github.com/jastribl/photosync/photos"
@@ -28,58 +30,18 @@ const (
 	PlacesConsoleURL  = "https://console.cloud.google.com/apis/api/places.googleapis.com/quotas"
 )
 
-type HistoryEntry struct {
-	Period  string `json:"period"`  // "2026-12-12" or "2026-12"
-	Display string `json:"display"` // "Dec 12, 2026" or "Dec 2026"
-	Count   int    `json:"count"`
-}
-
 type View struct {
-	ID            string         `json:"id"` // "library" or "places"
-	Name          string         `json:"name"`
-	CountsAgainst string         `json:"countsAgainst"`
-	PeriodLabel   string         `json:"periodLabel"` // "today" / "this month"
-	PeriodDisplay string         `json:"periodDisplay"`
-	Count         int            `json:"count"`
-	Limit         int            `json:"limit"`
-	Warning       bool           `json:"warning"` // at or past 80% of the limit
-	CacheFile     string         `json:"cacheFile"`
-	ConsoleURL    string         `json:"consoleUrl"`
-	SinceDisplay  string         `json:"sinceDisplay,omitempty"`
-	History       []HistoryEntry `json:"history"`
-}
-
-// history flattens a per-period tally map into newest-first
-// entries, capped at max. Period keys sort lexicographically in
-// both tally formats ("2006-01-02" days, "2006-01" months).
-func history(counts map[string]int, max int, display func(string) string) []HistoryEntry {
-	periods := make([]string, 0, len(counts))
-	for p := range counts {
-		periods = append(periods, p)
-	}
-	sort.Sort(sort.Reverse(sort.StringSlice(periods)))
-	if len(periods) > max {
-		periods = periods[:max]
-	}
-	entries := make([]HistoryEntry, 0, len(periods))
-	for _, p := range periods {
-		entries = append(entries, HistoryEntry{Period: p, Display: display(p), Count: counts[p]})
-	}
-	return entries
-}
-
-func dayDisplay(period string) string {
-	if t, err := time.Parse("2006-01-02", period); err == nil {
-		return t.Format("Jan 2, 2006")
-	}
-	return period
-}
-
-func monthDisplay(period string) string {
-	if t, err := time.Parse("2006-01", period); err == nil {
-		return t.Format("Jan 2006")
-	}
-	return period
+	ID            string `json:"id"` // "library" or "places"
+	Name          string `json:"name"`
+	CountsAgainst string `json:"countsAgainst"`
+	PeriodLabel   string `json:"periodLabel"` // "today" / "this month"
+	PeriodDisplay string `json:"periodDisplay"`
+	Count         int    `json:"count"`
+	Limit         int    `json:"limit"`
+	Warning       bool   `json:"warning"` // at or past 80% of the limit
+	CacheFile     string `json:"cacheFile"`
+	ConsoleURL    string `json:"consoleUrl"`
+	SinceDisplay  string `json:"sinceDisplay,omitempty"`
 }
 
 // State reads both tallies fresh from disk, so every display shows
@@ -104,7 +66,6 @@ func State(libraryPath, placesPath string, now time.Time) []View {
 			CacheFile:     filepath.Base(libraryPath),
 			ConsoleURL:    LibraryConsoleURL,
 			SinceDisplay:  library.SinceDisplay(),
-			History:       history(library.Days, 7, dayDisplay),
 		},
 		{
 			ID:            "places",
@@ -118,7 +79,6 @@ func State(libraryPath, placesPath string, now time.Time) []View {
 			CacheFile:     filepath.Base(placesPath),
 			ConsoleURL:    PlacesConsoleURL,
 			SinceDisplay:  places.SinceDisplay(),
-			History:       history(places.Months, 6, monthDisplay),
 		},
 	}
 }

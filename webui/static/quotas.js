@@ -17,13 +17,6 @@
 
   function quotaCard(q) {
     var pct = q.limit > 0 ? Math.min(100, (q.count / q.limit) * 100) : 0;
-    var history = "";
-    if (q.history && q.history.length) {
-      history = '<h3>Recent ' + (q.id === "library" ? "days" : "months") + '</h3><ul class="quota-history">' +
-        q.history.map(function (h) {
-          return "<li><span>" + esc(h.display) + "</span><span>" + fmt(h.count) + "</span></li>";
-        }).join("") + "</ul>";
-    }
     var since = q.sinceDisplay ? ' · counting since ' + esc(q.sinceDisplay) : "";
     return '<section class="card quota-card" data-quota="' + esc(q.id) + '">' +
       "<h2>" + esc(q.name) + "</h2>" +
@@ -37,7 +30,6 @@
       '<p class="hint">Stored in <code>cache/' + esc(q.cacheFile) + '</code>. ' +
         '<a href="' + esc(q.consoleUrl) + '" target="_blank" rel="noopener">Check usage in Google Cloud Console ↗</a>' +
         " — make sure the right project is selected there.</p>" +
-      history +
       '<form class="seed-form" data-seed-form="' + esc(q.id) + '">' +
         '<label>Set ' + esc(q.periodLabel) + ' count to ' +
         '<input type="number" min="0" step="1" inputmode="numeric" ' +
