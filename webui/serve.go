@@ -19,37 +19,6 @@ import (
 	"github.com/jastribl/photosync/suggest"
 )
 
-// Serve starts the web UI for cfg and blocks until the user stops it
-// with Ctrl-C. It listens on 127.0.0.1:port — 8765 by default, so the
-// URL is the same every run and can be bookmarked (never 8080, which
-// the Photos OAuth callback uses) — prints the URL, and opens it in
-// the browser on macOS (best-effort; elsewhere it just prints the
-// URL). If the port is already in use it says so plainly instead of
-// silently picking another one: use --port to pick a different port.
-func Serve(cfg suggest.Config, port int) error {
-	s, err := NewServer(cfg)
-	if err != nil {
-		return err
-	}
-	return serve(s, port, "Suggestnames web UI")
-}
-
-// ServeLabel starts the same web UI with the labelling page attached
-// (the /label page, with a Photos client), on 127.0.0.1:port — 8767
-// by default, so the three web UIs sit on adjacent ports (8765
-// suggestnames, 8766 findmissing, 8767 labelui) — and blocks until
-// the user stops it with Ctrl-C. The naming page is still there at
-// /, so one server covers naming then labelling for a root dir.
-func ServeLabel(cfg suggest.Config, photosClient PhotosClient, port int) error {
-	s, err := NewServer(cfg)
-	if err != nil {
-		return err
-	}
-	s.photos = photosClient
-	s.label = newLabelState(savedselections.NewStore(savedselections.DefaultPath), albumcache.NewStore(photosClient, albumcache.DefaultPath), photos.DefaultUsagePath)
-	return serve(s, port, "Labelui web UI")
-}
-
 // ServePhotosync starts the end-to-end app (cmd/photosync): folder
 // choice, then sort -> name -> album diff -> label for one
 // root dir, on

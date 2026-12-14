@@ -35,15 +35,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
-	"os"
-	"os/exec"
-	"os/signal"
-	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 
 	"github.com/jastribl/photosync/albumcache"
 	"github.com/jastribl/photosync/photos"
@@ -561,32 +555,4 @@ func writeJSON(w http.ResponseWriter, v any) {
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		log.Printf("write json: %v", err)
 	}
-}
-
-// Serve starts the standalone tool on 127.0.0.1:port and blocks
-// until Ctrl-C, like findmissing standalone.
-func Serve(client Client, port int) error {
-	s := NewServer(client, nil)
-	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
-	if err != nil {
-		return fmt.Errorf("cannot listen on 127.0.0.1:%d (is another create-album web UI already running? use --port to pick another): %w", port, err)
-	}
-	url := "http://" + listener.Addr().String()
-	fmt.Printf("Manage Albums running at %s\n", url)
-	fmt.Println("Open that page in your browser, and press Ctrl-C here when done.")
-	if runtime.GOOS == "darwin" {
-		// Best-effort: the server works fine if the browser open
-		// fails and the user pastes the URL by hand.
-		_ = exec.Command("open", url).Start()
-	}
-
-	server := &http.Server{Handler: s.Handler()}
-	go func() {
-		_ = server.Serve(listener)
-	}()
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	<-stop
-	fmt.Println("\nStopping the web UI.")
-	return server.Close()
 }

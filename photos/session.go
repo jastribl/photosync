@@ -3,9 +3,6 @@ package photos
 import (
 	"encoding/json"
 	"fmt"
-	"log"
-	"os/exec"
-	"time"
 )
 
 func (m *Client) NewPickerSession() (*PickerSession, error) {
@@ -35,30 +32,4 @@ func (m *Client) GetSessionInfo(sessionID string) (*PickerSession, error) {
 	err = json.NewDecoder(resp.Body).Decode(d)
 
 	return d, err
-}
-
-func (m *Client) WaitForSession(session *PickerSession) (*PickerSession, error) {
-	err := exec.Command("open", session.PickerURI).Start()
-	if err != nil {
-		return nil, err
-	}
-
-	sessionInfo := &PickerSession{}
-	for true {
-		log.Print("Checking session state...")
-		sessionInfo, err = m.GetSessionInfo(session.ID)
-		if err != nil {
-			return nil, err
-		}
-		if sessionInfo.MediaItemsSet {
-			break
-		} else {
-			log.Print("Media items not set yet, sleeping 5s...")
-			time.Sleep(5 * time.Second)
-		}
-	}
-
-	log.Print("Session waiting complete!")
-
-	return sessionInfo, nil
 }

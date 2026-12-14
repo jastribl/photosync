@@ -188,12 +188,6 @@ func TestStubClientNeverCounts(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("usage file exists after stub calls, want no file created")
 	}
-	if !IsStubClient(NewStubClient()) {
-		t.Errorf("IsStubClient(stub) = false, want true")
-	}
-	if IsStubClient(CountingClient(NewStubClient(), path)) {
-		t.Errorf("IsStubClient(wrapped stub) = true, want false (the wrapper is what counts)")
-	}
 }
 
 func TestRESTClientQuotaExceeded(t *testing.T) {

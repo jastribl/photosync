@@ -209,17 +209,9 @@ func (c *countingClient) SearchNearby(ctx context.Context, lat, lng, radiusM flo
 	return c.inner.SearchNearby(ctx, lat, lng, radiusM, maxResults)
 }
 
-// IsStubClient reports whether the client is the offline stub (no real
-// API calls, nothing to count). The web UI uses it to say the usage
-// total is not being counted in --stub mode.
-func IsStubClient(c PlacesClient) bool {
-	_, ok := c.(*stubClient)
-	return ok
-}
-
 // stubClient returns canned places near the requested point, with no
-// network. It exists so the tool and its tests can run end to end
-// offline (--stub); the places are fixed, only their positions move with
+// network. It exists so tests can run end to end offline; the
+// places are fixed, only their positions move with
 // the requested centroid. It honors maxResults up to the size of its
 // canned list, so the web UI's "show more" control can be exercised
 // offline too.
