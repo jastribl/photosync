@@ -1,6 +1,6 @@
 export MAKEFLAGS="-j 16"
 
-.PHONY: run build_all clean check app-simple
+.PHONY: run build_all clean check app-simple app-menubar
 
 # Default target: bare `make` builds the app, then starts it. The
 # recipe only runs if the build succeeds, so a failed build never
@@ -22,3 +22,6 @@ check: build_all
 # for copying to /Applications. Launch-on-demand, never at login.
 app-simple:
 	./macos/build-simple.sh
+
+app-menubar:
+	./macos/build-menubar.sh
