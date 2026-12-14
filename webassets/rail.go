@@ -96,7 +96,11 @@ func (r Rail) HTML() string {
 	if r.StockLow {
 		b.WriteString(StockBadgeHTML(r.ManageAlbumsHref, r.StockReady, r.StockTotal))
 	}
-	b.WriteString(`</div></div>`)
+	// Quit stops the server from the page (POST /api/shutdown,
+	// wired in quotas-header.js, which every page loads) — the
+	// close path for the Mac launchers, and handy from a
+	// terminal launch too.
+	b.WriteString(`</div><button type="button" class="rail-quit" data-photosync-quit title="Stop the Photosync server">Quit Photosync</button></div>`)
 	b.WriteString(preferences.ToggleButton(r.Theme))
 	b.WriteString(`</div>`)
 	return b.String()

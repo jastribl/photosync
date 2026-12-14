@@ -169,9 +169,39 @@
     renderStock();
   };
 
+  // Rail Quit button: stop the server from the page, however it
+  // was launched (terminal or either Mac launcher). The custom
+  // header is what the shutdown endpoint requires, so a random
+  // web page cannot kill the local app cross-origin.
+  function wireQuit() {
+    var button = document.querySelector("[data-photosync-quit]");
+    if (!button) return;
+    button.addEventListener("click", function () {
+      if (!window.confirm("Quit Photosync? The server will stop; any work in progress (a labelling run, an unfinished pick) will be interrupted.")) return;
+      button.disabled = true;
+      button.textContent = "Stopping…";
+      fetch("/api/shutdown", { method: "POST", headers: { "X-Photosync-Quit": "1" } })
+        .then(function (r) { return r.json(); })
+        .then(function (body) {
+          if (!body.ok) throw new Error(body.error || "quit refused");
+          var overlay = document.createElement("div");
+          overlay.className = "photosync-stopped";
+          overlay.innerHTML = "<strong>Photosync stopped.</strong>" +
+            "<span>You can close this tab. Relaunch Photosync when you need it again.</span>";
+          document.body.appendChild(overlay);
+        })
+        .catch(function () {
+          button.disabled = false;
+          button.textContent = "Quit Photosync";
+          window.alert("Could not stop Photosync — is the server still running?");
+        });
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     render();
     load();
     setInterval(load, 10000);
+    wireQuit();
   });
 })();

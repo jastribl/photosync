@@ -323,6 +323,26 @@ input[type="text"], select {
   color: var(--text); font-weight: 600; background: var(--accent-soft);
   box-shadow: inset 3px 0 0 var(--accent);
 }
+/* Rail Quit button: stops the server from the page (the Mac
+   launchers' close path). Styled like the rail links, in the
+   danger color on hover so it reads as an exit, not a step. */
+.rail-quit {
+  display: block; width: 100%; text-align: left;
+  padding: 7px 10px; border: none; border-radius: 8px;
+  background: transparent; color: var(--muted); font-size: 13px; cursor: pointer;
+}
+.rail-quit:hover { background: var(--accent-soft); color: var(--danger); }
+.rail-quit:disabled { opacity: 0.55; cursor: default; }
+/* Full-page stopped state after Quit succeeds. */
+.photosync-stopped {
+  position: fixed; inset: 0; z-index: 100;
+  display: flex; flex-direction: column; gap: 8px;
+  align-items: center; justify-content: center;
+  background: var(--bg, var(--surface)); color: var(--text);
+  font-size: 15px; text-align: center; padding: 24px;
+}
+.photosync-stopped strong { font-size: 20px; }
+.photosync-stopped span { color: var(--muted); }
 
 /* Shared album filter bar (webassets/album-filter.js): search
    input, clear button, "N of M albums" count, identical on the

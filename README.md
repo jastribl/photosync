@@ -37,6 +37,14 @@ make check       # build + vet
 ./bin/photosync [/path/to/photos]   # folder arg optional
 ```
 
+On a Mac, a menu bar launcher avoids the terminal entirely:
+`make app` builds `Photosync.app` (Swift menu bar app) into
+`macos/dist/`; copy it to `/Applications` and launch "Photosync"
+from Spotlight. The icon stays resident with the server off —
+Start in its menu starts the server and opens the page, Stop
+shuts the server down, and the page's **Quit Photosync** rail
+button works too. See `macos/README.md`.
+
 ## Photosync (the end-to-end app)
 `photosync` is the main entry point: sort → name → album diff →
 label for one folder,
