@@ -17,7 +17,7 @@ import (
 func testSavedServer(t *testing.T) *Server {
 	t.Helper()
 	s := NewServer(nil)
-	s.savedPath = filepath.Join(t.TempDir(), "saved.json")
+	s.savedStore = savedselections.NewStore(filepath.Join(t.TempDir(), "saved.json"))
 	return s
 }
 
@@ -76,7 +76,7 @@ func TestSavedSaveAndList(t *testing.T) {
 	if st.Saved[0].Name != "My album" || st.Saved[0].Count != 2 {
 		t.Errorf("saved meta should be My album with 2 photos, got %+v", st.Saved[0])
 	}
-	onDisk, err := savedselections.Read(s.savedPath)
+	onDisk, err := savedselections.Read(s.savedStore.Path())
 	if err != nil {
 		t.Fatalf("saved file should exist: %v", err)
 	}
@@ -167,7 +167,7 @@ func TestSavedLoadRefreshesFromLiveSession(t *testing.T) {
 	if s.album.items[0].BaseURL != "https://example.com/photo-1-fresh" {
 		t.Errorf("load should use the fresh items from the live session, got %q", s.album.items[0].BaseURL)
 	}
-	onDisk, _ := savedselections.Read(s.savedPath)
+	onDisk, _ := savedselections.Read(s.savedStore.Path())
 	if onDisk[0].Items[0].BaseURL != "https://example.com/photo-1-fresh" {
 		t.Errorf("stored copy should be refreshed too, got %q", onDisk[0].Items[0].BaseURL)
 	}
@@ -262,7 +262,7 @@ func TestSavedCorruptFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := NewServer(nil)
-	s.savedPath = path
+	s.savedStore = savedselections.NewStore(path)
 
 	st := getState(t, s)
 	if !st.SavedCorrupt {
@@ -286,7 +286,7 @@ func TestSavedCorruptFile(t *testing.T) {
 
 func TestSavedLoadEmptySelection(t *testing.T) {
 	s := testSavedServer(t)
-	if err := savedselections.Write(s.savedPath, []savedselections.Selection{{ID: "empty-1", Name: "Empty", Kind: savedselections.KindAlbum, SavedAt: time.Now()}}); err != nil {
+	if err := savedselections.Write(s.savedStore.Path(), []savedselections.Selection{{ID: "empty-1", Name: "Empty", Kind: savedselections.KindAlbum, SavedAt: time.Now()}}); err != nil {
 		t.Fatal(err)
 	}
 	rec := postJSON(t, s, "/api/saved/load", `{"id":"empty-1","side":"album"}`)
@@ -390,7 +390,7 @@ func TestSavedLoadMergesMultiBatch(t *testing.T) {
 
 func TestSavedMetasNewestFirst(t *testing.T) {
 	s := testSavedServer(t)
-	if err := savedselections.Write(s.savedPath, []savedselections.Selection{
+	if err := savedselections.Write(s.savedStore.Path(), []savedselections.Selection{
 		{ID: "old", Name: "Older", Kind: savedselections.KindRandom, SavedAt: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC), Items: testSavedItems(1)},
 		{ID: "new", Name: "Newer", Kind: savedselections.KindRandom, SavedAt: time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC), Items: testSavedItems(1)},
 	}); err != nil {
@@ -416,7 +416,7 @@ func TestSavedDelete(t *testing.T) {
 	if got := getState(t, s).Saved; len(got) != 0 {
 		t.Errorf("list should be empty after delete, got %d", len(got))
 	}
-	onDisk, _ := savedselections.Read(s.savedPath)
+	onDisk, _ := savedselections.Read(s.savedStore.Path())
 	if len(onDisk) != 0 {
 		t.Errorf("file should be empty after delete, got %d", len(onDisk))
 	}
@@ -500,7 +500,7 @@ func TestSavedUntaggedIsIgnored(t *testing.T) {
 		ID: "legacy-1", Name: "Old save", SavedAt: time.Now(),
 		Items: testSavedItems(1),
 	}
-	if err := savedselections.Write(s.savedPath, []savedselections.Selection{untagged}); err != nil {
+	if err := savedselections.Write(s.savedStore.Path(), []savedselections.Selection{untagged}); err != nil {
 		t.Fatal(err)
 	}
 	for _, side := range []string{"album", "pictures"} {

@@ -212,7 +212,7 @@ func newLabelTestServer(t *testing.T) (*Server, *stubPhotosClient) {
 	s.photos = stub
 	dir := t.TempDir()
 	s.label = newLabelState(
-		filepath.Join(dir, "saved-picker-sessions.json"),
+		savedselections.NewStore(filepath.Join(dir, "saved-picker-sessions.json")),
 		albumcache.NewStore(stub, filepath.Join(dir, "albums.json")),
 		filepath.Join(dir, "photos-usage.json"),
 	)
@@ -525,7 +525,7 @@ func TestLabelPickSaveAndLoad(t *testing.T) {
 		}
 	}
 	// The save is in the shared file, so findmissing would see it too.
-	savedPath := s.label.savedPath
+	savedPath := s.label.savedStore.Path()
 	data, err := os.ReadFile(savedPath)
 	if err != nil {
 		t.Fatal(err)
@@ -690,7 +690,7 @@ func TestLabelPickSaveDefaultNameAndDelete(t *testing.T) {
 	if state := getLabelState(t, s); state["saved"] != nil && len(state["saved"].([]any)) != 0 {
 		t.Errorf("saved in state after delete = %v, want none", state["saved"])
 	}
-	data, err := os.ReadFile(s.label.savedPath)
+	data, err := os.ReadFile(s.label.savedStore.Path())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -886,12 +886,14 @@ func TestLabelSavedKindOverwriteAndRandomRefused(t *testing.T) {
 
 	// A random selection in the shared list cannot load as an album;
 	// neither can an untagged one (ignored since Dec 12, 2026).
-	s.label.mu.Lock()
-	s.label.saved = append(s.label.saved,
-		savedselections.Selection{ID: "rand-1", Name: "Random", Kind: savedselections.KindRandom, Items: labelItems()},
-		savedselections.Selection{ID: "legacy-1", Name: "Legacy", Items: labelItems()},
-	)
-	s.label.mu.Unlock()
+	for _, sel := range []savedselections.Selection{
+		{ID: "rand-1", Name: "Random", Kind: savedselections.KindRandom, Items: labelItems()},
+		{ID: "legacy-1", Name: "Legacy", Items: labelItems()},
+	} {
+		if _, _, err := s.label.savedStore.Save(sel, savedselections.DecisionAddNew); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, body := postJSON(t, s, "/api/label/albums/album-2/pick/load", `{"savedId":"rand-1"}`); body["ok"].(bool) {
 		t.Errorf("random selection should not load into an album: %v", body)
 	}

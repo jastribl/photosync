@@ -116,7 +116,9 @@ shared by the app, the diff tool, and the backup tools, so it is
 the same on every page and port. (The
 standalone `findmissing` on 8766 remains as a manual backup, with
 the same sidebar linking back to the app steps; running both at
-once has the usual load-once caveat for the shared saved list.)
+once has the usual cross-process load-once caveat for the shared
+saved list; inside the app, labelling, sort, and album diff share
+one in-process store, so saves show everywhere immediately.)
 
 Steps gate on the folder's state: **Name** stays disabled until a
 folder is chosen and no loose pictures remain in the root, and

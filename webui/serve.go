@@ -46,7 +46,7 @@ func ServeLabel(cfg suggest.Config, photosClient PhotosClient, port int) error {
 		return err
 	}
 	s.photos = photosClient
-	s.label = newLabelState(savedselections.DefaultPath, albumcache.NewStore(photosClient, albumcache.DefaultPath), photos.DefaultUsagePath)
+	s.label = newLabelState(savedselections.NewStore(savedselections.DefaultPath), albumcache.NewStore(photosClient, albumcache.DefaultPath), photos.DefaultUsagePath)
 	return serve(s, port, "Labelui web UI")
 }
 
@@ -80,8 +80,11 @@ func ServePhotosync(cfg suggest.Config, photosClient *photos.Client, port int) e
 	diff.SetRailRenderer(func() string { return s.stepNav("diff") })
 	diff.SetQuotasURL("/quotas")
 	diff.SetStockProvider(s.stockView)
+	s.label = newLabelState(savedselections.NewStore(savedselections.DefaultPath), albumcache.NewStore(photosClient, albumcache.DefaultPath), photos.DefaultUsagePath)
+	// One saved-selections store for label, sort, and the mounted
+	// diff tool, so a save on any page is visible on the others.
+	diff.SetSavedStore(s.label.savedStore)
 	s.mountTool("/findmissing", diff.Handler())
-	s.label = newLabelState(savedselections.DefaultPath, albumcache.NewStore(photosClient, albumcache.DefaultPath), photos.DefaultUsagePath)
 	create := createalbumui.NewServer(photosClient, s.label.store)
 	create.SetPreferencesPath(s.prefsPath)
 	create.SetRailRenderer(func() string { return s.stepNav("createalbum") })

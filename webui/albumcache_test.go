@@ -10,6 +10,7 @@ import (
 
 	"github.com/jastribl/photosync/albumcache"
 	"github.com/jastribl/photosync/photos"
+	"github.com/jastribl/photosync/savedselections"
 	"github.com/jastribl/photosync/suggest"
 )
 
@@ -106,7 +107,7 @@ func TestHideAlbumExcludesAndUnhideRestoresPick(t *testing.T) {
 		albums:         []*photos.Album{{ID: "album-1", Title: "Trip A"}, {ID: "album-2", Title: "Trip B"}},
 		missingAnchors: map[string]bool{},
 	}
-	s2.label = newLabelState(s.label.savedPath, albumcache.NewStore(s2.photos, s.label.store.Path()), s.label.usagePath)
+	s2.label = newLabelState(savedselections.NewStore(s.label.savedStore.Path()), albumcache.NewStore(s2.photos, s.label.store.Path()), s.label.usagePath)
 	if albums := labelAlbums(t, s2); len(albums) != 1 || albums[0].(map[string]any)["id"] != "album-2" {
 		t.Fatalf("visible albums on a fresh server = %v, want only album-2", albums)
 	}

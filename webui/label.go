@@ -65,7 +65,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -151,13 +150,13 @@ type labelRunState struct {
 // labelState is the labelling UI's state, guarded by its own mutex so
 // a long label run does not block the naming UI (which uses s.mu).
 type labelState struct {
-	mu           sync.Mutex
-	albums       []*labelAlbumState
-	byID         map[string]*labelAlbumState
-	saved        []savedselections.Selection
-	savedLoaded  bool
-	savedCorrupt bool
-	savedPath    string
+	mu     sync.Mutex
+	albums []*labelAlbumState
+	byID   map[string]*labelAlbumState
+	// savedStore is the shared saved-selections list: one store per
+	// process, shared with sort and (mounted) album diff, so saves
+	// are visible on every page immediately.
+	savedStore *savedselections.Store
 	// store is the shared album cache (cache/albums.json): entries
 	// in API order, loaded once, refreshed in the background. In
 	// the photosync app Manage Albums shares the same
@@ -202,13 +201,13 @@ type labelPlanItem struct {
 // Photos client attached. The album list loads lazily, on the first
 // state read, so a server started without an album list (or with the
 // Photos API briefly down) still serves the page.
-func newLabelState(savedPath string, store *albumcache.Store, usagePath string) *labelState {
+func newLabelState(savedStore *savedselections.Store, store *albumcache.Store, usagePath string) *labelState {
 	return &labelState{
-		byID:      map[string]*labelAlbumState{},
-		savedPath: savedPath,
-		store:     store,
-		usagePath: usagePath,
-		now:       time.Now,
+		byID:       map[string]*labelAlbumState{},
+		savedStore: savedStore,
+		store:      store,
+		usagePath:  usagePath,
+		now:        time.Now,
 	}
 }
 
@@ -225,25 +224,6 @@ func (s *Server) requireLabel(w http.ResponseWriter) bool {
 		return false
 	}
 	return true
-}
-
-// ensureLabelSavedLocked loads the shared saved selections list once
-// (from the same file findmissing uses), under the labelling mutex.
-func (s *Server) ensureLabelSavedLocked() {
-	if s.label.savedLoaded {
-		return
-	}
-	s.label.savedLoaded = true
-	list, err := savedselections.Read(s.label.savedPath)
-	if err == nil {
-		s.label.saved = list
-		return
-	}
-	if !os.IsNotExist(err) {
-		s.label.savedCorrupt = true
-		log.Printf("saved Picker selections file %s is unreadable (%v); refusing to overwrite it", s.label.savedPath, err)
-	}
-	s.label.saved = []savedselections.Selection{}
 }
 
 // labelVisibleAlbumLocked returns one album by ID, refusing a hidden
@@ -326,9 +306,7 @@ func (s *Server) rebuildLabelAlbumsLocked(entries []albumcache.Album) {
 // reconciles against the fresh states, so nothing from the
 // previous root leaks back in.
 func (s *Server) resetLabelForRootLocked() {
-	s.label.saved = nil
-	s.label.savedLoaded = false
-	s.label.savedCorrupt = false
+	s.label.savedStore.Reset()
 	s.label.run = nil
 	s.label.albumsNotice = ""
 	s.label.byID = map[string]*labelAlbumState{}
@@ -585,10 +563,6 @@ func (s *Server) labelPickSaveLocked(album *labelAlbumState, name, decision stri
 	if len(album.items) == 0 {
 		return nil, nil, errors.New("nothing picked to save yet")
 	}
-	s.ensureLabelSavedLocked()
-	if s.label.savedCorrupt {
-		return nil, nil, errors.New("the saved selections file is corrupt — fix or delete it before saving, so nothing is overwritten")
-	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name = fmt.Sprintf("%s - %s", album.title, s.label.now().Format("2006/01/02"))
@@ -604,15 +578,12 @@ func (s *Server) labelPickSaveLocked(album *labelAlbumState, name, decision stri
 	}
 	// Same name + kind already saved: ask first (the page prompts
 	// overwrite / add new / cancel) — never auto-overwrite.
-	next, saved, duplicate := savedselections.PrepareSave(s.label.saved, saved, decision)
+	saved, duplicate, err := s.label.savedStore.Save(saved, decision)
+	if err != nil {
+		return nil, nil, err
+	}
 	if duplicate != nil {
 		return nil, duplicate, nil
-	}
-	previous := s.label.saved
-	s.label.saved = next
-	if err := savedselections.Write(s.label.savedPath, s.label.saved); err != nil {
-		s.label.saved = previous
-		return nil, nil, err
 	}
 	return &saved, nil, nil
 }
@@ -643,16 +614,7 @@ func (s *Server) labelPickLoad(albumID, savedID string) (stale string, count int
 		s.label.mu.Unlock()
 		return "", 0, errors.New("a saved pick is already loading into this album")
 	}
-	s.ensureLabelSavedLocked()
-	var saved savedselections.Selection
-	found := false
-	for i := range s.label.saved {
-		if s.label.saved[i].ID == savedID {
-			saved = s.label.saved[i]
-			found = true
-			break
-		}
-	}
+	saved, found := s.label.savedStore.Get(savedID)
 	if !found {
 		s.label.mu.Unlock()
 		return "", 0, errors.New("that saved selection is gone")
@@ -689,14 +651,8 @@ func (s *Server) labelPickLoad(albumID, savedID string) (stale string, count int
 		// load starts from the live list — unless the selection was
 		// deleted while the load was in flight, in which case the
 		// deletion stands and nothing is written back.
-		for i := range s.label.saved {
-			if s.label.saved[i].ID == savedID {
-				s.label.saved[i].Items = items
-				if writeErr := savedselections.Write(s.label.savedPath, s.label.saved); writeErr != nil {
-					log.Printf("saved selections: cannot refresh %s: %v", s.label.savedPath, writeErr)
-				}
-				break
-			}
+		if writeErr := s.label.savedStore.UpdateItems(savedID, items); writeErr != nil && !errors.Is(writeErr, savedselections.ErrNotFound) {
+			log.Printf("saved selections: cannot refresh %s: %v", s.label.savedStore.Path(), writeErr)
 		}
 	}
 	if s.label.byID[albumID] == album {
@@ -926,7 +882,6 @@ type labelStateView struct {
 }
 
 func (s *Server) labelStateViewLocked() labelStateView {
-	s.ensureLabelSavedLocked()
 	view := labelStateView{
 		Root:   s.rootDir,
 		Albums: []labelAlbumView{},
@@ -976,8 +931,7 @@ func (s *Server) labelStateViewLocked() labelStateView {
 	view.AlbumsRefreshing = s.label.store.Refreshing()
 	view.AlbumsWarning = s.label.store.Warning()
 	view.AlbumsNotice = s.label.albumsNotice
-	view.Saved = savedselections.Metas(s.label.saved)
-	view.SavedCorrupt = s.label.savedCorrupt
+	view.Saved, view.SavedCorrupt = s.label.savedStore.Metas()
 	view.Gate = s.stepGateForRoot(view.Root)
 	view.Run = s.labelRunViewLocked()
 	return view
@@ -1227,32 +1181,18 @@ func (s *Server) handleLabelPickLoad(w http.ResponseWriter, r *http.Request) {
 // deleteSavedSelection removes one entry from the shared saved
 // list (the trash control in every Load saved dialog/list), so a
 // selection deleted on one page is gone everywhere. A corrupt file
-// refuses, like saving does, so nothing recoverable is overwritten;
-// a failed write rolls the in-memory list back.
+// refuses, like saving does, so nothing recoverable is overwritten.
 func (s *Server) deleteSavedSelection(savedID string) error {
 	if s.label == nil {
 		return errors.New("saved selections are unavailable")
 	}
-	s.label.mu.Lock()
-	defer s.label.mu.Unlock()
-	s.ensureLabelSavedLocked()
-	if s.label.savedCorrupt {
-		return errors.New("the saved selections file is corrupt — fix or delete it before deleting, so nothing is overwritten")
-	}
-	index := -1
-	for i := range s.label.saved {
-		if s.label.saved[i].ID == savedID {
-			index = i
-			break
+	if err := s.label.savedStore.Delete(savedID); err != nil {
+		if errors.Is(err, savedselections.ErrNotFound) {
+			return errors.New("that saved selection is gone")
 		}
-	}
-	if index < 0 {
-		return errors.New("that saved selection is gone")
-	}
-	previous := s.label.saved
-	s.label.saved = append(append([]savedselections.Selection{}, previous[:index]...), previous[index+1:]...)
-	if err := savedselections.Write(s.label.savedPath, s.label.saved); err != nil {
-		s.label.saved = previous
+		if errors.Is(err, savedselections.ErrCorrupt) {
+			return errors.New("the saved selections file is corrupt — fix or delete it before deleting, so nothing is overwritten")
+		}
 		return fmt.Errorf("could not delete the saved selection: %v", err)
 	}
 	return nil
@@ -1262,7 +1202,7 @@ func (s *Server) deleteSavedSelection(savedID string) error {
 // (the pencil control in every Load saved dialog/list, matching
 // the album diff tool). Only the name changes — when it was saved
 // and the items in it stay as they are. Same corrupt-file refusal
-// and write rollback as deleting.
+// as deleting.
 func (s *Server) renameSavedSelection(savedID, name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -1271,26 +1211,13 @@ func (s *Server) renameSavedSelection(savedID, name string) error {
 	if s.label == nil {
 		return errors.New("saved selections are unavailable")
 	}
-	s.label.mu.Lock()
-	defer s.label.mu.Unlock()
-	s.ensureLabelSavedLocked()
-	if s.label.savedCorrupt {
-		return errors.New("the saved selections file is corrupt — fix or delete it before renaming, so nothing is overwritten")
-	}
-	index := -1
-	for i := range s.label.saved {
-		if s.label.saved[i].ID == savedID {
-			index = i
-			break
+	if err := s.label.savedStore.Rename(savedID, name); err != nil {
+		if errors.Is(err, savedselections.ErrNotFound) {
+			return errors.New("that saved selection is gone")
 		}
-	}
-	if index < 0 {
-		return errors.New("that saved selection is gone")
-	}
-	previous := s.label.saved[index].Name
-	s.label.saved[index].Name = name
-	if err := savedselections.Write(s.label.savedPath, s.label.saved); err != nil {
-		s.label.saved[index].Name = previous
+		if errors.Is(err, savedselections.ErrCorrupt) {
+			return errors.New("the saved selections file is corrupt — fix or delete it before renaming, so nothing is overwritten")
+		}
 		return fmt.Errorf("could not rename the saved selection: %v", err)
 	}
 	return nil

@@ -34,7 +34,7 @@ func newPhotosyncTestServer(t *testing.T, root string) (*Server, *stubPhotosClie
 	s.photos = stub
 	dir := t.TempDir()
 	s.label = newLabelState(
-		filepath.Join(dir, "saved-picker-sessions.json"),
+		savedselections.NewStore(filepath.Join(dir, "saved-picker-sessions.json")),
 		albumcache.NewStore(stub, filepath.Join(dir, "albums.json")),
 		filepath.Join(dir, "photos-usage.json"),
 	)
@@ -45,6 +45,7 @@ func newPhotosyncTestServer(t *testing.T, root string) (*Server, *stubPhotosClie
 	diff.SetRailRenderer(func() string { return s.stepNav("diff") })
 	diff.SetQuotasURL("/quotas")
 	diff.SetStockProvider(s.stockView)
+	diff.SetSavedStore(s.label.savedStore)
 	s.mountTool("/findmissing", diff.Handler())
 	create := createalbumui.NewServer(stub, s.label.store)
 	create.SetPreferencesPath(s.prefsPath)
@@ -487,15 +488,32 @@ func TestFindmissingMountedInApp(t *testing.T) {
 	if !strings.Contains(chooseBody, `<span class="step disabled" data-step="label"`) {
 		t.Error("label step should stay gated with no folder chosen")
 	}
-	// State survives a step switch: set an exclusion, visit
-	// another step, come back — the exclusion is still there.
-	if _, body := postJSON(t, s, "/findmissing/api/pictures/exclude", `{"from":"2026-11-01","to":"2026-11-30"}`); !body["ok"].(bool) {
-		t.Fatalf("exclude: %v", body)
+	// The mounted diff shares the app's saved-selections store: a
+	// selection saved through the store shows in the diff state
+	// immediately, and deleting it through the diff API removes it
+	// from the shared list (labelling/sort see the same list).
+	if _, _, err := s.label.savedStore.Save(savedselections.Selection{
+		ID: "shared-1", Name: "Shared batch", Kind: savedselections.KindRandom,
+		Items: labelItems(),
+	}, savedselections.DecisionAddNew); err != nil {
+		t.Fatal(err)
 	}
-	getPage(t, s, "/choose")
 	_, diffState := getJSON(t, s, "/findmissing/api/state")
-	if diffState["excludeFrom"] != "2026-11-01" || diffState["excludeTo"] != "2026-11-30" {
-		t.Errorf("diff state after step switch = %v, want the exclusion kept", diffState)
+	saved, _ := diffState["saved"].([]any)
+	if len(saved) != 1 || saved[0].(map[string]any)["name"] != "Shared batch" {
+		t.Errorf("diff saved = %v, want the shared selection visible immediately", diffState["saved"])
+	}
+	if _, body := postJSON(t, s, "/findmissing/api/saved/delete", `{"id":"shared-1"}`); !body["ok"].(bool) {
+		t.Fatalf("diff delete: %v", body)
+	}
+	if _, found := s.label.savedStore.Get("shared-1"); found {
+		t.Error("selection deleted via diff should be gone from the shared store")
+	}
+	// The date exclusion is URL state: sent per state request, not
+	// stored server-side.
+	_, diffState = getJSON(t, s, "/findmissing/api/state?from=2026-11-01&to=2026-11-30")
+	if _, stored := diffState["excludeFrom"]; stored {
+		t.Errorf("diff state should not carry a stored exclusion: %v", diffState)
 	}
 }
 
@@ -690,7 +708,7 @@ func TestSortPickSaveLoadAndClear(t *testing.T) {
 		ID: "album-1", Name: "Album pick", Kind: savedselections.KindAlbum,
 		SavedAt: time.Now(), Items: labelItems(),
 	}
-	if err := savedselections.Write(s.label.savedPath, []savedselections.Selection{albumSel}); err != nil {
+	if err := savedselections.Write(s.label.savedStore.Path(), []savedselections.Selection{albumSel}); err != nil {
 		t.Fatal(err)
 	}
 	stub.sessionItems = []*photos.MediaItem{
@@ -777,7 +795,7 @@ func TestSortPickSaveLoadAndClear(t *testing.T) {
 	if !body["ok"].(bool) {
 		t.Fatalf("delete = %v, want ok", body)
 	}
-	onDisk, err := savedselections.Read(s.label.savedPath)
+	onDisk, err := savedselections.Read(s.label.savedStore.Path())
 	if err != nil || len(onDisk) != 1 || onDisk[0].ID != "album-1" {
 		t.Errorf("on disk = %v, %v; want only the album selection", onDisk, err)
 	}
@@ -796,7 +814,7 @@ func TestSortPickLoadExpiredSession(t *testing.T) {
 			{ID: "1", Filename: "dated.jpg", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-20T15:00:00Z"}},
 		},
 	}
-	if err := savedselections.Write(s.label.savedPath, []savedselections.Selection{expired}); err != nil {
+	if err := savedselections.Write(s.label.savedStore.Path(), []savedselections.Selection{expired}); err != nil {
 		t.Fatal(err)
 	}
 	_, body := postJSON(t, s, "/api/sort/picker/load", `{"savedId":"old-1"}`)

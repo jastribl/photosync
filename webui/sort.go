@@ -339,8 +339,8 @@ func (s *Server) handleSortPickStatus(w http.ResponseWriter, r *http.Request) {
 //
 // A sort pick is an ad-hoc selection, so it saves and loads through
 // the shared saved selections list as kind "random" — the same list
-// and file findmissing and labelling use, held in the labelling
-// state so every step in this process sees the same list. Album
+// and file findmissing and labelling use, in the one shared store
+// so every step in this process sees the same list. Album
 // selections are neither offered nor loadable here.
 
 // sortSavedMetas lists the saved selections the sort step may load
@@ -349,16 +349,14 @@ func (s *Server) sortSavedMetas() ([]savedselections.Meta, bool) {
 	if s.label == nil {
 		return nil, false
 	}
-	s.label.mu.Lock()
-	defer s.label.mu.Unlock()
-	s.ensureLabelSavedLocked()
+	all, corrupt := s.label.savedStore.Metas()
 	var metas []savedselections.Meta
-	for _, meta := range savedselections.Metas(s.label.saved) {
+	for _, meta := range all {
 		if meta.Kind == savedselections.KindRandom {
 			metas = append(metas, meta)
 		}
 	}
-	return metas, s.label.savedCorrupt
+	return metas, corrupt
 }
 
 // handleSortWithCurrentPick re-runs the Picker sort with the
@@ -439,23 +437,13 @@ func (s *Server) handleSortPickSave(w http.ResponseWriter, r *http.Request) {
 		SessionExpires: sessionExpires,
 		Items:          items,
 	}
-	s.label.mu.Lock()
-	defer s.label.mu.Unlock()
-	s.ensureLabelSavedLocked()
-	if s.label.savedCorrupt {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "the saved selections file is corrupt — fix or delete it before saving, so nothing is overwritten"})
+	saved, duplicate, err := s.label.savedStore.Save(saved, req.Decision)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	next, saved, duplicate := savedselections.PrepareSave(s.label.saved, saved, req.Decision)
 	if duplicate != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "duplicate": true, "existing": savedselections.MetaOf(*duplicate)})
-		return
-	}
-	previous := s.label.saved
-	s.label.saved = next
-	if err := savedselections.Write(s.label.savedPath, s.label.saved); err != nil {
-		s.label.saved = previous
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": fmt.Sprintf("could not save the pick: %v", err)})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "saved": savedselections.MetaOf(saved)})
@@ -499,18 +487,7 @@ func (s *Server) handleSortPickLoad(w http.ResponseWriter, r *http.Request) {
 	s.sort.fetching = true
 	s.sort.mu.Unlock()
 
-	s.label.mu.Lock()
-	s.ensureLabelSavedLocked()
-	var saved savedselections.Selection
-	found := false
-	for i := range s.label.saved {
-		if s.label.saved[i].ID == req.SavedID {
-			saved = s.label.saved[i]
-			found = true
-			break
-		}
-	}
-	s.label.mu.Unlock()
+	saved, found := s.label.savedStore.Get(req.SavedID)
 
 	fail := func(msg string) {
 		s.sort.mu.Lock()
@@ -550,17 +527,9 @@ func (s *Server) handleSortPickLoad(w http.ResponseWriter, r *http.Request) {
 	if refreshed {
 		// Refresh the stored copy with the fresh items, unless the
 		// selection was deleted while the load was in flight.
-		s.label.mu.Lock()
-		for i := range s.label.saved {
-			if s.label.saved[i].ID == req.SavedID {
-				s.label.saved[i].Items = items
-				if writeErr := savedselections.Write(s.label.savedPath, s.label.saved); writeErr != nil {
-					log.Printf("saved selections: cannot refresh %s: %v", s.label.savedPath, writeErr)
-				}
-				break
-			}
+		if writeErr := s.label.savedStore.UpdateItems(req.SavedID, items); writeErr != nil && !errors.Is(writeErr, savedselections.ErrNotFound) {
+			log.Printf("saved selections: cannot refresh %s: %v", s.label.savedStore.Path(), writeErr)
 		}
-		s.label.mu.Unlock()
 	}
 	unsorted, err := unsortedNames(root)
 	if err != nil {

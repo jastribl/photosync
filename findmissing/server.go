@@ -47,9 +47,9 @@
 // folder is chosen and before naming is complete; its state lives
 // in this server, so switching steps and back loses nothing. Saved
 // selections are the shared cache/saved-picker-sessions.json list,
-// same as the labelling page; running standalone and in-app at once
-// has the usual load-once caveat (each loads the list once, so a
-// save in one may not show in the other until it reloads).
+// same as the labelling page — one shared store in-process when
+// mounted; running standalone and in-app at once has the usual
+// cross-process load-once caveat.
 package findmissing
 
 import (
@@ -146,15 +146,11 @@ type Server struct {
 	album    pickState
 	pictures pickState
 	media    map[string]mediaRef
-	// saved is the named Picker selections (see saved.go), loaded
-	// from disk on first use. savedPath is the cache file; tests
-	// point it at a temp file. savedCorrupt means the file exists
-	// but could not be read — the list is empty and saves refuse to
-	// overwrite it, so a possibly recoverable file is not destroyed.
-	saved        []savedselections.Selection
-	savedLoaded  bool
-	savedCorrupt bool
-	savedPath    string
+	// savedStore is the named Picker selections (see saved.go).
+	// Mounted in the app it is the app's shared store (SetSavedStore),
+	// so saves here are visible in labelling/sort immediately;
+	// standalone it is this process's own store over the same file.
+	savedStore *savedselections.Store
 	// fetchSessionItems re-lists a Picker session's items. It is a
 	// field so tests can stub it; in production it is the client's
 	// authenticated call.
@@ -187,7 +183,7 @@ type Server struct {
 // NewServer builds the web UI around an already-authenticated Photos
 // client.
 func NewServer(client *photos.Client) *Server {
-	s := &Server{client: client, mux: http.NewServeMux(), media: map[string]mediaRef{}, savedPath: savedselections.DefaultPath, prefsPath: preferences.DefaultPath, quotasURL: quotas.AppURL}
+	s := &Server{client: client, mux: http.NewServeMux(), media: map[string]mediaRef{}, savedStore: savedselections.NewStore(savedselections.DefaultPath), prefsPath: preferences.DefaultPath, quotasURL: quotas.AppURL}
 	s.fetchMedia = func(req *http.Request) (*http.Response, error) {
 		return client.DoWithAuth(req)
 	}
@@ -238,6 +234,14 @@ func (s *Server) SetQuotasURL(url string) {
 // every other app page; standalone it is never set.
 func (s *Server) SetStockProvider(provider func() quotas.Stock) {
 	s.stockProvider = provider
+}
+
+// SetSavedStore supplies the shared saved-selections store. The
+// photosync app passes its own when mounting the tool, so the diff
+// page and labelling/sort share one list in-process; standalone the
+// server keeps its own store over the same file.
+func (s *Server) SetSavedStore(store *savedselections.Store) {
+	s.savedStore = store
 }
 
 // standaloneRail is the sidebar when the tool runs on its own
@@ -436,9 +440,9 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	savedMetas, savedCorrupt := s.savedStore.Metas()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.ensureSavedLocked()
 	st := stateJSON{
 		AlbumPicker:      s.album.pickerURI,
 		AlbumDone:        s.album.done,
@@ -446,8 +450,8 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		PicturesPicker:   s.pictures.pickerURI,
 		PicturesPickDone: s.pictures.done,
 		PicturesCount:    len(s.pictures.items),
-		Saved:            s.savedMetasLocked(),
-		SavedCorrupt:     s.savedCorrupt,
+		Saved:            savedMetas,
+		SavedCorrupt:     savedCorrupt,
 		AlbumStale:       s.album.stale,
 		PicturesStale:    s.pictures.stale,
 	}

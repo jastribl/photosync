@@ -23,10 +23,9 @@ package findmissing
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"log"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -38,32 +37,6 @@ import (
 // selections as he wants. The page only ever shows about five rows
 // of it — the box scrolls past that (see style.css) — so the page
 // stays short no matter how long the list grows.
-
-// ensureSavedLocked loads the saved list from disk the first time it
-// is needed. A missing file just means no saved selections yet. A file
-// that exists but cannot be read is different: the list starts empty,
-// but the corruption is remembered, so a later save does not silently
-// overwrite a possibly recoverable file — saves and deletes refuse
-// until it is fixed or removed.
-func (s *Server) ensureSavedLocked() {
-	if s.savedLoaded {
-		return
-	}
-	s.savedLoaded = true
-	selections, err := savedselections.Read(s.savedPath)
-	if err == nil {
-		s.saved = selections
-		return
-	}
-	if !os.IsNotExist(err) {
-		s.savedCorrupt = true
-		log.Printf("saved Picker selections file %s is unreadable (%v); refusing to overwrite it", s.savedPath, err)
-	}
-}
-
-func (s *Server) savedMetasLocked() []savedselections.Meta {
-	return savedselections.Metas(s.saved)
-}
 
 type saveSelectionRequest struct {
 	Name     string `json:"name"`
@@ -83,13 +56,12 @@ func (s *Server) handleSavedSave(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "side must be album or pictures", http.StatusBadRequest)
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ensureSavedLocked()
-	if s.savedCorrupt {
-		http.Error(w, "the saved selections file is unreadable — remove or fix "+s.savedPath+" to save again", http.StatusInternalServerError)
+	if s.savedStore.Corrupt() {
+		http.Error(w, "the saved selections file is unreadable — remove or fix "+s.savedStore.Path()+" to save again", http.StatusInternalServerError)
 		return
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var items []*photos.MediaItem
 	var sessionID string
 	var sessionExpires time.Time
@@ -118,7 +90,11 @@ func (s *Server) handleSavedSave(w http.ResponseWriter, r *http.Request) {
 	// Same name + kind already saved: ask first (the page prompts
 	// overwrite / add new / cancel) — never auto-overwrite. The
 	// conflict travels as JSON so the page can prompt and retry.
-	next, saved, duplicate := savedselections.PrepareSave(s.saved, sel, req.Decision)
+	saved, duplicate, err := s.savedStore.Save(sel, req.Decision)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("could not save the selection: %v", err), http.StatusInternalServerError)
+		return
+	}
 	if duplicate != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusConflict)
@@ -127,11 +103,6 @@ func (s *Server) handleSavedSave(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if err := savedselections.Write(s.savedPath, next); err != nil {
-		http.Error(w, fmt.Sprintf("could not save the selection: %v", err), http.StatusInternalServerError)
-		return
-	}
-	s.saved = next
 	writeJSON(w, map[string]any{"ok": true, "saved": savedselections.MetaOf(saved)})
 }
 
@@ -159,22 +130,12 @@ func (s *Server) handleSavedLoad(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "side must be album or pictures", http.StatusBadRequest)
 		return
 	}
-	s.mu.Lock()
-	s.ensureSavedLocked()
-	var sel *savedselections.Selection
-	for i := range s.saved {
-		if s.saved[i].ID == req.ID {
-			sel = &s.saved[i]
-			break
-		}
-	}
-	if sel == nil {
-		s.mu.Unlock()
+	sel, found := s.savedStore.Get(req.ID)
+	if !found {
 		http.Error(w, "no saved selection with that id", http.StatusNotFound)
 		return
 	}
 	if !savedselections.MatchesKind(sel.Kind, savedselections.KindForSide(req.Side)) {
-		s.mu.Unlock()
 		if req.Side == "album" {
 			http.Error(w, "that saved selection is a random selection, not an album pick", http.StatusBadRequest)
 		} else {
@@ -185,7 +146,6 @@ func (s *Server) handleSavedLoad(w http.ResponseWriter, r *http.Request) {
 	sessionID := sel.SessionID
 	sessionExpires := sel.SessionExpires
 	stored := sel.Items
-	s.mu.Unlock()
 
 	items := stored
 	stale := ""
@@ -203,15 +163,7 @@ func (s *Server) handleSavedLoad(w http.ResponseWriter, r *http.Request) {
 			// starts from the full set. If the write fails the
 			// load still goes ahead — the in-memory items are
 			// what this load uses.
-			s.mu.Lock()
-			for i := range s.saved {
-				if s.saved[i].ID == req.ID {
-					s.saved[i].Items = items
-					break
-				}
-			}
-			_ = savedselections.Write(s.savedPath, s.saved)
-			s.mu.Unlock()
+			_ = s.savedStore.UpdateItems(req.ID, items)
 		} else {
 			// The session looked alive but could not be re-listed
 			// (revoked, network, or already gone): the stored
@@ -261,26 +213,15 @@ func (s *Server) handleSavedRename(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "name cannot be empty", http.StatusBadRequest)
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ensureSavedLocked()
-	if s.savedCorrupt {
-		http.Error(w, "the saved selections file is unreadable — remove or fix "+s.savedPath+" to rename again", http.StatusInternalServerError)
+	if s.savedStore.Corrupt() {
+		http.Error(w, "the saved selections file is unreadable — remove or fix "+s.savedStore.Path()+" to rename again", http.StatusInternalServerError)
 		return
 	}
-	found := false
-	for i := range s.saved {
-		if s.saved[i].ID == req.ID {
-			s.saved[i].Name = name
-			found = true
-			break
+	if err := s.savedStore.Rename(req.ID, name); err != nil {
+		if errors.Is(err, savedselections.ErrNotFound) {
+			http.Error(w, "no saved selection with that id", http.StatusNotFound)
+			return
 		}
-	}
-	if !found {
-		http.Error(w, "no saved selection with that id", http.StatusNotFound)
-		return
-	}
-	if err := savedselections.Write(s.savedPath, s.saved); err != nil {
 		http.Error(w, fmt.Sprintf("could not rename the selection: %v", err), http.StatusInternalServerError)
 		return
 	}
@@ -295,32 +236,17 @@ func (s *Server) handleSavedDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not read the delete request", http.StatusBadRequest)
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ensureSavedLocked()
-	if s.savedCorrupt {
-		http.Error(w, "the saved selections file is unreadable — remove or fix "+s.savedPath+" to delete again", http.StatusInternalServerError)
+	if s.savedStore.Corrupt() {
+		http.Error(w, "the saved selections file is unreadable — remove or fix "+s.savedStore.Path()+" to delete again", http.StatusInternalServerError)
 		return
 	}
-	next := s.saved[:0]
-	found := false
-	for _, sel := range s.saved {
-		if sel.ID == req.ID {
-			found = true
-			continue
+	if err := s.savedStore.Delete(req.ID); err != nil {
+		if errors.Is(err, savedselections.ErrNotFound) {
+			http.Error(w, "no saved selection with that id", http.StatusNotFound)
+			return
 		}
-		next = append(next, sel)
-	}
-	if !found {
-		http.Error(w, "no saved selection with that id", http.StatusNotFound)
-		return
-	}
-	// Copy before writing: next shares the backing array with s.saved.
-	kept := append([]savedselections.Selection{}, next...)
-	if err := savedselections.Write(s.savedPath, kept); err != nil {
 		http.Error(w, fmt.Sprintf("could not delete the selection: %v", err), http.StatusInternalServerError)
 		return
 	}
-	s.saved = kept
 	writeJSON(w, map[string]bool{"ok": true})
 }

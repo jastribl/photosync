@@ -10,6 +10,7 @@ import (
 
 	"github.com/jastribl/photosync/albumcache"
 	"github.com/jastribl/photosync/photos"
+	"github.com/jastribl/photosync/savedselections"
 	"github.com/jastribl/photosync/suggest"
 )
 
@@ -201,7 +202,7 @@ func TestLabelVisualizationRangeIncludesBetween(t *testing.T) {
 	s.photos = stub
 	dir := t.TempDir()
 	s.label = newLabelState(
-		filepath.Join(dir, "saved.json"),
+		savedselections.NewStore(filepath.Join(dir, "saved.json")),
 		albumcache.NewStore(stub, filepath.Join(dir, "albums.json")),
 		filepath.Join(dir, "usage.json"))
 	pickAlbum(t, s, "album-1", 5)
