@@ -14,135 +14,88 @@ import (
 )
 
 func TestThumbURL(t *testing.T) {
-	photo := &photos.MediaItem{
-		ID:       "picker-id-1",
-		BaseURL:  "https://example.com/photo",
-		MimeType: "image/jpeg",
-	}
-	if got := thumbURL(photo); got != "api/thumb?item=picker-id-1" {
-		t.Errorf("photo thumb should be the proxy URL, got %q", got)
-	}
-	if got := fullURL(photo); got != "api/thumb?item=picker-id-1&w=1600" {
-		t.Errorf("photo lightbox image should be the wider proxy URL, got %q", got)
-	}
-
-	video := &photos.MediaItem{
-		ID:       "picker-id-2",
-		BaseURL:  "https://example.com/video",
-		MimeType: "video/mp4",
-	}
-	if got := thumbURL(video); got != "api/thumb?item=picker-id-2&w=400&h=300&no=1" {
-		t.Errorf("video thumb should be the frame proxy URL, got %q", got)
-	}
-	if got := fullURL(video); got != "api/thumb?item=picker-id-2&w=1600&h=1200&no=1" {
-		t.Errorf("video lightbox should be a larger frame, got %q", got)
-	}
-
-	noBase := &photos.MediaItem{ID: "picker-id-3", MimeType: "image/jpeg"}
-	if got := thumbURL(noBase); got != "" {
-		t.Errorf("item with no base URL should have no thumbnail, got %q", got)
+	for _, tc := range []struct {
+		name  string
+		item  *photos.MediaItem
+		thumb string
+		full  string
+	}{
+		{"photo", &photos.MediaItem{ID: "picker-id-1", BaseURL: "https://example.com/photo", MimeType: "image/jpeg"},
+			"api/thumb?item=picker-id-1", "api/thumb?item=picker-id-1&w=1600"},
+		{"video frame", &photos.MediaItem{ID: "picker-id-2", BaseURL: "https://example.com/video", MimeType: "video/mp4"},
+			"api/thumb?item=picker-id-2&w=400&h=300&no=1", "api/thumb?item=picker-id-2&w=1600&h=1200&no=1"},
+		{"no base URL", &photos.MediaItem{ID: "picker-id-3", MimeType: "image/jpeg"}, "", ""},
+	} {
+		if got := thumbURL(tc.item); got != tc.thumb {
+			t.Errorf("%s thumb = %q, want %q", tc.name, got, tc.thumb)
+		}
+		if got := fullURL(tc.item); got != tc.full {
+			t.Errorf("%s full = %q, want %q", tc.name, got, tc.full)
+		}
 	}
 }
 
+// The thumbnail proxy fetches the sized base URL with the token
+// (default width, requested width, video frame params) and streams
+// the bytes through; an unknown item is a 404.
 func TestHandleThumb(t *testing.T) {
-	s := NewServer(nil)
 	fakeJPEG := []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10}
-	s.fetchMedia = func(req *http.Request) (*http.Response, error) {
-		if req.URL.String() != "https://example.com/photo=w400" {
-			t.Errorf("proxy should fetch the sized base URL, got %q", req.URL.String())
-		}
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Type": []string{"image/jpeg"}},
-			Body:       io.NopCloser(bytes.NewReader(fakeJPEG)),
-		}, nil
-	}
-	s.media["picker-id-1"] = mediaRef{baseURL: "https://example.com/photo", sessionID: "session-1"}
-
-	req := httptest.NewRequest("GET", "/api/thumb?item=picker-id-1", nil)
-	rec := httptest.NewRecorder()
-	s.handleThumb(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
-	}
-	if ct := rec.Header().Get("Content-Type"); ct != "image/jpeg" {
-		t.Errorf("expected image/jpeg, got %q", ct)
-	}
-	if !bytes.Equal(rec.Body.Bytes(), fakeJPEG) {
-		t.Errorf("thumbnail bytes were not passed through")
-	}
-}
-
-func TestHandleThumbWidth(t *testing.T) {
-	s := NewServer(nil)
-	s.fetchMedia = func(req *http.Request) (*http.Response, error) {
-		if req.URL.String() != "https://example.com/photo=w1600" {
-			t.Errorf("proxy should fetch the requested width, got %q", req.URL.String())
-		}
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Type": []string{"image/jpeg"}},
-			Body:       io.NopCloser(bytes.NewReader([]byte{1})),
-		}, nil
-	}
-	s.media["picker-id-1"] = mediaRef{baseURL: "https://example.com/photo", sessionID: "session-1"}
-
-	req := httptest.NewRequest("GET", "/api/thumb?item=picker-id-1&w=1600", nil)
-	rec := httptest.NewRecorder()
-	s.handleThumb(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
-	}
-}
-
-func TestHandleThumbVideoParams(t *testing.T) {
-	s := NewServer(nil)
-	s.fetchMedia = func(req *http.Request) (*http.Response, error) {
-		if req.URL.String() != "https://example.com/video=w400-h300-no" {
-			t.Errorf("video thumb should request a frame without the overlay, got %q", req.URL.String())
-		}
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Type": []string{"image/jpeg"}},
-			Body:       io.NopCloser(bytes.NewReader([]byte{1})),
-		}, nil
-	}
-	s.media["picker-id-2"] = mediaRef{baseURL: "https://example.com/video", sessionID: "session-1"}
-
-	req := httptest.NewRequest("GET", "/api/thumb?item=picker-id-2&w=400&h=300&no=1", nil)
-	rec := httptest.NewRecorder()
-	s.handleThumb(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
-	}
-}
-
-func TestHandleThumbUnknownItem(t *testing.T) {
-	s := NewServer(nil)
-	req := httptest.NewRequest("GET", "/api/thumb?item=nope", nil)
-	rec := httptest.NewRecorder()
-	s.handleThumb(rec, req)
-	if rec.Code != http.StatusNotFound {
-		t.Errorf("unknown item should be 404, got %d", rec.Code)
+	for _, tc := range []struct {
+		name, itemID, baseURL, query, wantFetch string
+		wantCode                                int
+	}{
+		{"default width", "picker-id-1", "https://example.com/photo", "", "https://example.com/photo=w400", http.StatusOK},
+		{"requested width", "picker-id-1", "https://example.com/photo", "&w=1600", "https://example.com/photo=w1600", http.StatusOK},
+		{"video frame", "picker-id-2", "https://example.com/video", "&w=400&h=300&no=1", "https://example.com/video=w400-h300-no", http.StatusOK},
+		{"unknown item", "nope", "", "", "", http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewServer(nil)
+			s.fetchMedia = func(req *http.Request) (*http.Response, error) {
+				if req.URL.String() != tc.wantFetch {
+					t.Errorf("proxy fetch = %q, want %q", req.URL.String(), tc.wantFetch)
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"image/jpeg"}},
+					Body:       io.NopCloser(bytes.NewReader(fakeJPEG)),
+				}, nil
+			}
+			if tc.baseURL != "" {
+				s.media[tc.itemID] = mediaRef{baseURL: tc.baseURL, sessionID: "session-1"}
+			}
+			req := httptest.NewRequest("GET", "/api/thumb?item="+tc.itemID+tc.query, nil)
+			rec := httptest.NewRecorder()
+			s.handleThumb(rec, req)
+			if rec.Code != tc.wantCode {
+				t.Fatalf("code = %d, want %d: %s", rec.Code, tc.wantCode, rec.Body.String())
+			}
+			if tc.wantCode == http.StatusOK {
+				if ct := rec.Header().Get("Content-Type"); ct != "image/jpeg" {
+					t.Errorf("Content-Type = %q, want image/jpeg", ct)
+				}
+				if !bytes.Equal(rec.Body.Bytes(), fakeJPEG) {
+					t.Error("thumbnail bytes were not passed through")
+				}
+			}
+		})
 	}
 }
 
 func TestPollStepPhases(t *testing.T) {
 	s := NewServer(nil)
-
-	done := &pickState{Done: true, Items: []*photos.MediaItem{{ID: "x"}}}
-	if _, _, phase, err := s.pollStep(done); err != nil || phase != "done" {
-		t.Errorf("a done step should report phase done, got %q, err %v", phase, err)
-	}
-
-	fetching := &pickState{SessionID: "session-1", Fetching: true}
-	if _, _, phase, err := s.pollStep(fetching); err != nil || phase != "fetching" {
-		t.Errorf("a fetching step should report phase fetching, got %q, err %v", phase, err)
-	}
-
-	empty := &pickState{}
-	if _, _, phase, err := s.pollStep(empty); err != nil || phase != "waiting" {
-		t.Errorf("a step with no session should report phase waiting, got %q, err %v", phase, err)
+	for _, tc := range []struct {
+		name string
+		pick *pickState
+		want string
+	}{
+		{"done", &pickState{Done: true, Items: []*photos.MediaItem{{ID: "x"}}}, "done"},
+		{"fetching", &pickState{SessionID: "session-1", Fetching: true}, "fetching"},
+		{"no session", &pickState{}, "waiting"},
+	} {
+		if _, _, phase, err := s.pollStep(tc.pick); err != nil || phase != tc.want {
+			t.Errorf("%s: phase %q err %v, want %q", tc.name, phase, err, tc.want)
+		}
 	}
 }
 
@@ -201,20 +154,20 @@ func TestStateExclusionFromQueryParams(t *testing.T) {
 		_ = json.Unmarshal(rec.Body.Bytes(), &st)
 		return rec.Code, st
 	}
-	// No params: nothing excluded. The exclusion is URL state sent
-	// per request; the server stores nothing between requests.
-	if code, st := get("/api/state"); code != 200 || st.ExcludedCount != 0 {
-		t.Errorf("no params: code %d excluded %d, want 200/0", code, st.ExcludedCount)
-	}
 	// Both test pictures were taken 2026-11-27.
-	if code, st := get("/api/state?from=2026-11-27&to=2026-11-27"); code != 200 || st.ExcludedCount != 2 {
-		t.Errorf("range covering the day: code %d excluded %d, want 200/2", code, st.ExcludedCount)
-	}
-	if code, st := get("/api/state?from=2026-11-28"); code != 200 || st.ExcludedCount != 0 {
-		t.Errorf("open-ended after the day: code %d excluded %d, want 200/0", code, st.ExcludedCount)
-	}
-	if code, _ := get("/api/state?from=not-a-date"); code != http.StatusBadRequest {
-		t.Errorf("bad date: code %d, want 400", code)
+	for _, tc := range []struct {
+		name, path string
+		wantCode   int
+		wantExcl   int
+	}{
+		{"no params", "/api/state", 200, 0},
+		{"range covering the day", "/api/state?from=2026-11-27&to=2026-11-27", 200, 2},
+		{"open-ended after the day", "/api/state?from=2026-11-28", 200, 0},
+		{"bad date", "/api/state?from=not-a-date", http.StatusBadRequest, 0},
+	} {
+		if code, st := get(tc.path); code != tc.wantCode || st.ExcludedCount != tc.wantExcl {
+			t.Errorf("%s: code %d excluded %d, want %d/%d", tc.name, code, st.ExcludedCount, tc.wantCode, tc.wantExcl)
+		}
 	}
 	// The old exclude endpoints are gone.
 	if rec := postJSON(t, s, "/api/pictures/exclude", `{"from":"2026-11-27","to":"2026-11-27"}`); rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {

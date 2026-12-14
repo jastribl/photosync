@@ -47,15 +47,14 @@ func TestLabelThumbProxy(t *testing.T) {
 
 // A video anchor's thumbnail is a frame: =w-h-no, no play overlay.
 func TestLabelThumbVideoSuffix(t *testing.T) {
-	item := &photos.MediaItem{MimeType: "video/quicktime"}
-	if got := labelThumbSuffix(item, "320"); got != "=w320-h240-no" {
-		t.Errorf("video suffix = %q, want =w320-h240-no", got)
-	}
-	item = &photos.MediaItem{MimeType: "image/jpeg"}
-	if got := labelThumbSuffix(item, "99999"); got != "=w1600" {
-		t.Errorf("clamped suffix = %q, want =w1600", got)
-	}
-	if got := labelThumbSuffix(item, ""); got != "=w400" {
-		t.Errorf("default suffix = %q, want =w400", got)
+	for _, tc := range []struct{ mime, width, want string }{
+		{"video/quicktime", "320", "=w320-h240-no"},
+		{"image/jpeg", "99999", "=w1600"},
+		{"image/jpeg", "", "=w400"},
+	} {
+		item := &photos.MediaItem{MimeType: tc.mime}
+		if got := labelThumbSuffix(item, tc.width); got != tc.want {
+			t.Errorf("suffix(%s, %q) = %q, want %q", tc.mime, tc.width, got, tc.want)
+		}
 	}
 }
