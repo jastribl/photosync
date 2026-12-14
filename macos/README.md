@@ -14,12 +14,19 @@ was removed.
 ## Build and install
 
 ```
-make app                # needs Xcode command-line tools (swiftc)
-cp -R macos/dist/Photosync.app /Applications/
+make deploy             # build server + launcher, install to /Applications
 ```
 
-Rebuild the server itself with `make build_all` as usual; the
-launcher runs `bin/photosync` (building it first if missing).
+`make deploy` depends on `make build_all` (the server) and
+`make app` (the launcher bundle, needs Xcode command-line
+tools for swiftc), then replaces `/Applications/Photosync.app`
+with the fresh build. It refuses to run while the menu bar
+app or the server is up — quit Photosync from its menu first,
+then re-run; deploying is idempotent, so re-running after any
+change is the normal update path. `make app` alone still
+builds the bundle into `macos/dist/` without installing.
+
+The launcher runs `bin/photosync` (building it first if missing).
 The repo path is stamped into the bundle at build time, so
 `config/` and `cache/` resolve wherever the app is installed —
 if the repo moves, rebuild the launcher. `PHOTOSYNC_HOME`
@@ -48,5 +55,21 @@ objects.
   every page — stops the server gracefully however it was
   started; the icon flips to outline and stays resident).
 - A server started elsewhere (e.g. terminal) is detected via
-  `GET /api/health` and reflected in the icon/menu; Stop then
-  goes through the same shutdown endpoint the web Quit uses.
+  `GET /api/health` — at launch and on menu open — and
+  reflected in the icon/menu; Stop then goes through the same
+  shutdown endpoint the web Quit uses.
+- The launcher spawns the server with `--no-open` and is the
+  only opener of the web page (after the health check passes);
+  the server's own startup browser-open is for terminal
+  launches. Both opening it made Start produce two tabs
+  (fixed Dec 14, 2026).
+- Idle cost ~zero: there is **no periodic health polling**,
+  stopped or running. State updates are event-driven — the
+  child process termination handler (covers Stop and the web
+  Quit for a server this app started), Start/Stop actions, one
+  health check at launch, and one each time the menu is about
+  to open. A server started or stopped elsewhere is therefore
+  reflected on the next menu open, not instantly; Start also
+  re-checks before spawning, so it never duplicates an
+  externally-started server. Between clicks the resident app
+  does nothing.

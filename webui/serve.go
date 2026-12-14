@@ -36,7 +36,13 @@ import (
 // Manage Albums shares the labelling step's album cache
 // store, so albums it creates (auto-hidden) are labelling's list
 // too.
-func ServePhotosync(cfg suggest.Config, photosClient *photos.Client, port int) error {
+//
+// The server opens the page in the browser on startup (macOS)
+// unless noOpen is set. The menu bar launcher passes --no-open
+// and opens the page itself once the health check passes —
+// without that, both opened it and Start produced two tabs
+// (Dec 14, 2026). Terminal launches keep the auto-open.
+func ServePhotosync(cfg suggest.Config, photosClient *photos.Client, port int, noOpen bool) error {
 	s, err := NewServer(cfg)
 	if err != nil {
 		return err
@@ -48,10 +54,17 @@ func ServePhotosync(cfg suggest.Config, photosClient *photos.Client, port int) e
 	if root := s.currentRoot(); root != "" {
 		s.rememberFolder(root)
 	}
-	return serve(s, port, "Photosync")
+	return serve(s, port, "Photosync", noOpen)
 }
 
-func serve(s *Server, port int, name string) error {
+// shouldOpenBrowser reports whether serve opens the page itself:
+// macOS only (the `open` command), and never when the launcher
+// asked it not to (--no-open) because it opens the page itself.
+func shouldOpenBrowser(goos string, noOpen bool) bool {
+	return goos == "darwin" && !noOpen
+}
+
+func serve(s *Server, port int, name string, noOpen bool) error {
 	// Thumbnails live in a per-run temp dir; delete it on every exit,
 	// including an interrupted run.
 	defer s.Cleanup()
@@ -75,7 +88,7 @@ func serve(s *Server, port int, name string) error {
 		log.Println("ffmpeg not found: video previews are disabled; install it with: brew install ffmpeg")
 	}
 	fmt.Println("Open that page in your browser; press Ctrl-C here or use Quit in the page when done.")
-	if runtime.GOOS == "darwin" {
+	if shouldOpenBrowser(runtime.GOOS, noOpen) {
 		// Best-effort: the server works fine if the browser open
 		// fails and the user pastes the URL by hand.
 		_ = exec.Command("open", url).Start()

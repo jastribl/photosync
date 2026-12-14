@@ -31,7 +31,9 @@
 //
 //	photosync [flags] [root dir]
 //
-// The server listens on 127.0.0.1:8768 by default. It needs a
+// The server listens on 127.0.0.1:8768 by default and opens the
+// page in the browser on startup (macOS); --no-open suppresses
+// that for launchers that open the page themselves. It needs a
 // Photos client
 // (OAuth, from config/config.json + config/token.json) and a Places
 // API key (for the naming step), so both are required at startup.
@@ -51,25 +53,57 @@ import (
 	"github.com/jastribl/photosync/webui"
 )
 
+// options is the parsed command line.
+type options struct {
+	port      int
+	timeGap   time.Duration
+	distanceM float64
+	radiusM   float64
+	// noOpen suppresses the server's own browser open on
+	// startup. The menu bar launcher passes it and opens the
+	// page itself once the server is healthy; without it both
+	// opened the page and Start produced two tabs.
+	noOpen  bool
+	rootDir string
+}
+
+// parseOptions parses args (without the program name). A usage
+// error returns err with the flag defaults already printed.
+func parseOptions(args []string) (options, error) {
+	fs := flag.NewFlagSet("photosync", flag.ContinueOnError)
+	port := fs.Int("port", 8768, "local port for the web UI; the URL is the same every run unless this changes")
+	timeGap := fs.Duration("time-gap", 45*time.Minute, "photos more than this apart in time start a new cluster")
+	distanceM := fs.Float64("distance-m", 100, "photos more than this far (meters) from the cluster center start a new cluster")
+	radiusM := fs.Float64("radius-m", 200, "Places search radius in meters around each cluster")
+	noOpen := fs.Bool("no-open", false, "do not open the web page in the browser on startup (the menu bar launcher opens it itself)")
+	if err := fs.Parse(args); err != nil {
+		return options{}, err
+	}
+	if fs.NArg() > 1 {
+		fmt.Fprintf(os.Stderr, "usage: %s [flags] [root dir]\n", os.Args[0])
+		fs.PrintDefaults()
+		return options{}, fmt.Errorf("too many arguments")
+	}
+	opts := options{
+		port:      *port,
+		timeGap:   *timeGap,
+		distanceM: *distanceM,
+		radiusM:   *radiusM,
+		noOpen:    *noOpen,
+	}
+	if fs.NArg() == 1 {
+		opts.rootDir = fs.Arg(0)
+	}
+	return opts, nil
+}
+
 func main() {
 	log.SetOutput(os.Stdout)
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
 
-	port := flag.Int("port", 8768, "local port for the web UI; the URL is the same every run unless this changes")
-	timeGap := flag.Duration("time-gap", 45*time.Minute, "photos more than this apart in time start a new cluster")
-	distanceM := flag.Float64("distance-m", 100, "photos more than this far (meters) from the cluster center start a new cluster")
-	radiusM := flag.Float64("radius-m", 200, "Places search radius in meters around each cluster")
-	flag.Parse()
-
-	args := flag.Args()
-	if len(args) > 1 {
-		fmt.Fprintf(os.Stderr, "usage: %s [flags] [root dir]\n", os.Args[0])
-		flag.PrintDefaults()
+	opts, err := parseOptions(os.Args[1:])
+	if err != nil {
 		os.Exit(2)
-	}
-	rootDir := ""
-	if len(args) == 1 {
-		rootDir = args[0]
 	}
 
 	// The Photos client, with the Library API usage tally attached:
@@ -91,14 +125,14 @@ func main() {
 	placesClient := suggest.CachingClient(suggest.CountingClient(suggest.NewRESTClient(key), suggest.DefaultUsagePath), suggest.DefaultLookupCachePath)
 
 	suggestCfg := suggest.Config{
-		RootDir:   rootDir,
-		TimeGap:   *timeGap,
-		DistanceM: *distanceM,
-		RadiusM:   *radiusM,
+		RootDir:   opts.rootDir,
+		TimeGap:   opts.timeGap,
+		DistanceM: opts.distanceM,
+		RadiusM:   opts.radiusM,
 		Places:    placesClient,
 		UsagePath: suggest.DefaultUsagePath,
 	}
-	if err := webui.ServePhotosync(suggestCfg, photosClient, *port); err != nil {
+	if err := webui.ServePhotosync(suggestCfg, photosClient, opts.port, opts.noOpen); err != nil {
 		log.Fatal(err)
 	}
 }

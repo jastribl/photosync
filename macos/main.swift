@@ -7,8 +7,16 @@
 // kills the server and the icon stays resident; Quit stops an
 // owned server and exits the menu bar app. The web UI's Quit
 // button works too — the icon flips to stopped when the child
-// exits or the health check stops answering. Enable Launch at
-// Login (default off) to have the icon always present.
+// exits. Enable Launch at Login (default off) to have the icon
+// always present.
+//
+// Idle cost is the point of the resident model: there is NO
+// periodic health polling, stopped or running. State updates
+// are event-driven — the child termination handler, Start/Stop
+// actions, one health check at launch, and one each time the
+// menu is about to open (catches a server started or stopped
+// elsewhere; an external change flips the icon on next menu
+// open, not before). Between clicks the app does nothing.
 //
 // Built on the Mac with macos/build-app.sh (swiftc, ad-hoc
 // signed). This file is AppKit (NSStatusItem), not SwiftUI, so it
@@ -18,10 +26,9 @@ import AppKit
 import Foundation
 import ServiceManagement
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var child: Process?
-    private var healthTimer: Timer?
     private var serverRunning = false
     private var externalRunning = false
 
@@ -64,16 +71,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // browser on launch. Just reflect a server that is
         // already running elsewhere, if any; Start in the menu
         // is the single entry point that starts it on demand.
+        refreshStateFromHealth()
+    }
+
+    // One health check, applied to icon/menu. Called at launch
+    // and when the menu is about to open — never on a timer.
+    // An owned child counts as running while it boots, before
+    // the health endpoint answers.
+    private func refreshStateFromHealth() {
         checkHealth { [weak self] running in
             guard let self else { return }
-            self.externalRunning = running && self.child == nil
-            self.serverRunning = running
+            let newRunning = running || self.child != nil
+            let newExternal = running && self.child == nil
+            // Only touch icon/menu on a real change — a
+            // menu-open check that finds nothing new must not
+            // swap the menu out from under the open menu.
+            guard newRunning != self.serverRunning || newExternal != self.externalRunning else { return }
+            self.serverRunning = newRunning
+            self.externalRunning = newExternal
             self.updateIcon()
             self.rebuildMenu()
         }
-        healthTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            self?.pollHealth()
-        }
+    }
+
+    // Catch a server started/stopped elsewhere (terminal, web
+    // Quit on an external server) at the moment the user looks.
+    // The check is async, so this open may still show the prior
+    // state; the icon updates as soon as it returns, Start
+    // re-checks before spawning, and the next open is exact.
+    func menuWillOpen(_ menu: NSMenu) {
+        refreshStateFromHealth()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -106,7 +133,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let process = Process()
         process.executableURL = binary
-        process.arguments = ["--port", port]
+        // --no-open: the server must not open the page itself;
+        // this app opens it once the health check passes.
+        // Without it both opened it and Start made two tabs.
+        process.arguments = ["--port", port, "--no-open"]
         process.currentDirectoryURL = repo
         process.standardOutput = logHandle
         process.standardError = logHandle
@@ -170,6 +200,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             request.httpMethod = "POST"
             request.setValue("1", forHTTPHeaderField: "X-Photosync-Quit")
             URLSession.shared.dataTask(with: request).resume()
+            // No poll confirms the stop; reflect it now and let
+            // the next menu-open check correct us if it failed.
+            externalRunning = false
+            serverRunning = false
+            updateIcon()
+            rebuildMenu()
         }
     }
 
@@ -187,21 +223,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             DispatchQueue.main.async { completion(running) }
         }.resume()
-    }
-
-    private func pollHealth() {
-        checkHealth { [weak self] running in
-            guard let self else { return }
-            let wasRunning = self.serverRunning
-            // An owned child counts as running while it boots,
-            // before the health endpoint answers.
-            self.serverRunning = running || self.child != nil
-            self.externalRunning = running && self.child == nil
-            if self.serverRunning != wasRunning {
-                self.updateIcon()
-                self.rebuildMenu()
-            }
-        }
     }
 
     private func waitForHealthThenOpen(attempts: Int) {
@@ -235,6 +256,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func rebuildMenu() {
         let menu = NSMenu()
+        menu.delegate = self // menuWillOpen health check
         let status = NSMenuItem(
             title: serverRunning ? "Photosync running (port \(port))" : "Photosync stopped",
             action: nil, keyEquivalent: "")
@@ -284,7 +306,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openClicked() { NSWorkspace.shared.open(baseURL) }
-    @objc private func startClicked() { startServer(openBrowser: true) }
+    @objc private func startClicked() {
+        // The menu may predate an externally-started server
+        // (no polling notices it sooner): re-check before
+        // spawning so Start never duplicates it — just open
+        // the page instead. Localhost refusal is immediate,
+        // so Start responsiveness is unchanged.
+        guard child == nil else { return }
+        checkHealth { [weak self] running in
+            guard let self, self.child == nil else { return }
+            if running {
+                self.externalRunning = true
+                self.serverRunning = true
+                self.updateIcon()
+                self.rebuildMenu()
+                NSWorkspace.shared.open(self.baseURL)
+            } else {
+                self.startServer(openBrowser: true)
+            }
+        }
+    }
     @objc private func stopClicked() { stopServer() }
     @objc private func logsClicked() { NSWorkspace.shared.open(logURL) }
     @objc private func quitClicked() { NSApp.terminate(nil) }

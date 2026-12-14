@@ -38,8 +38,10 @@ make check       # build + vet
 ```
 
 On a Mac, a menu bar launcher avoids the terminal entirely:
-`make app` builds `Photosync.app` (Swift menu bar app) into
-`macos/dist/`; copy it to `/Applications` and launch "Photosync"
+`make deploy` builds the server and `Photosync.app` (Swift
+menu bar app) and installs the app into `/Applications`
+(re-running it is the update path; quit Photosync first, it
+refuses to deploy over a running copy). Launch "Photosync"
 from Spotlight. The icon stays resident with the server off —
 Start in its menu starts the server and opens the page, Stop
 shuts the server down, and the page's **Quit Photosync** rail
@@ -55,8 +57,10 @@ in one local web app.
 ```
 
 (or `go run cmd/photosync/main.go [/path/to/photos]`). Served at
-http://127.0.0.1:8768 by default (`--port` to change it). It needs
-a Photos client and a Places API key at startup.
+http://127.0.0.1:8768 by default (`--port` to change it), and the
+page opens in the browser on startup (`--no-open` suppresses
+that; the menu bar launcher passes it and opens the page itself).
+It needs a Photos client and a Places API key at startup.
 
 The folder argument is optional. With one, the app goes straight into
 the flow. Without one, it starts on a folder-choice screen: "Choose

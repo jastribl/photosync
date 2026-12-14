@@ -23,6 +23,10 @@ and album diff, Dec 13, 2026 consolidation; shared JS in
 - Bare `make` builds everything, then starts the app (`./bin/photosync`);
   a failed build does not launch a stale binary.
 - Build only: `make build_all` — produces `bin/photosync`.
+- Redeploy on the Mac: `make deploy` — depends on `build_all` +
+  `app`, then `macos/deploy.sh` installs `Photosync.app` into
+  `/Applications` (staged swap, idempotent); refuses while the
+  menu bar app or server is running (quit first).
 - Vet everything: `go vet ./...`
 - `make clean` removes the binaries. `make check` just builds everything
   and vets it (it used to run the removed missing-file checks against
@@ -106,6 +110,18 @@ enforcer. |
   `PHOTOSYNC_HOME`/`PHOTOSYNC_PORT` overrides. Swift cannot
   compile on the Linux VM — source is syntax-reviewed only,
   builds happen on Justin's Mac. See `macos/README.md`.
+  **Double-open fix (Dec 14, 2026):** the server also opened
+  the page on startup (`webui/serve.go`), so menu Start made
+  two tabs; the launcher now spawns it with `--no-open`
+  (`cmd/photosync` flag → `ServePhotosync`/`shouldOpenBrowser`)
+  and is the sole opener. Terminal/`make` launches keep the
+  auto-open. **No idle polling (Dec 14, 2026, Justin saw
+  0.1–0.2% CPU resident):** the launcher has no periodic
+  health timer at all — state is event-driven (child
+  termination handler, Start/Stop, one health check at launch
+  and on menuWillOpen; Start re-checks before spawning so it
+  never duplicates an external server). An external
+  start/stop flips the icon on next menu open, accepted.
 - `metadata/` holds the shared EXIF GPS + taken-time extraction (moved out
   of `sortlocal` in Nov 2026 so `suggestnames` could reuse it). The primary
   path is the `imagemeta` library, which also reads HEIC; on macOS there is
