@@ -101,18 +101,27 @@ The steps:
    (Choose folder… / paste a path at the top of the tab; the rail
    keeps its Change folder link too). Pictures sitting loose at the top level
    of the folder (not yet split into `YYYY-MM-DD` date folders).
-   Two buttons, both
+   Three buttons, all
    available: **Sort with Picker** picks the new photos in Google
    Photos and moves each matching file into its date folder (the
-   original sortlocal logic), and **Sort by dates** uses each file's own
-   date with no picking. Whatever is left over stays listed with the
+   original sortlocal logic), **Sort by dates** uses each file's own
+   date with no picking, and **Sort with both dates** (Dec 13, 2026)
+   compares the two: it plans first and moves nothing until you
+   **Apply** — files whose file and Google dates agree sort as-is,
+   disagreements and one-source files (not in the pick, no file
+   date) wait in a conflict list with thumbnails for a per-file
+   File/Google/Skip choice (Google pre-selected on conflicts, bulk
+   apply-to-all buttons), and files with neither date stay listed
+   with the reason. It works from a fresh pick, a retained pick
+   (**Sort loose with both dates**), or a saved pick (the Load
+   saved dialog's both-dates checkbox). Whatever is left over stays listed with the
    reason (no match in the pick, ambiguous duplicate matches —
    duplicate names are disambiguated by capture time, like
    labelling, and only a genuine tie stays behind — no readable date,
    name already in the target folder): sort those by hand and hit
    **Refresh** — naming unlocks once nothing loose remains. Moves
    never overwrite an existing file. A matching Apple `.AAE`
-   sidecar moves with its photo (in both sort methods); if the
+   sidecar moves with its photo (in all sort methods); if the
    target folder already has that sidecar
    name, it stays in the root and the sort results say so. Orphan
    `.AAE` files are ignored and never count as loose pictures. If a named folder

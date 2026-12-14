@@ -1333,6 +1333,14 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "file is outside the photo folders", http.StatusForbidden)
 		return
 	}
+	s.serveLocalThumb(w, r, path, name)
+}
+
+// serveLocalThumb serves a thumbnail (or poster/placeholder) for a
+// local file the caller has already validated as under the root —
+// the naming step's folder photos and the sort step's loose files
+// share it.
+func (s *Server) serveLocalThumb(w http.ResponseWriter, r *http.Request, path, name string) {
 	info, err := os.Stat(path)
 	if err != nil {
 		http.NotFound(w, r)

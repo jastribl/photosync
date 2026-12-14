@@ -797,3 +797,127 @@ func TestSortPickLoadExpiredSession(t *testing.T) {
 		t.Errorf("dated.jpg should be sorted by the expired pick: %v", err)
 	}
 }
+
+// TestSortBothDatesPlanApplyCancel: the combined sort plans before
+// moving anything, Apply sorts agreed + chosen and consumes the
+// plan (second Apply refused), Cancel drops a fresh plan.
+func TestSortBothDatesPlanApplyCancel(t *testing.T) {
+	root := t.TempDir()
+	// agree.jpg: file Nov 20 (SF), Google Nov 20 SF — agree.
+	// conflict.jpg: file Nov 20, Google Nov 22 — conflict.
+	// fileonly.jpg: file Nov 18, not in the pick.
+	// undated.jpg: no file date, not in the pick — unsortable.
+	testutil.WritePhoto(t, root, "agree.jpg", 37.7749, -122.4194,
+		time.Date(2026, 11, 20, 15, 0, 0, 0, time.UTC))
+	testutil.WritePhoto(t, root, "conflict.jpg", 37.7749, -122.4194,
+		time.Date(2026, 11, 20, 15, 0, 0, 0, time.UTC))
+	testutil.WritePhoto(t, root, "fileonly.jpg", 37.7749, -122.4194,
+		time.Date(2026, 11, 18, 15, 0, 0, 0, time.UTC))
+	if err := os.WriteFile(filepath.Join(root, "undated.jpg"), []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	s, stub := newPhotosyncTestServer(t, root)
+	stub.sessionItems = []*photos.MediaItem{
+		{ID: "1", Filename: "agree.jpg", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-20T23:00:00Z"}},
+		{ID: "2", Filename: "conflict.jpg", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-22T23:00:00Z"}},
+	}
+
+	_, body := postJSON(t, s, "/api/sort/picker/start", `{"mode":"both"}`)
+	if !body["ok"].(bool) {
+		t.Fatalf("both pick start = %v", body)
+	}
+	_, body = getJSON(t, s, "/api/sort/picker/status")
+	if !body["done"].(bool) {
+		t.Fatalf("both pick status = %v, want done", body)
+	}
+	_, body = getJSON(t, s, "/api/sort/state")
+	state := body["state"].(map[string]any)
+	plan, ok := state["plan"].([]any)
+	if !ok || len(plan) != 4 {
+		t.Fatalf("plan = %v, want 4 entries", state["plan"])
+	}
+	statuses := map[string]string{}
+	for _, p := range plan {
+		m := p.(map[string]any)
+		statuses[m["name"].(string)] = m["status"].(string)
+	}
+	want := map[string]string{
+		"agree.jpg": "agree", "conflict.jpg": "conflict",
+		"fileonly.jpg": "file-only", "undated.jpg": "unsortable",
+	}
+	for name, status := range want {
+		if statuses[name] != status {
+			t.Errorf("%s plan status = %q, want %q (plan %v)", name, statuses[name], status, plan)
+		}
+		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
+			t.Errorf("planning moved %s — nothing may move before Apply", name)
+		}
+	}
+	// Conflict thumbnail serves the loose file; traversal refused.
+	if status, _, _ := getPage(t, s, "/api/sort/thumb/conflict.jpg"); status != http.StatusOK {
+		t.Errorf("sort thumb = %d, want 200", status)
+	}
+	if status, _, _ := getPage(t, s, "/api/sort/thumb/..%2Fsecret.jpg"); status == http.StatusOK {
+		t.Error("sort thumb traversal should be refused")
+	}
+
+	// Apply: conflict takes the file date, fileonly is skipped.
+	_, body = postJSON(t, s, "/api/sort/both/apply",
+		`{"choices":{"conflict.jpg":"file","fileonly.jpg":"skip"}}`)
+	state = body["state"].(map[string]any)
+	if state["lastMethod"] != "both" || state["moved"].(float64) != 2 || state["left"].(float64) != 2 {
+		t.Fatalf("after apply method/moved/left = %v/%v/%v, want both/2/2", state["lastMethod"], state["moved"], state["left"])
+	}
+	if _, err := os.Stat(filepath.Join(root, "2026-11-20", "agree.jpg")); err != nil {
+		t.Errorf("agree.jpg should be in 2026-11-20: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "2026-11-20", "conflict.jpg")); err != nil {
+		t.Errorf("conflict.jpg should follow the file-date choice into 2026-11-20: %v", err)
+	}
+	for _, name := range []string{"fileonly.jpg", "undated.jpg"} {
+		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
+			t.Errorf("%s should stay loose: %v", name, err)
+		}
+	}
+	sources := map[string]string{}
+	for _, r := range state["last"].([]any) {
+		m := r.(map[string]any)
+		if src, ok := m["source"].(string); ok {
+			sources[m["name"].(string)] = src
+		}
+	}
+	if sources["agree.jpg"] != "both" || sources["conflict.jpg"] != "file" {
+		t.Errorf("sources = %v, want agree=both conflict=file", sources)
+	}
+	// Plan consumed: applying again is refused.
+	_, body = postJSON(t, s, "/api/sort/both/apply", `{"choices":{}}`)
+	if body["ok"].(bool) {
+		t.Errorf("second apply = %v, want refused (plan consumed)", body)
+	}
+
+	// Retained pick re-plans; Cancel drops it moving nothing.
+	_, body = postJSON(t, s, "/api/sort/picker/sort", `{"mode":"both"}`)
+	state = body["state"].(map[string]any)
+	if _, ok := state["plan"].([]any); !ok {
+		t.Fatalf("re-plan = %v, want a plan from the retained pick", state)
+	}
+	_, body = postJSON(t, s, "/api/sort/both/cancel", `{}`)
+	state = body["state"].(map[string]any)
+	if _, ok := state["plan"]; ok {
+		t.Errorf("after cancel plan = %v, want gone", state["plan"])
+	}
+	if _, err := os.Stat(filepath.Join(root, "fileonly.jpg")); err != nil {
+		t.Errorf("cancel moved fileonly.jpg: %v", err)
+	}
+	// Folder switch drops a pending plan.
+	_, _ = postJSON(t, s, "/api/sort/picker/sort", `{"mode":"both"}`)
+	other := t.TempDir()
+	_, body = postJSON(t, s, "/api/root", `{"path":"`+other+`"}`)
+	if !body["ok"].(bool) {
+		t.Fatalf("root switch = %v", body)
+	}
+	_, body = getJSON(t, s, "/api/sort/state")
+	if _, ok := body["state"].(map[string]any)["plan"]; ok {
+		t.Error("plan should not survive a folder switch")
+	}
+}

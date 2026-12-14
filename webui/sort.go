@@ -1,9 +1,11 @@
 // The sort step and folder choice of the end-to-end photosync app.
 //
 // Sort: media files sitting at the top level of the root (not yet
-// split into YYYY-MM-DD date folders) are shown, with two ways to
+// split into YYYY-MM-DD date folders) are shown, with three ways to
 // sort them — with the Picker (sortlocal's exact logic, via the
-// sorting package) or by each file's own date (no Picker). Whatever
+// sorting package), by each file's own date (no Picker), or with
+// both dates (combined: plan first, conflicts wait for a per-file
+// choice, nothing moves until Apply). Whatever
 // is left over stays listed as unsortable: he sorts those by hand
 // and hits Refresh. Leftovers gate the flow (see gating.go): naming
 // stays disabled until no loose pictures remain.
@@ -59,8 +61,19 @@ type sortState struct {
 	// the root switches, so a saved-pick load in flight can tell
 	// its result is orphaned and drop it.
 	generation int
+	// pickMode is how the in-flight/next pick sorts: "picker"
+	// (default) or "both" (combined plan-then-apply). Set when a
+	// pick starts or a saved pick loads.
+	pickMode string
+	// plan is the pending combined-sort plan (nil when none):
+	// computed from the retained pick, shown for conflict choices,
+	// consumed by Apply. planVersion bumps per plan so the page
+	// resets its choices exactly then. Folder switch, re-pick,
+	// Clear, and any other sort drop it.
+	plan        []sorting.BothEntry
+	planVersion int
 	// last is the most recent sort's per-file results, and
-	// lastMethod which button ran it ("picker" or "dates").
+	// lastMethod which button ran it ("picker", "dates", or "both").
 	last       []sorting.Result
 	lastMethod string
 }
@@ -114,6 +127,10 @@ type sortStateView struct {
 	PickDefaultName string                 `json:"pickDefaultName,omitempty"`
 	Saved           []savedselections.Meta `json:"saved,omitempty"`
 	SavedCorrupt    bool                   `json:"savedCorrupt,omitempty"`
+	// Plan is the pending combined-sort plan, when one is waiting
+	// for conflict choices; PlanVersion identifies it.
+	Plan        []sorting.BothEntry `json:"plan,omitempty"`
+	PlanVersion int                 `json:"planVersion,omitempty"`
 }
 
 func (s *Server) sortStateView() (sortStateView, error) {
@@ -141,6 +158,8 @@ func (s *Server) sortStateView() (sortStateView, error) {
 	}
 	view.LastMethod = s.sort.lastMethod
 	view.Last = s.sort.last
+	view.Plan = s.sort.plan
+	view.PlanVersion = s.sort.planVersion
 	view.PickCount = len(s.sort.items)
 	view.PickName = s.sort.pickName
 	view.PickStale = s.sort.pickStale
@@ -165,6 +184,33 @@ func (s *Server) writeSortState(w http.ResponseWriter) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": view})
+}
+
+// sortMode normalizes a requested pick mode: "both" for the
+// combined sort, anything else the plain Picker sort.
+func sortMode(mode string) string {
+	if mode == "both" {
+		return "both"
+	}
+	return "picker"
+}
+
+// finishPickLocked runs what a completed pick does, with sort.mu
+// held and items already retained: the Picker sort immediately, or
+// — combined mode — the both-dates plan, moving nothing until the
+// page Applies it.
+func (s *Server) finishPickLocked(root string, unsorted []string) {
+	if s.sort.pickMode == "both" {
+		s.sort.plan = sorting.PlanBoth(root, unsorted, s.sort.items)
+		s.sort.planVersion++
+		s.sort.last = nil
+		s.sort.lastMethod = ""
+	} else {
+		s.sort.plan = nil
+		s.sort.last = sorting.WithPicker(root, unsorted, s.sort.items, log.Printf)
+		s.sort.lastMethod = "picker"
+	}
+	s.sort.done = true
 }
 
 func (s *Server) handleSortIndex(w http.ResponseWriter, r *http.Request) {
@@ -213,6 +259,7 @@ func (s *Server) handleSortByDates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.sort.mu.Lock()
+	s.sort.plan = nil
 	s.sort.last = sorting.ByDates(root, unsorted)
 	s.sort.lastMethod = "dates"
 	s.sort.mu.Unlock()
@@ -222,7 +269,8 @@ func (s *Server) handleSortByDates(w http.ResponseWriter, r *http.Request) {
 
 // handleSortPickStart opens a Picker session for the sort pick. The
 // picker link gets /autoclose so the tab closes after picking, like
-// the labelling and albumdiff picks.
+// the labelling and albumdiff picks. The body's mode ("both" for
+// the combined sort) decides what the completed pick does.
 func (s *Server) handleSortPickStart(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSort(w) {
 		return
@@ -231,6 +279,10 @@ func (s *Server) handleSortPickStart(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "choose a folder first"})
 		return
 	}
+	var req struct {
+		Mode string `json:"mode"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
 	session, err := s.photos.NewPickerSession()
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": fmt.Sprintf("could not start a Picker session: %v", err)})
@@ -247,6 +299,8 @@ func (s *Server) handleSortPickStart(w http.ResponseWriter, r *http.Request) {
 	s.sort.pickName = ""
 	s.sort.pickStale = ""
 	s.sort.pickVersion++
+	s.sort.pickMode = sortMode(req.Mode)
+	s.sort.plan = nil
 	s.sort.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "pickerUri": session.PickerURI + "/autoclose"})
 }
@@ -318,9 +372,7 @@ func (s *Server) handleSortPickStatus(w http.ResponseWriter, r *http.Request) {
 	s.sort.pickName = ""
 	s.sort.pickStale = ""
 	s.sort.pickVersion++
-	s.sort.last = sorting.WithPicker(root, unsorted, items, log.Printf)
-	s.sort.lastMethod = "picker"
-	s.sort.done = true
+	s.finishPickLocked(root, unsorted)
 	s.sort.mu.Unlock()
 	s.refreshNamingFolders()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "done": true, "phase": "done"})
@@ -350,13 +402,18 @@ func (s *Server) sortSavedMetas() ([]savedselections.Meta, bool) {
 	return metas, corrupt
 }
 
-// handleSortWithCurrentPick re-runs the Picker sort with the
-// retained pick — for files that became loose after the pick was
-// made or loaded, without picking again.
+// handleSortWithCurrentPick re-runs the sort with the retained
+// pick — for files that became loose after the pick was made or
+// loaded, without picking again. Mode "both" computes the combined
+// plan instead of sorting immediately.
 func (s *Server) handleSortWithCurrentPick(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSort(w) {
 		return
 	}
+	var req struct {
+		Mode string `json:"mode"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
 	root := s.currentRoot()
 	if root == "" {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "choose a folder first"})
@@ -378,12 +435,74 @@ func (s *Server) handleSortWithCurrentPick(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "a pick is loading — wait for it to finish"})
 		return
 	}
-	s.sort.last = sorting.WithPicker(root, unsorted, s.sort.items, log.Printf)
-	s.sort.lastMethod = "picker"
-	s.sort.done = true
+	s.sort.pickMode = sortMode(req.Mode)
+	s.finishPickLocked(root, unsorted)
 	s.sort.mu.Unlock()
 	s.refreshNamingFolders()
 	s.writeSortState(w)
+}
+
+// handleSortBothApply executes the pending combined plan with the
+// page's per-file choices and consumes it — applying twice is
+// impossible; the second call finds no plan.
+func (s *Server) handleSortBothApply(w http.ResponseWriter, r *http.Request) {
+	if !s.requireSort(w) {
+		return
+	}
+	root := s.currentRoot()
+	if root == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "choose a folder first"})
+		return
+	}
+	var req struct {
+		Choices map[string]string `json:"choices"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "bad request"})
+		return
+	}
+	s.sort.mu.Lock()
+	if s.sort.plan == nil {
+		s.sort.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "no combined plan to apply — sort with both dates first"})
+		return
+	}
+	plan := s.sort.plan
+	s.sort.plan = nil
+	s.sort.last = sorting.ApplyBoth(root, plan, req.Choices)
+	s.sort.lastMethod = "both"
+	s.sort.mu.Unlock()
+	s.refreshNamingFolders()
+	s.writeSortState(w)
+}
+
+// handleSortBothCancel drops the pending combined plan, moving
+// nothing. The pick stays retained.
+func (s *Server) handleSortBothCancel(w http.ResponseWriter, r *http.Request) {
+	if !s.requireSort(w) {
+		return
+	}
+	s.sort.mu.Lock()
+	s.sort.plan = nil
+	s.sort.mu.Unlock()
+	s.writeSortState(w)
+}
+
+// handleSortThumb serves a loose file's thumbnail for the combined
+// plan's conflict rows — the naming step's local-thumb serving,
+// restricted to a plain media filename at the top of the root.
+func (s *Server) handleSortThumb(w http.ResponseWriter, r *http.Request) {
+	if !s.requireSort(w) {
+		return
+	}
+	root := s.currentRoot()
+	name := r.PathValue("file")
+	if root == "" || name == "" || name == "." || name == ".." ||
+		strings.ContainsAny(name, "/\\") || !sorting.IsMediaFile(name) {
+		http.Error(w, "invalid file name", http.StatusBadRequest)
+		return
+	}
+	s.serveLocalThumb(w, r, filepath.Join(root, name), name)
 }
 
 // handleSortPickSave saves the current sort pick under a name in
@@ -458,6 +577,7 @@ func (s *Server) handleSortPickLoad(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		SavedID string `json:"savedId"`
+		Mode    string `json:"mode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "bad request"})
@@ -541,9 +661,8 @@ func (s *Server) handleSortPickLoad(w http.ResponseWriter, r *http.Request) {
 	s.sort.pickName = saved.Name
 	s.sort.pickStale = stale
 	s.sort.pickVersion++
-	s.sort.last = sorting.WithPicker(root, unsorted, items, log.Printf)
-	s.sort.lastMethod = "picker"
-	s.sort.done = true
+	s.sort.pickMode = sortMode(req.Mode)
+	s.finishPickLocked(root, unsorted)
 	s.sort.mu.Unlock()
 	s.refreshNamingFolders()
 	s.writeSortState(w)
@@ -566,6 +685,8 @@ func (s *Server) handleSortPickClear(w http.ResponseWriter, r *http.Request) {
 	s.sort.pickName = ""
 	s.sort.pickStale = ""
 	s.sort.pickVersion++
+	s.sort.pickMode = ""
+	s.sort.plan = nil
 	s.sort.mu.Unlock()
 	s.writeSortState(w)
 }
@@ -668,6 +789,8 @@ func (s *Server) setRoot(root string) error {
 		s.sort.pickName = ""
 		s.sort.pickStale = ""
 		s.sort.pickVersion++
+		s.sort.pickMode = ""
+		s.sort.plan = nil
 		s.sort.last = nil
 		s.sort.lastMethod = ""
 		s.sort.mu.Unlock()
@@ -786,6 +909,9 @@ func (s *Server) sortRoutes() {
 	s.mux.HandleFunc("POST /api/sort/picker/start", s.handleSortPickStart)
 	s.mux.HandleFunc("GET /api/sort/picker/status", s.handleSortPickStatus)
 	s.mux.HandleFunc("POST /api/sort/picker/sort", s.handleSortWithCurrentPick)
+	s.mux.HandleFunc("POST /api/sort/both/apply", s.handleSortBothApply)
+	s.mux.HandleFunc("POST /api/sort/both/cancel", s.handleSortBothCancel)
+	s.mux.HandleFunc("GET /api/sort/thumb/{file}", s.handleSortThumb)
 	s.mux.HandleFunc("POST /api/sort/picker/save", s.handleSortPickSave)
 	s.mux.HandleFunc("POST /api/sort/picker/load", s.handleSortPickLoad)
 	s.mux.HandleFunc("POST /api/sort/picker/clear", s.handleSortPickClear)

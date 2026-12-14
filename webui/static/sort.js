@@ -1,6 +1,7 @@
-// Sort step: loose pictures at the top level of the folder, two
-// ways to sort them into date folders (Picker pick, or each file's
-// own date), the leftovers listed for manual sorting, and Refresh
+// Sort step: loose pictures at the top level of the folder, three
+// ways to sort them into date folders (Picker pick, each file's
+// own date, or both dates with conflicts asking first), the
+// leftovers listed for manual sorting, and Refresh
 // to re-scan after moving files by hand. Naming is gated: it
 // unlocks only once no loose pictures remain (see gating.go), and
 // the rail tab and Continue link track that live.
@@ -19,6 +20,9 @@ let renamingSavedDraft = null; // typed rename, kept across re-renders
 let loadingSavedName = ""; // saved pick loading right now (spinner line)
 let pickNextCheckAt = 0; // when the pick poll next checks (countdown)
 let pickCountdownTimer = null;
+let loadBothMode = false; // Load saved dialog: combined sort on load
+let planChoices = {}; // combined plan: filename -> "file"|"google"|"skip"
+let planChoicesVersion = -1; // planVersion the choices belong to
 
 const $ = (id) => document.getElementById(id);
 
@@ -101,6 +105,7 @@ function render() {
     html += `<h2>${unsorted.length} unsorted picture${unsorted.length === 1 ? "" : "s"}</h2>`;
     html += `<div class="sort-actions">
       <button type="button" class="primary" data-action="sort-picker" ${busy || waiting ? "disabled" : ""}>Sort with Picker</button>
+      <button type="button" data-action="sort-both" ${busy || waiting ? "disabled" : ""}>Sort with both dates</button>
       <button type="button" data-action="open-saved-dialog" ${busy || waiting ? "disabled" : ""}>Load saved</button>
       <button type="button" data-action="sort-dates" ${busy || waiting ? "disabled" : ""}>Sort by dates</button>
       <button type="button" data-action="refresh" ${busy ? "disabled" : ""}>↻ Refresh</button>
@@ -124,16 +129,21 @@ function render() {
     html += `<p class="pick-waiting"><span class="spinner" aria-hidden="true"></span>Loading saved pick “${esc(loadingSavedName)}”…</p>`;
   }
   html += pickRowHTML(unsorted.length, waiting);
+  html += planHTML(waiting);
   main.innerHTML = html;
   if (waiting && state.pickPhase === "waiting") showPickCountdown();
   renderSavedDialog();
 
   const last = $("sort-last");
   if (state.last && state.last.length > 0) {
-    const method = state.lastMethod === "picker" ? "Picker sort" : "Sort by dates";
+    const method = state.lastMethod === "picker" ? "Picker sort"
+      : state.lastMethod === "both" ? "Sort with both dates" : "Sort by dates";
     let rows = state.last.map((r) => {
       if (!r.moved) return `<li>${esc(r.name)} — left unsorted: ${esc(r.reason || "")}</li>`;
       let note = "";
+      if (r.source === "both") note += " (both dates agreed)";
+      if (r.source === "file") note += " (file date)";
+      if (r.source === "google") note += " (Google date)";
       if (r.sidecars && r.sidecars.length) note += ` (with ${r.sidecars.map(esc).join(", ")})`;
       if (r.sidecarReason) note += ` — ${esc(r.sidecarReason)}`;
       return `<li>${esc(r.name)} → <code>${esc(r.folder)}</code>${note}</li>`;
@@ -162,13 +172,110 @@ function pickRowHTML(unsortedCount, waiting) {
   return `<div class="pick-row">
     <p class="pick-status">${status}</p>
     <div class="save-row">
-      ${unsortedCount > 0 ? `<button type="button" data-action="sort-current-pick" ${busy || waiting ? "disabled" : ""}>Sort loose with this pick</button>` : ""}
+      ${unsortedCount > 0 ? `<button type="button" data-action="sort-current-pick" ${busy || waiting ? "disabled" : ""}>Sort loose with this pick</button>
+      <button type="button" data-action="sort-current-both" ${busy || waiting ? "disabled" : ""}>Sort loose with both dates</button>` : ""}
       <span>Save sort pick</span>
       <input type="text" id="save-name" class="save-name" placeholder="${esc(state.pickDefaultName || "Save as…")}" value="${esc(draft)}" aria-label="Save name for this pick" ${busy ? "disabled" : ""}>
       <button type="button" data-action="save-pick" ${busy ? "disabled" : ""}>Save</button>${saveConfirmation ? `<span class="save-confirmation" role="status">✓ ${esc(saveConfirmation)}</span>` : ""}
       <button type="button" data-action="clear-pick" ${busy || waiting ? "disabled" : ""} title="Remove the pick">Clear</button>
     </div>
   </div>`;
+}
+
+// The combined (both-dates) plan: computed before anything moves.
+// Agreed files sort on Apply with no choice; conflicts and
+// one-source files get a per-file choice (Google pre-selected for
+// conflicts, the present source otherwise), bulk apply-to-all, and
+// Skip. Choices live in the page, keyed to the plan version, so
+// polls/re-renders keep them; a new plan resets them.
+function planHTML(waiting) {
+  const plan = state.plan || [];
+  if (!plan.length) return "";
+  if (planChoicesVersion !== state.planVersion) {
+    planChoicesVersion = state.planVersion;
+    planChoices = {};
+    for (const e of plan) {
+      if (e.status === "conflict" || e.status === "google-only") planChoices[e.name] = "google";
+      if (e.status === "file-only") planChoices[e.name] = "file";
+    }
+  }
+  const agreed = plan.filter((e) => e.status === "agree").length;
+  const asking = plan.filter((e) => e.status === "conflict" || e.status === "file-only" || e.status === "google-only");
+  const unsortable = plan.filter((e) => e.status === "unsortable");
+  let html = `<div class="both-plan"><h2>Both dates: ${agreed} agree, ${asking.length} need${asking.length === 1 ? "s" : ""} a choice</h2>`;
+  html += `<p class="hint">Nothing has moved yet. Files whose file and Google dates agree sort as-is; choose for the rest, then Apply.</p>`;
+  if (asking.length) {
+    html += `<div class="sort-actions">
+      <button type="button" data-action="plan-all-google" ${busy ? "disabled" : ""}>Use Google date for all</button>
+      <button type="button" data-action="plan-all-file" ${busy ? "disabled" : ""}>Use file date for all</button>
+    </div>`;
+  }
+  html += asking.map((e) => {
+    const choice = planChoices[e.name] || "skip";
+    const radio = (value, label, date) => date
+      ? `<label class="plan-choice"><input type="radio" name="plan-${esc(e.name)}" data-plan-name="${esc(e.name)}" value="${value}" ${choice === value ? "checked" : ""} ${busy ? "disabled" : ""}> ${label}: <code>${esc(date)}</code></label>`
+      : `<span class="plan-choice plan-missing">${label}: —</span>`;
+    return `<div class="plan-row">
+      <img class="plan-thumb" src="/api/sort/thumb/${encodeURIComponent(e.name)}" alt="" loading="lazy">
+      <div class="plan-main">
+        <div class="plan-name">${esc(e.name)}${e.note ? ` <span class="stale">(${esc(e.note)})</span>` : ""}</div>
+        <div class="plan-choices">
+          ${radio("file", "File", e.fileDate)}
+          ${radio("google", "Google", e.googleDate)}
+          <label class="plan-choice"><input type="radio" name="plan-${esc(e.name)}" data-plan-name="${esc(e.name)}" value="skip" ${choice === "skip" ? "checked" : ""} ${busy ? "disabled" : ""}> Skip</label>
+        </div>
+      </div>
+    </div>`;
+  }).join("");
+  if (unsortable.length) {
+    html += `<ul class="result-list">` + unsortable.map((e) =>
+      `<li>${esc(e.name)} — cannot sort: ${esc(e.reason || "")}</li>`).join("") + `</ul>`;
+  }
+  html += `<div class="sort-actions">
+    <button type="button" class="primary" data-action="plan-apply" ${busy || waiting ? "disabled" : ""}>Apply</button>
+    <button type="button" data-action="plan-cancel" ${busy ? "disabled" : ""}>Cancel plan</button>
+  </div></div>`;
+  return html;
+}
+
+async function applyPlan() {
+  busy = true;
+  render();
+  try {
+    const data = await postJSON("/api/sort/both/apply", { choices: planChoices });
+    if (!data.ok) {
+      showError(data.error || "Applying the plan failed.");
+      return;
+    }
+    showError("");
+    planChoices = {};
+    state = data.state;
+  } catch (e) {
+    showError("Could not reach the server: " + e.message);
+  } finally {
+    busy = false;
+    render();
+  }
+}
+
+async function cancelPlan() {
+  busy = true;
+  render();
+  try {
+    const data = await postJSON("/api/sort/both/cancel");
+    if (!data.ok) {
+      showError(data.error || "Cancelling the plan failed.");
+      return;
+    }
+    showError("");
+    planChoices = {};
+    state = data.state;
+  } catch (e) {
+    showError("Could not reach the server: " + e.message);
+  } finally {
+    busy = false;
+    render();
+  }
 }
 
 // The Load saved dialog: the shared saved selections, filtered
@@ -197,7 +304,8 @@ function renderSavedDialog(force) {
         renameDraft: renamingSavedDraft === null ? undefined : renamingSavedDraft,
       })).join("") + "</ul>";
   }
-  $("saved-dialog-list").innerHTML = html;
+  $("saved-dialog-list").innerHTML =
+    `<label class="saved-both"><input type="checkbox" id="saved-both-mode" ${loadBothMode ? "checked" : ""}> Sort with both dates (ask when file and Google dates disagree)</label>` + html;
 }
 
 function openSavedDialog() {
@@ -298,7 +406,7 @@ async function loadSavedPick(savedId, savedName) {
   busy = true;
   render();
   try {
-    const data = await postJSON("/api/sort/picker/load", { savedId });
+    const data = await postJSON("/api/sort/picker/load", { savedId, mode: loadBothMode ? "both" : "picker" });
     if (!data.ok) {
       showError(`Could not load "${savedName}": ${data.error || "the load failed."}`);
       await loadState();
@@ -339,11 +447,11 @@ async function renameSaved(savedId, name) {
   await loadState();
 }
 
-async function sortWithCurrentPick() {
+async function sortWithCurrentPick(mode) {
   busy = true;
   render();
   try {
-    const data = await postJSON("/api/sort/picker/sort");
+    const data = await postJSON("/api/sort/picker/sort", { mode: mode || "picker" });
     if (!data.ok) {
       showError(data.error || "Sorting with the pick failed.");
       return;
@@ -476,12 +584,12 @@ async function sortByDates() {
 // The Picker tab is opened synchronously inside the click (a blank
 // tab first, navigated once the session exists) so popup blockers
 // don't eat it — the albumdiff pattern.
-async function sortWithPicker() {
+async function sortWithPicker(mode) {
   const tab = window.open("", "_blank");
   busy = true;
   render();
   try {
-    const data = await postJSON("/api/sort/picker/start");
+    const data = await postJSON("/api/sort/picker/start", { mode: mode || "picker" });
     if (!data.ok) {
       if (tab) tab.close();
       showError(data.error || "Could not start a Picker session.");
@@ -556,8 +664,20 @@ document.addEventListener("click", (e) => {
   const action = btn.dataset.action;
   if (action === "refresh") refresh();
   if (action === "sort-dates") sortByDates();
-  if (action === "sort-picker") sortWithPicker();
-  if (action === "sort-current-pick") sortWithCurrentPick();
+  if (action === "sort-picker") sortWithPicker("picker");
+  if (action === "sort-both") sortWithPicker("both");
+  if (action === "sort-current-pick") sortWithCurrentPick("picker");
+  if (action === "sort-current-both") sortWithCurrentPick("both");
+  if (action === "plan-apply") applyPlan();
+  if (action === "plan-cancel") cancelPlan();
+  if (action === "plan-all-google" || action === "plan-all-file") {
+    const value = action === "plan-all-google" ? "google" : "file";
+    for (const e of state.plan || []) {
+      if (value === "google" && e.googleDate) planChoices[e.name] = "google";
+      if (value === "file" && e.fileDate) planChoices[e.name] = "file";
+    }
+    render();
+  }
   if (action === "clear-pick") clearPick();
   if (action === "save-pick") {
     const input = $("save-name");
@@ -605,6 +725,13 @@ document.addEventListener("click", (e) => {
     const savedId = pendingSavedAction.savedId;
     closeSavedActionDialog();
     removeSaved(savedId);
+  }
+});
+
+document.addEventListener("change", (e) => {
+  if (e.target.id === "saved-both-mode") loadBothMode = e.target.checked;
+  if (e.target.dataset && e.target.dataset.planName) {
+    planChoices[e.target.dataset.planName] = e.target.value;
   }
 });
 
