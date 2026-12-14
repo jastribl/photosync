@@ -43,4 +43,4 @@ fi
 
 echo "Built $APP"
 echo "Install:  cp -R \"$APP\" /Applications/"
-echo "Then launch 'Photosync Menu Bar' from Spotlight; it starts the server and opens the browser."
+echo "Then launch 'Photosync Menu Bar' from Spotlight; the icon stays resident with the server off — choose Start Photosync in its menu to start the server and open the browser."

@@ -1,11 +1,14 @@
 // Photosync menu bar launcher (option 1).
 //
-// Off by default: nothing runs until this app is launched from
-// Spotlight/Dock. Launching it starts the Photosync server (if
-// not already running) and opens the browser; the menu bar icon
-// shows running/stopped at a glance. Stop/Quit kill the server;
-// the web UI's Quit button works too — the icon flips to stopped
-// when the child exits or the health check stops answering.
+// Resident menu bar app, server off by default: launching this
+// app only puts the icon in the menu bar (outline = stopped);
+// the Photosync server does NOT start until Start is chosen
+// from the menu, which starts it and opens the browser. Stop
+// kills the server and the icon stays resident; Quit stops an
+// owned server and exits the menu bar app. The web UI's Quit
+// button works too — the icon flips to stopped when the child
+// exits or the health check stops answering. Enable Launch at
+// Login (default off) to have the icon always present.
 //
 // Built on the Mac with macos/build-menubar.sh (swiftc, ad-hoc
 // signed). This file is AppKit (NSStatusItem), not SwiftUI, so it
@@ -57,17 +60,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         rebuildMenu()
         updateIcon()
+        // Resident only: do not start the server or open the
+        // browser on launch. Just reflect a server that is
+        // already running elsewhere, if any; Start in the menu
+        // is the single entry point that starts it on demand.
         checkHealth { [weak self] running in
             guard let self else { return }
-            if running {
-                self.externalRunning = self.child == nil
-                self.serverRunning = true
-                self.updateIcon()
-                self.rebuildMenu()
-                NSWorkspace.shared.open(self.baseURL)
-            } else {
-                self.startServer(openBrowser: true)
-            }
+            self.externalRunning = running && self.child == nil
+            self.serverRunning = running
+            self.updateIcon()
+            self.rebuildMenu()
         }
         healthTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             self?.pollHealth()
@@ -191,9 +193,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         checkHealth { [weak self] running in
             guard let self else { return }
             let wasRunning = self.serverRunning
-            self.serverRunning = running
+            // An owned child counts as running while it boots,
+            // before the health endpoint answers.
+            self.serverRunning = running || self.child != nil
             self.externalRunning = running && self.child == nil
-            if running != wasRunning {
+            if self.serverRunning != wasRunning {
                 self.updateIcon()
                 self.rebuildMenu()
             }
@@ -238,17 +242,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(status)
         menu.addItem(.separator())
 
-        let open = NSMenuItem(title: "Open Photosync", action: #selector(openClicked), keyEquivalent: "o")
-        open.target = self
-        open.isEnabled = serverRunning
-        menu.addItem(open)
-
         if serverRunning {
+            let open = NSMenuItem(title: "Open Photosync", action: #selector(openClicked), keyEquivalent: "o")
+            open.target = self
+            menu.addItem(open)
+
             let stop = NSMenuItem(title: "Stop Photosync", action: #selector(stopClicked), keyEquivalent: "")
             stop.target = self
             menu.addItem(stop)
         } else {
-            let start = NSMenuItem(title: "Start Photosync", action: #selector(startClicked), keyEquivalent: "")
+            // Single entry point while stopped: Start launches
+            // the server and opens the browser. No separate
+            // Open item until it is running.
+            let start = NSMenuItem(title: "Start Photosync", action: #selector(startClicked), keyEquivalent: "o")
             start.target = self
             menu.addItem(start)
         }
@@ -268,8 +274,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         // Quitting the menu bar app also stops the server it owns
-        // (applicationWillTerminate); default is off, so this is
-        // the fully-closed state Justin asked for.
+        // (applicationWillTerminate); Stop alone leaves the icon
+        // resident with the server off.
         let quit = NSMenuItem(title: "Quit Photosync Menu Bar", action: #selector(quitClicked), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
