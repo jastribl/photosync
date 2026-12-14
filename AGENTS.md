@@ -81,9 +81,22 @@ enforcer. |
   `sortlocal` now also sorts .mov files by their real creation date.)
 - `labelphotos` and `sortlocal` open a browser (`open <picker-url>`) and wait
   for the user to pick photos; they are interactive and macOS-oriented.
-- OAuth is in `photos/client.go`: first run opens the auth URL and serves a
-  callback on `localhost:8080`; the token is then cached in
-  `config/token.json`. Never print or commit the client secret / token.
+- OAuth is in `photos/client.go` + `photos/auth.go`: first run opens the
+  auth URL and serves a callback on `localhost:8080`; the token is then
+  cached in `config/token.json` (0600). Never print or commit the client
+  secret / token. **Token re-auth (Dec 13, 2026):** a stale refresh token
+  (revoked / 6 months unused / password change / testing-mode 7-day
+  expiry) fails refresh with `invalid_grant`; the client detects it
+  centrally in `do()` (`photos.IsAuthExpired`, `KindAuthExpired`), the
+  app still starts (startup probe flags a dead token immediately), every
+  page shows a "Google sign-in expired" banner in the shared header
+  (state rides the quota poll as `authExpired`) with a Re-authenticate
+  button (`POST /api/auth/reauth`, relative in mounted tools) that
+  re-runs the browser flow with `prompt=consent` + offline access (fresh
+  refresh token guaranteed), saves token.json, and swaps the transport
+  in-process — no restart, concurrent clicks serialized, callback
+  error/timeout (5 min) reported without wedging. CLI tools print the
+  actionable wrapped error.
 - **Album ownership (Nov 2026): the app can only see and interact with
   albums it created itself.** An album created in the Google Photos UI, or by
   another app, is invisible to these tools — including to

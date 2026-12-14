@@ -85,7 +85,7 @@ func (s *Server) handleQuotasState(w http.ResponseWriter, r *http.Request) {
 	if s.endToEnd {
 		quotasURL = "/quotas"
 	}
-	quotas.Handler(s.libraryUsagePath(), s.usagePath, quotasURL, s.stockView)(w, r)
+	quotas.Handler(s.libraryUsagePath(), s.usagePath, quotasURL, s.stockView, s.authExpired)(w, r)
 }
 
 // handleQuotasSeed sets one tally's current-period count to an

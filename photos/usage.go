@@ -198,6 +198,9 @@ func (t *CountingTransport) RoundTrip(req *http.Request) (*http.Response, error)
 // it makes is counted against the persistent tally at path. Call it
 // once at startup, before any requests are in flight.
 func (m *Client) CountUsage(path string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.usagePath = path
 	if m.httpClient == nil {
 		return
 	}

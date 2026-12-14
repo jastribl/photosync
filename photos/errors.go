@@ -23,6 +23,9 @@ const (
 	// KindServerError is a 5xx (or a transport failure): transient,
 	// so retry fast, capped.
 	KindServerError
+	// KindAuthExpired is a dead refresh token (invalid_grant):
+	// retrying cannot help; the user must re-authenticate.
+	KindAuthExpired
 )
 
 // QuotaViolation is one entry of a google.rpc.QuotaFailure detail: which
@@ -36,6 +39,9 @@ type QuotaViolation struct {
 // ClassifyError reports what kind of Photos API failure err is. It
 // returns KindOther for errors that are not API errors.
 func ClassifyError(err error) ErrorKind {
+	if IsAuthExpired(err) {
+		return KindAuthExpired
+	}
 	var apiErr *ErrorResponse
 	if !errors.As(err, &apiErr) || apiErr == nil {
 		return KindOther

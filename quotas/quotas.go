@@ -149,24 +149,27 @@ type Stock struct {
 }
 
 // Handler serves the shared quota state JSON the header polls:
-// {"ok":true,"quotas":[...],"quotasUrl":...,"stock":{...}}.
-// quotasURL is where the header's link opens the management page
-// — "/quotas" in the app, AppURL from standalone/backup tools.
-// stock supplies the low-stock badge state; nil means the count
-// is unknown here and no badge ever shows. The provider is
-// expected to warm the album cache load in the background when
-// it is not loaded yet, so a cold start's badge appears on a
-// later poll without navigation.
-func Handler(libraryPath, placesPath, quotasURL string, stock func() Stock) http.HandlerFunc {
+// {"ok":true,"quotas":[...],"quotasUrl":...,"stock":{...},
+// "authExpired":bool}. quotasURL is where the header's link opens
+// the management page — "/quotas" in the app, AppURL from
+// standalone/backup tools. stock supplies the low-stock badge
+// state; nil means the count is unknown here and no badge ever
+// shows. The provider is expected to warm the album cache load in
+// the background when it is not loaded yet, so a cold start's
+// badge appears on a later poll without navigation. authExpired
+// supplies the sign-in-expired banner state (photos.Client);
+// nil means never expired here.
+func Handler(libraryPath, placesPath, quotasURL string, stock func() Stock, authExpired func() bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		st := Stock{}
 		if stock != nil {
 			st = stock()
 		}
+		expired := authExpired != nil && authExpired()
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"ok": true, "quotas": State(libraryPath, placesPath, time.Now()), "quotasUrl": quotasURL,
-			"stock": st,
+			"stock": st, "authExpired": expired,
 		})
 	}
 }

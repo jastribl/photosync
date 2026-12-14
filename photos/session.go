@@ -22,7 +22,7 @@ func (m *Client) NewPickerSession() (*PickerSession, error) {
 }
 
 func (m *Client) GetSessionInfo(sessionID string) (*PickerSession, error) {
-	resp, err := m.httpClient.Get(fmt.Sprintf(
+	resp, err := m.get(fmt.Sprintf(
 		"https://photospicker.googleapis.com/v1/sessions/%s",
 		sessionID,
 	))

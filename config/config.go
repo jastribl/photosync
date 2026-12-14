@@ -8,8 +8,7 @@ import (
 
 // Config is the struct that holds photosync config info
 type Config struct {
-	TokenFileLocation string    `json:"token-file-location"`
-	TokenDoneSignal   chan bool `json:"-"`
+	TokenFileLocation string `json:"token-file-location"`
 
 	// OAuth config
 	ClientID     string   `json:"client-id"`
@@ -33,9 +32,6 @@ func NewConfig() *Config {
 		defer configFile.Close()
 		jsonParser := json.NewDecoder(configFile)
 		jsonParser.Decode(configCache)
-
-		// init channels
-		configCache.TokenDoneSignal = make(chan bool)
 	}
 	return configCache
 }

@@ -482,6 +482,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /app.js", webassets.JSHandler(appJS))
 	s.mux.HandleFunc("GET /style.css", webassets.CSSHandler(styleCSS))
 	s.mux.HandleFunc("GET /theme.js", webassets.ServeThemeJS)
+	s.mux.HandleFunc("POST /api/auth/reauth", s.handleReauth)
 	s.mux.HandleFunc("GET /shared.css", webassets.ServeSharedCSS)
 	s.mux.HandleFunc("GET /saved.js", webassets.ServeSavedJS)
 	s.mux.HandleFunc("GET /quotas-header.js", webassets.ServeQuotasHeaderJS)
@@ -598,6 +599,41 @@ func (s *Server) stockView() quotas.Stock {
 		Ready: ready, Known: known, Low: low,
 		Total: createalbumui.StockSize, ManageAlbumsURL: manageURL,
 	}
+}
+
+// authClient is the Photos client viewed as the re-authentication
+// surface, when the real client is installed (tests pass stubs
+// without it, and the banner simply never shows there).
+func (s *Server) authClient() interface {
+	AuthExpired() bool
+	Reauthenticate(context.Context) error
+} {
+	client, _ := s.photos.(interface {
+		AuthExpired() bool
+		Reauthenticate(context.Context) error
+	})
+	return client
+}
+
+// authExpired feeds the shared header's sign-in-expired banner.
+func (s *Server) authExpired() bool {
+	client := s.authClient()
+	return client != nil && client.AuthExpired()
+}
+
+// handleReauth runs the browser sign-in flow for the banner's
+// Re-authenticate button and answers {ok} / {ok:false,error}.
+func (s *Server) handleReauth(w http.ResponseWriter, r *http.Request) {
+	client := s.authClient()
+	if client == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "no Google sign-in is configured in this tool"})
+		return
+	}
+	if err := client.Reauthenticate(r.Context()); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // stepNav renders the left rail — the one shared sidebar

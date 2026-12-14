@@ -23,12 +23,17 @@
   "use strict";
   var script = document.currentScript;
   var stateURL = "/api/quotas/state";
+  var reauthURL = "/api/auth/reauth";
   if (script && script.src) {
     stateURL = script.src.replace(/\/quotas-header\.js(\?.*)?$/, "/api/quotas/state");
+    reauthURL = script.src.replace(/\/quotas-header\.js(\?.*)?$/, "/api/auth/reauth");
   }
   var quotas = null;
   var quotasURL = "/quotas";
   var stock = null;
+  var authExpired = false;
+  var reauthBusy = false;
+  var reauthError = "";
 
   function fmt(n) { return Number(n).toLocaleString(); }
   function esc(s) {
@@ -61,6 +66,58 @@
       el.innerHTML = parts.join('<span class="quota-header-sep" aria-hidden="true">·</span>') +
         '<a class="quota-header-link" href="' + esc(quotasURL) +
         '">API quotas</a>';
+    });
+    renderAuthBanner();
+  }
+
+  // The sign-in-expired banner: when the saved Google refresh
+  // token is dead (invalid_grant), every page shows it above the
+  // quota header with a Re-authenticate button that runs the
+  // browser OAuth flow on the server; the running app recovers
+  // without a restart and the next poll clears the banner.
+  function renderAuthBanner() {
+    var banner = document.querySelector(".auth-expired-banner");
+    if (!authExpired) {
+      if (banner) banner.remove();
+      return;
+    }
+    var header = document.querySelector("[data-quota-header]");
+    if (!header || !header.parentNode) return;
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.className = "auth-expired-banner";
+      banner.setAttribute("role", "alert");
+      header.parentNode.insertBefore(banner, header);
+    }
+    banner.innerHTML =
+      '<span class="auth-expired-text"><strong>Google sign-in expired.</strong> ' +
+      "The saved sign-in is no longer valid, so Photos calls will fail until you sign in again.</span>" +
+      (reauthError ? '<span class="auth-expired-error">' + esc(reauthError) + "</span>" : "") +
+      '<button type="button" class="auth-expired-button"' + (reauthBusy ? " disabled" : "") + ">" +
+      (reauthBusy ? "Waiting for sign-in…" : "Re-authenticate") + "</button>";
+    var button = banner.querySelector(".auth-expired-button");
+    button.addEventListener("click", function () {
+      if (reauthBusy) return;
+      reauthBusy = true;
+      reauthError = "";
+      renderAuthBanner();
+      fetch(reauthURL, { method: "POST" })
+        .then(function (r) { return r.json(); })
+        .then(function (body) {
+          reauthBusy = false;
+          if (body.ok) {
+            authExpired = false;
+          } else {
+            reauthError = body.error || "Re-authentication failed.";
+          }
+          renderAuthBanner();
+          load();
+        })
+        .catch(function () {
+          reauthBusy = false;
+          reauthError = "Re-authentication request failed — is the app still running?";
+          renderAuthBanner();
+        });
     });
   }
 
@@ -95,6 +152,7 @@
         quotas = body.quotas || [];
         if (body.quotasUrl) quotasURL = body.quotasUrl;
         if (body.stock) stock = body.stock;
+        authExpired = !!body.authExpired;
         render();
         renderStock();
       })

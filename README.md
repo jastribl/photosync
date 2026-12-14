@@ -21,7 +21,11 @@ the callback on `localhost:8080`; the token is then cached in
 `config/token.json` (gitignored — never commit it or the client secret).
 The config needs the `photoslibrary.readonly.appcreateddata` scope (for
 listing the app's albums); if your token predates that scope, delete
-`config/token.json` and re-authenticate to pick it up.
+`config/token.json` and re-authenticate to pick it up. If the saved
+refresh token later goes stale (revoked, long unused, password change,
+testing-mode expiry), the app still starts and shows a "Google sign-in
+expired" banner with a Re-authenticate button — it re-runs the browser
+sign-in and recovers without a restart.
 
 ## Build
 ```

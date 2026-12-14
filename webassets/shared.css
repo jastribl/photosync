@@ -24,6 +24,7 @@
   --ok-soft: #123524;
   --warn: #f59e0b;
   --warn-text: #fbbf24;
+  --warn-soft: #3a2a10;
   --danger: #f87171;
   --danger-soft: #3f1d24;
   --danger-border: #7f1d1d;
@@ -50,6 +51,7 @@ html[data-theme="light"] {
   --ok-soft: #e8f5ec;
   --warn: #d97706;
   --warn-text: #92400e;
+  --warn-soft: #fdf3e3;
   --danger: #b91c1c;
   --danger-soft: #fdf2f2;
   --danger-border: #f3c2c2;
@@ -236,6 +238,20 @@ input[type="text"], select {
 .quota-header-sep { color: var(--border); }
 .quota-header-link { margin-left: auto; color: var(--accent); text-decoration: none; white-space: nowrap; }
 .quota-header-link:hover { text-decoration: underline; }
+
+/* Sign-in-expired banner (quotas-header.js): above the quota
+   header on every page while the saved Google refresh token is
+   dead, with the Re-authenticate button. */
+.auth-expired-banner {
+  flex-shrink: 0;
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 8px 24px;
+  background: var(--warn-soft);
+  border-bottom: 1px solid var(--warn);
+  font-size: 13px; color: var(--text);
+}
+.auth-expired-error { color: var(--warn-text); }
+.auth-expired-button { margin-left: auto; }
 
 /* App shell + sidebar rail: one copy for every page (Dec 13,
    2026 — was duplicated identically in six page stylesheets).

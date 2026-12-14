@@ -30,6 +30,7 @@
 package createalbumui
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -183,6 +184,38 @@ func (s *Server) standaloneRail(theme string) string {
 	}.HTML()
 }
 
+// authClient is the Photos client viewed as the re-authentication
+// surface, when the real client is installed (tests pass stubs
+// without it, and the banner simply never shows there).
+func (s *Server) authClient() interface {
+	AuthExpired() bool
+	Reauthenticate(context.Context) error
+} {
+	client, _ := s.client.(interface {
+		AuthExpired() bool
+		Reauthenticate(context.Context) error
+	})
+	return client
+}
+
+func (s *Server) authExpired() bool {
+	client := s.authClient()
+	return client != nil && client.AuthExpired()
+}
+
+func (s *Server) handleReauth(w http.ResponseWriter, r *http.Request) {
+	client := s.authClient()
+	if client == nil {
+		writeJSON(w, map[string]any{"ok": false, "error": "no Google sign-in is configured in this tool"})
+		return
+	}
+	if err := client.Reauthenticate(r.Context()); err != nil {
+		writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
+}
+
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /", s.handleIndex)
 	s.mux.HandleFunc("GET /app.js", webassets.JSHandler(appJS))
@@ -190,9 +223,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /shared.css", webassets.ServeSharedCSS)
 	s.mux.HandleFunc("GET /quotas-header.js", webassets.ServeQuotasHeaderJS)
 	s.mux.HandleFunc("GET /api/quotas/state", func(w http.ResponseWriter, r *http.Request) {
-		quotas.Handler(photos.DefaultUsagePath, suggest.DefaultUsagePath, s.quotasURL, s.stockView)(w, r)
+		quotas.Handler(photos.DefaultUsagePath, suggest.DefaultUsagePath, s.quotasURL, s.stockView, s.authExpired)(w, r)
 	})
 	s.mux.HandleFunc("GET /theme.js", webassets.ServeThemeJS)
+	s.mux.HandleFunc("POST /api/auth/reauth", s.handleReauth)
 	s.mux.HandleFunc("GET /api/preferences", s.handlePreferences)
 	s.mux.HandleFunc("POST /api/preferences", s.handlePreferences)
 	s.mux.HandleFunc("GET /api/state", s.handleState)

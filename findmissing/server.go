@@ -307,11 +307,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /app.js", webassets.JSHandler(appJS))
 	s.mux.HandleFunc("GET /style.css", webassets.CSSHandler(styleCSS))
 	s.mux.HandleFunc("GET /theme.js", webassets.ServeThemeJS)
+	s.mux.HandleFunc("POST /api/auth/reauth", photos.ReauthHandler(s.client))
 	s.mux.HandleFunc("GET /shared.css", webassets.ServeSharedCSS)
 	s.mux.HandleFunc("GET /saved.js", webassets.ServeSavedJS)
 	s.mux.HandleFunc("GET /quotas-header.js", webassets.ServeQuotasHeaderJS)
 	s.mux.HandleFunc("GET /api/quotas/state", func(w http.ResponseWriter, r *http.Request) {
-		quotas.Handler(photos.DefaultUsagePath, suggest.DefaultUsagePath, s.quotasURL, s.stockProvider)(w, r)
+		quotas.Handler(photos.DefaultUsagePath, suggest.DefaultUsagePath, s.quotasURL, s.stockProvider, s.client.AuthExpired)(w, r)
 	})
 	s.mux.HandleFunc("GET /api/preferences", s.handlePreferences)
 	s.mux.HandleFunc("POST /api/preferences", s.handlePreferences)

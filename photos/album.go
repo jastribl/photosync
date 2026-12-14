@@ -40,7 +40,7 @@ func (m *Client) getAlbums(pageToken string) (*Albums, error) {
 	if pageToken != "" {
 		pageTokenPart = fmt.Sprintf("&pageToken=%s", pageToken)
 	}
-	resp, err := m.httpClient.Get(fmt.Sprintf(
+	resp, err := m.get(fmt.Sprintf(
 		"https://photoslibrary.googleapis.com/v1/albums?pageSize=50%s",
 		pageTokenPart,
 	))
