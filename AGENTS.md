@@ -111,7 +111,13 @@ enforcer. |
   two tabs; the launcher now spawns it with `--no-open`
   (`cmd/photosync` flag → `ServePhotosync`/`shouldOpenBrowser`)
   and is the sole opener. Terminal/`make` launches keep the
-  auto-open.
+  auto-open. **No idle polling (Dec 14, 2026, Justin saw
+  0.1–0.2% CPU resident):** the launcher has no periodic
+  health timer at all — state is event-driven (child
+  termination handler, Start/Stop, one health check at launch
+  and on menuWillOpen; Start re-checks before spawning so it
+  never duplicates an external server). An external
+  start/stop flips the icon on next menu open, accepted.
 - `metadata/` holds the shared EXIF GPS + taken-time extraction (moved out
   of `sortlocal` in Nov 2026 so `suggestnames` could reuse it). The primary
   path is the `imagemeta` library, which also reads HEIC; on macOS there is

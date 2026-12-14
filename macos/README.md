@@ -48,14 +48,21 @@ objects.
   every page — stops the server gracefully however it was
   started; the icon flips to outline and stays resident).
 - A server started elsewhere (e.g. terminal) is detected via
-  `GET /api/health` and reflected in the icon/menu; Stop then
-  goes through the same shutdown endpoint the web Quit uses.
+  `GET /api/health` — at launch and on menu open — and
+  reflected in the icon/menu; Stop then goes through the same
+  shutdown endpoint the web Quit uses.
 - The launcher spawns the server with `--no-open` and is the
   only opener of the web page (after the health check passes);
   the server's own startup browser-open is for terminal
   launches. Both opening it made Start produce two tabs
   (fixed Dec 14, 2026).
-- Health polling is adaptive: every 2s while the server is
-  running or starting, every 10s while stopped, so resident /
-  launch-at-login mode stays as light as possible (it only
-  needs to notice a server started elsewhere).
+- Idle cost ~zero: there is **no periodic health polling**,
+  stopped or running. State updates are event-driven — the
+  child process termination handler (covers Stop and the web
+  Quit for a server this app started), Start/Stop actions, one
+  health check at launch, and one each time the menu is about
+  to open. A server started or stopped elsewhere is therefore
+  reflected on the next menu open, not instantly; Start also
+  re-checks before spawning, so it never duplicates an
+  externally-started server. Between clicks the resident app
+  does nothing.
