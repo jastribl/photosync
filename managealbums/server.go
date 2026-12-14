@@ -206,6 +206,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /style.css", webassets.CSSHandler(styleCSS))
 	s.mux.HandleFunc("GET /shared.css", webassets.ServeSharedCSS)
 	s.mux.HandleFunc("GET /quotas-header.js", webassets.ServeQuotasHeaderJS)
+	s.mux.HandleFunc("GET /album-filter.js", webassets.ServeAlbumFilterJS)
 	s.mux.HandleFunc("GET /api/quotas/state", func(w http.ResponseWriter, r *http.Request) {
 		quotas.Handler(photos.DefaultUsagePath, suggest.DefaultUsagePath, s.quotasURL, s.stockView, s.authExpired)(w, r)
 	})

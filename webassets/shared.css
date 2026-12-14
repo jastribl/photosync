@@ -324,3 +324,11 @@ input[type="text"], select {
   color: var(--text); font-weight: 600; background: var(--accent-soft);
   box-shadow: inset 3px 0 0 var(--accent);
 }
+
+/* Shared album filter bar (webassets/album-filter.js): search
+   input, clear button, "N of M albums" count, identical on the
+   Label setup and Manage Albums. */
+.album-filter { display: flex; align-items: center; gap: 8px; margin: 10px 0; }
+.album-filter-input { width: 260px; max-width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius); font-size: 13px; background: var(--surface); color: var(--text); }
+.album-filter-clear { padding: 2px 9px; font-size: 15px; line-height: 1.4; }
+.album-filter-count { color: var(--muted); font-size: 13px; }

@@ -18,6 +18,9 @@ var SharedCSS []byte
 //go:embed saved.js
 var SavedJS []byte
 
+//go:embed album-filter.js
+var AlbumFilterJS []byte
+
 //go:embed quotas-header.js
 var QuotasHeaderJS []byte
 
@@ -34,6 +37,12 @@ func ServeSharedCSS(w http.ResponseWriter, r *http.Request) {
 func ServeSavedJS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	w.Write(SavedJS)
+}
+
+// ServeAlbumFilterJS serves the shared album filter component.
+func ServeAlbumFilterJS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Write(AlbumFilterJS)
 }
 
 // ServeQuotasHeaderJS serves the shared quota-header component.

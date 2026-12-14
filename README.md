@@ -293,7 +293,11 @@ served as-is. Converted files live in the same per-run temp dir as
 thumbnails and are cleaned up on exit.
 ## Label albums
 The Label step (`/label`) adds each date folder's name as a text
-label inside an album, placed after that day's photos.
+label inside an album, placed after that day's photos. The setup
+album list (hidden albums included) has a **Filter albums** box:
+case-insensitive title substring, instant, with an "N of M
+albums" count and a clear button; a picked album filtered out
+of view stays in the labelling set.
 
 The flow, per album:
 
@@ -467,7 +471,9 @@ asks for confirmation first). At the bottom, **All albums (N)**
 lists every cached album in cache order with its photo count,
 hidden badge, Open in Google Photos link, and a Hide/Unhide
 toggle (stock rows have it too) writing the same hidden state
-labelling reads, so the Label step reflects it immediately.
+labelling reads, so the Label step reflects it immediately. The
+same **Filter albums** box as the Label step narrows this list
+(the stock section stays visible).
 When slots are missing, **Create missing albums (N)** creates
 exactly those, refreshes the cache and page from the API right
 away, and auto-hides the new albums so they stay out of labelling

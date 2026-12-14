@@ -508,7 +508,7 @@ func TestCreateAlbumMountedInApp(t *testing.T) {
 	if !strings.Contains(body, `<span class="rail-diff current" aria-current="page">Manage Albums</span>`) {
 		t.Error("create page rail should mark Manage Albums current")
 	}
-	for _, path := range []string{"/managealbums/app.js", "/managealbums/style.css", "/managealbums/shared.css", "/managealbums/api/state"} {
+	for _, path := range []string{"/managealbums/app.js", "/managealbums/style.css", "/managealbums/shared.css", "/managealbums/album-filter.js", "/album-filter.js", "/managealbums/api/state"} {
 		if status, _, _ := getPage(t, s, path); status != http.StatusOK {
 			t.Errorf("GET %s = %d, want 200", path, status)
 		}

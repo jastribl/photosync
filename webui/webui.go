@@ -476,6 +476,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/auth/reauth", s.handleReauth)
 	s.mux.HandleFunc("GET /shared.css", webassets.ServeSharedCSS)
 	s.mux.HandleFunc("GET /saved.js", webassets.ServeSavedJS)
+	s.mux.HandleFunc("GET /album-filter.js", webassets.ServeAlbumFilterJS)
 	s.mux.HandleFunc("GET /quotas-header.js", webassets.ServeQuotasHeaderJS)
 	s.mux.HandleFunc("GET /api/preferences", s.handlePreferences)
 	s.mux.HandleFunc("POST /api/preferences", s.handlePreferences)

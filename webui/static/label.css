@@ -235,3 +235,8 @@ section h3 { font-size: 14px; margin: 12px 0 4px; }
 /* Labelling and visualization pages: the main column scrolls inside the shell, with the
    title bar sticky at its top; the page itself never scrolls. */
 .app-main { overflow-y: auto; }
+
+/* Album filter bar sits above the setup list, aligned with the
+   section column; hidden during the walkthrough. */
+#album-filter-bar { max-width: 1100px; margin: 0 auto; padding: 8px 24px 0; }
+#album-filter-bar .album-filter { margin-bottom: 0; }

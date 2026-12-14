@@ -73,6 +73,14 @@ let walkIndex = 0;
 let walkResults = {}; // album ID -> {added, skipped, failed, pending, stopped, skippedAlbum}
 let doneAlbums = {}; // album ID -> {added, skipped, failed}
 let runFolderIds = {}; // album ID -> [folderId] enabled at run start
+// Album filter (shared component): frontend-only, filters the
+// setup album list and the hidden section by title. The bar
+// lives outside the re-rendered list, so typing survives polls;
+// picked albums filtered out of view stay picked (the
+// walkthrough queue comes from the full state, not the filter).
+const albumFilter = window.PhotosyncAlbumFilter.create(
+  document.querySelector("[data-album-filter]"),
+  { onChange: () => { if (state) renderAlbums(); } });
 let visualizeView = null; // last visualization fetched for the modal
 let visualizeAlbumId = null;
 let visualizeRangeOnly = true; // labelled-range filter, on by default
@@ -301,11 +309,19 @@ function renderAlbums() {
   // Setup is hidden during the walkthrough; its DOM is left as-is
   // so returning restores it (hidden section open state included).
   el.hidden = phase !== "setup";
+  $("album-filter-bar").hidden = phase !== "setup";
   if (phase !== "setup") return;
-  const albums = state.albums || [];
-  const hidden = state.hiddenAlbums || [];
-  // Keep the hidden section open across re-renders once he opens it.
-  const hiddenOpen = !!(el.querySelector(".hidden-albums") && el.querySelector(".hidden-albums").open);
+  const allAlbums = state.albums || [];
+  const allHidden = state.hiddenAlbums || [];
+  const query = albumFilter.query();
+  const albums = window.PhotosyncAlbumFilter.filter(allAlbums, query);
+  const hidden = window.PhotosyncAlbumFilter.filter(allHidden, query);
+  albumFilter.setCounts(albums.length + hidden.length, allAlbums.length + allHidden.length);
+  // Keep the hidden section open across re-renders once he opens
+  // it; while filtering, open it when a hidden album matches so
+  // the match is actually visible.
+  const hiddenOpen = !!(el.querySelector(".hidden-albums") && el.querySelector(".hidden-albums").open)
+    || (albumFilter.filtering() && hidden.length > 0);
   const warning = state.albumsWarning
     ? `<p class="error-inline">${esc(state.albumsWarning)}</p>`
     : "";
@@ -316,13 +332,29 @@ function renderAlbums() {
     ? ` <span class="pick-waiting">Refreshing the album list…</span>`
     : "";
   const albumsHeading = `<div class="albums-heading-row"><h2>Albums</h2><div class="albums-refresh"><button type="button" data-action="refresh-albums" ${state.albumsRefreshing ? "disabled" : ""}>↻ Refresh albums</button>${refreshing}</div></div>`;
+  // Start labelling comes from the full state, never the filter:
+  // a picked album filtered out of view stays in the walkthrough.
+  const eligible = eligibleAlbums();
+  const run = currentRun();
+  let startHtml = "";
+  if (eligible.length > 0) {
+    startHtml = `<div class="start-labelling"><button type="button" class="primary" data-action="start-labelling" ${run && run.running ? "disabled" : ""}>Start labelling (${eligible.length} album${eligible.length === 1 ? "" : "s"})</button>
+      <span class="hint">Walks through the picked albums one at a time, in list order.</span></div>`;
+  } else if (pickedAlbums().length > 0) {
+    startHtml = `<p class="hint">Every picked album has been labelled this session. Clear a pick to label it again.</p>`;
+  }
   if (albums.length === 0) {
-    const hint = hidden.length
-      ? "Every album is hidden. Unhide one below to label it."
-      : state.albumsRefreshing
-        ? "Loading albums…"
-        : "No albums yet — create one in Manage Albums, then press Refresh.";
+    const hint = albumFilter.filtering()
+      ? (hidden.length
+        ? `No shown albums match “${esc(query.trim())}”.`
+        : `No albums match “${esc(query.trim())}”.`)
+      : hidden.length
+        ? "Every album is hidden. Unhide one below to label it."
+        : state.albumsRefreshing
+          ? "Loading albums…"
+          : "No albums yet — create one in Manage Albums, then press Refresh.";
     el.innerHTML = `${albumsHeading}${warning}${notice}<p class="hint">${hint}</p>
+      ${startHtml}
       ${renderHiddenAlbums(hidden, hiddenOpen)}`;
     return;
   }
@@ -367,14 +399,7 @@ function renderAlbums() {
     </li>`;
   }
   html += "</ul>";
-  const eligible = eligibleAlbums();
-  const run = currentRun();
-  if (eligible.length > 0) {
-    html += `<div class="start-labelling"><button type="button" class="primary" data-action="start-labelling" ${run && run.running ? "disabled" : ""}>Start labelling (${eligible.length} album${eligible.length === 1 ? "" : "s"})</button>
-      <span class="hint">Walks through the picked albums one at a time, in list order.</span></div>`;
-  } else if (pickedAlbums().length > 0) {
-    html += `<p class="hint">Every picked album has been labelled this session. Clear a pick to label it again.</p>`;
-  }
+  html += startHtml;
   html += renderHiddenAlbums(hidden, hiddenOpen);
   el.innerHTML = html;
   showPickCountdowns();

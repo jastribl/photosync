@@ -17,6 +17,12 @@ let state = null;
 let creatingNamed = false;
 let creatingMissing = false;
 let pollTimer = null;
+// Album filter (shared component): frontend-only, applies to
+// the all-albums list; the stock section stays visible. The bar
+// lives outside the re-rendered lists, so typing survives polls.
+const albumFilter = window.PhotosyncAlbumFilter.create(
+  document.querySelector("[data-album-filter]"),
+  { onChange: () => render() });
 
 function anyCreating() {
   return creatingNamed || creatingMissing;
@@ -126,13 +132,17 @@ function render() {
   warning.hidden = !state.warning;
   $("slots").innerHTML = (state.slots || []).map(slotRow).join("");
   const albums = state.albums || [];
+  const shown = window.PhotosyncAlbumFilter.filter(albums, albumFilter.query());
+  albumFilter.setCounts(shown.length, albums.length);
   $("all-albums-heading").textContent = `All albums (${albums.length})`;
-  $("all-albums").innerHTML = albums.map(albumRow).join("");
+  $("all-albums").innerHTML = shown.map(albumRow).join("");
   const empty = $("all-albums-empty");
-  empty.hidden = albums.length !== 0;
-  empty.textContent = state.refreshing
-    ? "Loading albums…"
-    : "No albums in the cache yet — press Refresh.";
+  empty.hidden = shown.length !== 0;
+  empty.textContent = albums.length === 0
+    ? (state.refreshing
+      ? "Loading albums…"
+      : "No albums in the cache yet — press Refresh.")
+    : `No albums match “${albumFilter.query().trim()}”.`;
   const missing = state.missing || [];
   const button = $("create-missing");
   button.hidden = missing.length === 0;

@@ -449,11 +449,12 @@ func TestAlbumHiddenToggle(t *testing.T) {
 func TestPageAndStandaloneRail(t *testing.T) {
 	s := newTestServer(t, &stubClient{})
 	for path, want := range map[string]string{
-		"/":           "Manage Albums",
-		"/app.js":     "Open in Google Photos ↗",
-		"/style.css":  ".slot-list",
-		"/shared.css": ".saved-row",
-		"/theme.js":   "data-theme-toggle",
+		"/":                "Manage Albums",
+		"/app.js":          "Open in Google Photos ↗",
+		"/style.css":       ".slot-list",
+		"/shared.css":      ".saved-row",
+		"/theme.js":        "data-theme-toggle",
+		"/album-filter.js": "PhotosyncAlbumFilter",
 	} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
@@ -468,6 +469,7 @@ func TestPageAndStandaloneRail(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		`src="app.js"`, `href="shared.css"`, `href="style.css"`, `src="theme.js"`,
+		`src="album-filter.js"`, `data-album-filter`,
 		"/label",
 		`<span class="rail-diff current" aria-current="page">Manage Albums</span>`,
 	} {
