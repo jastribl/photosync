@@ -9,11 +9,12 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"strings"
 	"syscall"
 
 	"github.com/jastribl/photosync/albumcache"
-	"github.com/jastribl/photosync/createalbumui"
-	"github.com/jastribl/photosync/findmissing"
+	"github.com/jastribl/photosync/albumdiff"
+	"github.com/jastribl/photosync/managealbums"
 	"github.com/jastribl/photosync/photos"
 	"github.com/jastribl/photosync/savedselections"
 	"github.com/jastribl/photosync/suggest"
@@ -23,13 +24,13 @@ import (
 // choice, then sort -> name -> album diff -> label for one
 // root dir, on
 // 127.0.0.1:port — 8768 by default, next to the backup tools
-// (8765 suggestnames, 8766 findmissing, 8767 labelui) so it can run
+// (8765 suggestnames, 8766 albumdiff, 8767 labelui) so it can run
 // alongside them. cfg.RootDir may be empty: the app then starts on
 // the folder-choice screen. The last-used folder is remembered in
 // cache/preferences.json and offered there. The side tools are hosted in the same
-// server — the album diff tool (findmissing) under /findmissing/
+// server — the album diff tool (albumdiff) under /albumdiff/
 // as step 3 (never gated; its state survives step switches) and
-// Manage Albums under /createalbum/ as a side tool —
+// Manage Albums under /managealbums/ as a side tool —
 // sharing the Photos client; neither needs a folder.
 // Manage Albums shares the labelling step's album cache
 // store, so albums it creates (auto-hidden) are labelling's list
@@ -40,22 +41,8 @@ func ServePhotosync(cfg suggest.Config, photosClient *photos.Client, port int) e
 		return err
 	}
 	s.photos = photosClient
-	diff := findmissing.NewServer(photosClient)
-	diff.SetPreferencesPath(s.prefsPath)
-	// The diff page carries the same left rail as the app pages
-	// (folder block, steps linking back, theme toggle), rendered
-	// per request so the folder shown is the current one.
-	diff.SetRailRenderer(func() string { return s.stepNav("diff") })
-	diff.SetStockProvider(s.stockView)
 	s.label = newLabelState(savedselections.NewStore(savedselections.DefaultPath), albumcache.NewStore(photosClient, albumcache.DefaultPath), photos.DefaultUsagePath)
-	// One saved-selections store for label, sort, and the mounted
-	// diff tool, so a save on any page is visible on the others.
-	diff.SetSavedStore(s.label.savedStore)
-	s.mountTool("/findmissing", diff.Handler())
-	create := createalbumui.NewServer(photosClient, s.label.store)
-	create.SetPreferencesPath(s.prefsPath)
-	create.SetRailRenderer(func() string { return s.stepNav("createalbum") })
-	s.mountTool("/createalbum", create.Handler())
+	s.mountTools(albumdiff.NewServer(photosClient), managealbums.NewServer(photosClient, s.label.store))
 	s.sort = newSortState()
 	if root := s.currentRoot(); root != "" {
 		s.rememberFolder(root)
@@ -102,4 +89,32 @@ func serve(s *Server, port int, name string) error {
 	<-stop
 	fmt.Println("\nStopping the web UI.")
 	return server.Close()
+}
+
+// mountTools hosts the album diff step and Manage Albums inside
+// the app, sharing the Photos client, preferences file, rail, and
+// (for the diff) the one saved-selections store, so a save on any
+// page is visible on the others. The pre-rename paths
+// (/findmissing/, /createalbum/) redirect to the new ones so old
+// bookmarks keep working.
+func (s *Server) mountTools(diff *albumdiff.Server, create *managealbums.Server) {
+	diff.SetPreferencesPath(s.prefsPath)
+	// The diff page carries the same left rail as the app pages
+	// (folder block, steps linking back, theme toggle), rendered
+	// per request so the folder shown is the current one.
+	diff.SetRailRenderer(func() string { return s.stepNav("diff") })
+	diff.SetStockProvider(s.stockView)
+	diff.SetSavedStore(s.label.savedStore)
+	s.mountTool("/albumdiff", diff.Handler())
+	create.SetPreferencesPath(s.prefsPath)
+	create.SetRailRenderer(func() string { return s.stepNav("managealbums") })
+	s.mountTool("/managealbums", create.Handler())
+	for legacy, current := range map[string]string{"/findmissing": "/albumdiff", "/createalbum": "/managealbums"} {
+		s.mux.HandleFunc("GET "+legacy+"/", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, current+strings.TrimPrefix(r.URL.Path, legacy), http.StatusFound)
+		})
+		s.mux.HandleFunc("GET "+legacy, func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, current+"/", http.StatusFound)
+		})
+	}
 }

@@ -524,7 +524,7 @@ func TestLabelPickSaveAndLoad(t *testing.T) {
 			t.Errorf("album-2 should hold the loaded pick, got %v", album)
 		}
 	}
-	// The save is in the shared file, so findmissing would see it too.
+	// The save is in the shared file, so albumdiff would see it too.
 	savedPath := s.label.savedStore.Path()
 	data, err := os.ReadFile(savedPath)
 	if err != nil {

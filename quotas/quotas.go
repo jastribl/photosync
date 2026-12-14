@@ -130,7 +130,7 @@ func State(libraryPath, placesPath string, now time.Time) []View {
 // live). Ready is meaningful only when Known; an unknown count
 // (album cache never loaded, or a standalone tool with no cache
 // access) never warns. Low is the caller's threshold verdict
-// (createalbumui.StockLow) so the threshold has one definition.
+// (managealbums.StockLow) so the threshold has one definition.
 type Stock struct {
 	Ready           int    `json:"ready"`
 	Known           bool   `json:"known"`

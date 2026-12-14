@@ -1,4 +1,4 @@
-package findmissing
+package albumdiff
 
 import (
 	"encoding/json"

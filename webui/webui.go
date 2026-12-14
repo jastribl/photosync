@@ -32,7 +32,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jastribl/photosync/createalbumui"
+	"github.com/jastribl/photosync/managealbums"
 	"github.com/jastribl/photosync/metadata"
 	"github.com/jastribl/photosync/preferences"
 	"github.com/jastribl/photosync/quotas"
@@ -144,7 +144,7 @@ type Server struct {
 }
 
 // mountTool hosts a side tool (the album diff tool under
-// /findmissing/, Manage Albums under /createalbum/) in
+// /albumdiff/, Manage Albums under /managealbums/) in
 // the photosync app, sharing the app's Photos client. The bare
 // path redirects to the trailing-slash form so the tool's
 // relative asset/API paths resolve inside the subpath.
@@ -564,8 +564,8 @@ func (s *Server) stockStatus() (ready int, known, low bool) {
 		s.label.store.EnsureLoadedAsync()
 		return 0, false, false
 	}
-	ready = createalbumui.ReadyCount(s.label.store.Albums())
-	return ready, true, createalbumui.StockLow(ready, true)
+	ready = managealbums.ReadyCount(s.label.store.Albums())
+	return ready, true, managealbums.StockLow(ready, true)
 }
 
 // stockView is stockStatus in the shared header-state shape
@@ -576,10 +576,10 @@ func (s *Server) stockStatus() (ready int, known, low bool) {
 // silent until a refresh succeeds.
 func (s *Server) stockView() quotas.Stock {
 	ready, known, low := s.stockStatus()
-	manageURL := "/createalbum/"
+	manageURL := "/managealbums/"
 	return quotas.Stock{
 		Ready: ready, Known: known, Low: low,
-		Total: createalbumui.StockSize, ManageAlbumsURL: manageURL,
+		Total: managealbums.StockSize, ManageAlbumsURL: manageURL,
 	}
 }
 
@@ -640,7 +640,7 @@ func (s *Server) stepNav(current string) string {
 		Theme:      preferences.Theme(s.prefsPath),
 	}
 	rail.ChangeFolderHref = "/choose"
-	rail.ManageAlbumsHref = "/createalbum/"
+	rail.ManageAlbumsHref = "/managealbums/"
 	// The album diff tool is step 3, between naming and
 	// labelling — it helps add pictures to albums before
 	// labelling them (Justin's call). It is a helper step,
@@ -652,7 +652,7 @@ func (s *Server) stepNav(current string) string {
 		{ID: "sort", Label: "1 · Sort", Href: "/sort"},
 		{ID: "name", Label: "2 · Name folders", Href: "/name",
 			Disabled: !gate.NameEnabled, DisabledReason: gate.NameReason},
-		{ID: "diff", Label: "3 · Album diff", Href: "/findmissing/"},
+		{ID: "diff", Label: "3 · Album diff", Href: "/albumdiff/"},
 		{ID: "label", Label: "4 · Label albums", Href: "/label",
 			Disabled: !gate.LabelEnabled, DisabledReason: gate.LabelReason},
 	}

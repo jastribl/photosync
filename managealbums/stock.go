@@ -1,4 +1,4 @@
-package createalbumui
+package managealbums
 
 import (
 	"fmt"

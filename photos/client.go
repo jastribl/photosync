@@ -137,7 +137,7 @@ func (m *Client) get(url string) (*http.Response, error) {
 
 // DoWithAuth executes a request with the user's OAuth token. Picker
 // base URLs need the Authorization header to download — a plain
-// browser request to one fails — so the findmissing media proxy
+// browser request to one fails — so the albumdiff media proxy
 // fetches through here instead of handing the base URL to the page.
 func (m *Client) DoWithAuth(req *http.Request) (*http.Response, error) {
 	return m.do(req)

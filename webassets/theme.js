@@ -34,7 +34,7 @@
   // redirects direct navigation, so this is only the live update.
   window.photosyncUpdateStepGate = function (gate) {
     if (!gate) return;
-    var hrefs = { sort: "/sort", name: "/name", diff: "/findmissing/", label: "/label" };
+    var hrefs = { sort: "/sort", name: "/name", diff: "/albumdiff/", label: "/label" };
     document.querySelectorAll(".step-nav .step[data-step]").forEach(function (el) {
       var id = el.getAttribute("data-step");
       if (el.classList.contains("current")) return;

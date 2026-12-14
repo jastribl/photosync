@@ -31,7 +31,7 @@ func TestThemeSharedAcrossAppAndDiffTool(t *testing.T) {
 
 	// App page and mounted diff page both render light, toggle
 	// offering dark.
-	for _, path := range []string{"/choose", "/findmissing/"} {
+	for _, path := range []string{"/choose", "/albumdiff/"} {
 		_, _, body := getPage(t, s, path)
 		if !strings.Contains(body, `<html lang="en" data-theme="light">`) {
 			t.Fatalf("%s not server-rendered light", path)
@@ -43,9 +43,9 @@ func TestThemeSharedAcrossAppAndDiffTool(t *testing.T) {
 
 	// Toggling back through the diff tool's own endpoint (the
 	// mounted relative path) re-themes the app too — one value.
-	status, _ = postJSON(t, s, "/findmissing/api/preferences", `{"theme":"dark"}`)
+	status, _ = postJSON(t, s, "/albumdiff/api/preferences", `{"theme":"dark"}`)
 	if status != http.StatusOK {
-		t.Fatalf("POST /findmissing/api/preferences status = %d", status)
+		t.Fatalf("POST /albumdiff/api/preferences status = %d", status)
 	}
 	_, _, body = getPage(t, s, "/choose")
 	if strings.Contains(body, `data-theme="light"`) {

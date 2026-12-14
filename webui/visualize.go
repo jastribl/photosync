@@ -7,7 +7,7 @@ package webui
 //
 // The proxy exists because a Picker base URL needs an Authorization
 // header to download, which a plain <img> cannot send (the same
-// reason findmissing proxies its thumbnails). It serves the plan's
+// reason albumdiff proxies its thumbnails). It serves the plan's
 // anchor hover previews and the visualization grid. Base URLs live
 // about 60 minutes, so a stale pick's thumbnails fail here with a
 // 502 and the pages degrade to filename placeholders — the plan

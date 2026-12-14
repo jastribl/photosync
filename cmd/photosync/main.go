@@ -9,7 +9,7 @@
 //     block moving on.
 //   - Name (/name): the suggestnames flow proposes a name for each
 //     date folder from the places near that day's photos.
-//   - Album diff (/findmissing/): which pictures are missing from
+//   - Album diff (/albumdiff/): which pictures are missing from
 //     an album, to add by hand before labelling. A helper step,
 //     never gated.
 //   - Label (/label): folder names go into albums as labels, the
@@ -24,17 +24,17 @@
 // photos to an album.
 //
 // The older single-step tools (sortlocal, suggestnames, labelui,
-// labelphotos, findmissing, createalbum, createalbumui) remain as
+// labelphotos, albumdiff, createalbum, managealbums) remain as
 // manual backups. Manage Albums is also hosted in this
-// app as a side tool (/createalbum/).
+// app as a side tool (/managealbums/).
 //
 // Usage:
 //
 //	photosync [flags] [root dir]
 //
 // The server listens on 127.0.0.1:8768 by default (8765
-// suggestnames, 8766 findmissing, 8767 labelui, 8768 photosync,
-// 8769 createalbumui), so
+// suggestnames, 8766 albumdiff, 8767 labelui, 8768 photosync,
+// 8769 managealbums), so
 // it can run alongside the backup tools. It needs a Photos client
 // (OAuth, from config/config.json + config/token.json) and a Places
 // API key (for the naming step), so both are required at startup.

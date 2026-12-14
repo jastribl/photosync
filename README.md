@@ -8,8 +8,8 @@ overview): `sortlocal` (sorts local photos into date folders),
 `suggestnames` (proposes names for those folders from the places near
 where each day's photos were taken), `labelui` (names folders, then
 labels albums, from the same page), `labelphotos` (adds folder-name
-labels inside an album), `createalbum`, `createalbumui` (keeps a
-stock of empty albums ready to rename), and `findmissing`.
+labels inside an album), `createalbum`, `managealbums` (keeps a
+stock of empty albums ready to rename), and `albumdiff`.
 There is no database — local state is just
 `config/config.json` + `config/token.json` and the `cache/` folder.
 
@@ -46,13 +46,13 @@ go run cmd/labelphotos/main.go /Users/justinstribling/Desktop/To\ sort/ Seattle\
 go run cmd/sortlocal/main.go /Users/justinstribling/Desktop/To\ sort/
 
 // Create an album:
-go run cmd/createalbum/main.go "Album name"
+go run cmd/managealbums/main.go "Album name"
 
 // Top up the stock of empty albums (web UI):
-go run cmd/createalbumui/main.go
+go run cmd/managealbums/main.go
 
 // Find which pictures are missing from an album:
-go run cmd/findmissing/main.go
+go run cmd/albumdiff/main.go
 
 // The end-to-end app (sort, name, label); folder arg optional:
 ./bin/photosync [/path/to/photos]
@@ -86,7 +86,7 @@ in one local web app.
 
 (or `go run cmd/photosync/main.go [/path/to/photos]`). Served at
 http://127.0.0.1:8768 by default (`--port` to change it; 8765
-suggestnames, 8766 findmissing, 8767 labelui, so it can run alongside
+suggestnames, 8766 albumdiff, 8767 labelui, so it can run alongside
 the backup tools). It needs a Photos client and a Places API key at
 startup, like `labelui`.
 
@@ -102,7 +102,7 @@ current folder and a Change folder link at the top (switching
 re-initializes every step for the new folder), then the steps as a
 vertical tab list, with the main content to the right. Below the
 steps, **Manage Albums** opens the album-stock tool at
-`/createalbum/` (see "Manage Albums" below), same-tab; it is not
+`/managealbums/` (see "Manage Albums" below), same-tab; it is not
 a step and works before a folder is chosen. The sidebar is the
 same on every page — only the current item differs. Every page
 also carries the same quota header at the top — Library API
@@ -118,7 +118,7 @@ preferences file (`cache/preferences.json`, a JSON object —
 `theme` and `lastFolder` today, extensible with future keys preserved),
 shared by the app, the diff tool, and the backup tools, so it is
 the same on every page and port. (The
-standalone `findmissing` on 8766 remains as a manual backup, with
+standalone `albumdiff` on 8766 remains as a manual backup, with
 the same sidebar linking back to the app steps; running both at
 once has the usual cross-process load-once caveat for the shared
 saved list; inside the app, labelling, sort, and album diff share
@@ -166,7 +166,7 @@ The steps:
    several named folders for one date the file is left over rather
    than guessed into one of them. A Picker pick is retained after
    sorting: **Save** it under a name in the shared saved-selections
-   list (ad-hoc/random kind, like a findmissing pictures pick), or
+   list (ad-hoc/random kind, like a albumdiff pictures pick), or
    **Load saved** to sort with an earlier pick instead of picking
    again — album picks are not offered here. Loading sorts the
    loose files right away, like a fresh pick completing; an expired
@@ -184,14 +184,14 @@ The steps:
    Between naming and labelling, add the photos to their albums by
    hand in Google Photos (the API cannot do that step); the Album
    diff step helps find which ones are missing.
-3. **Album diff** (`/findmissing/`) — the findmissing diff tool
+3. **Album diff** (`/albumdiff/`) — the albumdiff diff tool
    as a tab in the app: pick an album and a set of pictures, see
    which pictures are missing from the album, and open them in
    Google Photos to add them by hand before labelling. It shares
    the saved-selections list with labelling, and switching steps
    and back loses nothing (picks live server-side; the date-range
    exclusion lives in the page URL, `?from=…&to=…`).
-   The standalone `findmissing` on 8766 remains as a manual
+   The standalone `albumdiff` on 8766 remains as a manual
    backup.
 4. **Label** (`/label`) — the labelling flow below, unchanged.
 
@@ -374,23 +374,23 @@ The flow, per album:
    batches). A pick can be saved under a name (the suggested name
    is "<album title> - yyyy/mm/dd" with the current date) and
    loaded again later from the **Load saved** dialog on each
-   album, which lists the same saved selections findmissing uses
+   album, which lists the same saved selections albumdiff uses
    (`cache/saved-picker-sessions.json`) — so a batch labelled into
    several albums is not re-picked every time. Saved selections
    record whether they are an entire album or a random selection:
-   this dialog lists album picks only, findmissing's Load as album /
+   this dialog lists album picks only, albumdiff's Load as album /
    Load as pictures filter the same way, and every row carries a
    type badge. Saving over an existing name + type asks first —
    overwrite, add new, or cancel — in both tools, and a successful
    save shows a transient green "✓ Saved!" beside the Save button
-   (in findmissing's save rows too; never on failure). Choosing one
+   (in albumdiff's save rows too; never on failure). Choosing one
    closes the dialog right away and loads in the background (a
    spinner on that album's card), so another album can be loaded
    in parallel meanwhile; a failed load's message lands on the
    card. Stale saves are renamed with the pencil control or
    removed with the trash control in that dialog (delete asks for
    confirmation first) — the same controls the sort step's dialog
-   and findmissing's saved list have; there is no saved section on
+   and albumdiff's saved list have; there is no saved section on
    the page itself. **Refresh albums** sits right-aligned on the
    Albums heading line, and each album card (hidden albums too)
    has an **Open in Google Photos ↗** link right-aligned on its
@@ -520,11 +520,11 @@ are pre-created as stock and renamed when needed. Manage Albums maintains a stoc
 through `NewScriptAlbum6`:
 
 ```
-./bin/createalbumui
+./bin/managealbums
 ```
 
 (or **Manage Albums** in the `photosync` app's rail, hosted
-at `/createalbum/`; standalone it serves at http://127.0.0.1:8769,
+at `/managealbums/`; standalone it serves at http://127.0.0.1:8769,
 `--port` to change it). The page shows all six slots — present
 (with each album's photo count, so a stock album that was used
 without being renamed stands out, duplicates shown rather than

@@ -1,4 +1,4 @@
-// Package createalbumui is Manage Albums: it maintains a
+// Package managealbums is Manage Albums: it maintains a
 // stock of pre-created empty albums (NewScriptAlbum1 …
 // NewScriptAlbum6) so one is always ready to rename for use —
 // only app-created albums can be labelled, so the stock has to be
@@ -22,12 +22,12 @@
 //
 // The frontend uses relative paths throughout (assets, api/
 // calls), so the same server works standalone at /
-// (cmd/createalbumui, the manual backup) and mounted under a
-// subpath in the photosync app (/createalbum/, via
+// (cmd/managealbums, the manual backup) and mounted under a
+// subpath in the photosync app (/managealbums/, via
 // http.StripPrefix). It needs no root folder and is not a step in
 // the sort/name/diff/label flow. The
 // createalbum CLI stays as the manual backup for one-off albums.
-package createalbumui
+package managealbums
 
 import (
 	"context"
@@ -130,7 +130,7 @@ func (s *Server) SetPreferencesPath(path string) {
 // album cache load in the background when unloaded, so a cold
 // start's badge appears on a later poll; unknown never warns.
 func (s *Server) stockView() quotas.Stock {
-	manageURL := "/createalbum/"
+	manageURL := "/managealbums/"
 	st := quotas.Stock{Total: StockSize, ManageAlbumsURL: manageURL}
 	if s.store == nil {
 		return st
@@ -153,14 +153,14 @@ func (s *Server) stockView() quotas.Stock {
 func (s *Server) defaultRail(theme string) string {
 	stock := s.stockView()
 	return webassets.Rail{
-		Current: "createalbum",
+		Current: "managealbums",
 		Steps: []webassets.RailStep{
 			{ID: "sort", Label: "1 · Sort", Href: "/sort"},
 			{ID: "name", Label: "2 · Name folders", Href: "/name"},
-			{ID: "diff", Label: "3 · Album diff", Href: "/findmissing/"},
+			{ID: "diff", Label: "3 · Album diff", Href: "/albumdiff/"},
 			{ID: "label", Label: "4 · Label albums", Href: "/label"},
 		},
-		ManageAlbumsHref: "/createalbum/",
+		ManageAlbumsHref: "/managealbums/",
 		StockLow:         stock.Low,
 		StockReady:       stock.Ready,
 		StockTotal:       stock.Total,

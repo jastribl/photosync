@@ -222,7 +222,7 @@ func (s *Server) handleSortByDates(w http.ResponseWriter, r *http.Request) {
 
 // handleSortPickStart opens a Picker session for the sort pick. The
 // picker link gets /autoclose so the tab closes after picking, like
-// the labelling and findmissing picks.
+// the labelling and albumdiff picks.
 func (s *Server) handleSortPickStart(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSort(w) {
 		return
@@ -330,7 +330,7 @@ func (s *Server) handleSortPickStatus(w http.ResponseWriter, r *http.Request) {
 //
 // A sort pick is an ad-hoc selection, so it saves and loads through
 // the shared saved selections list as kind "random" — the same list
-// and file findmissing and labelling use, in the one shared store
+// and file albumdiff and labelling use, in the one shared store
 // so every step in this process sees the same list. Album
 // selections are neither offered nor loadable here.
 
@@ -388,7 +388,7 @@ func (s *Server) handleSortWithCurrentPick(w http.ResponseWriter, r *http.Reques
 
 // handleSortPickSave saves the current sort pick under a name in
 // the shared list, as a random selection. A blank name defaults
-// like a findmissing pictures save; a same name + kind duplicate
+// like a albumdiff pictures save; a same name + kind duplicate
 // asks overwrite / add new / cancel, never auto-overwrites.
 func (s *Server) handleSortPickSave(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSort(w) {
@@ -444,7 +444,7 @@ func (s *Server) handleSortPickSave(w http.ResponseWriter, r *http.Request) {
 // sort pick and sorts the loose files with it, exactly as a fresh
 // pick would. A live session re-lists fresh (merged into the stored
 // items); an expired or unreachable one loads from the stored
-// items, marked stale — the labelling/findmissing rule. The
+// items, marked stale — the labelling/albumdiff rule. The
 // re-list happens without the sort mutex; a folder switch or a
 // newer pick mid-load orphans the result, which is then dropped.
 func (s *Server) handleSortPickLoad(w http.ResponseWriter, r *http.Request) {

@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/jastribl/photosync/albumcache"
-	"github.com/jastribl/photosync/createalbumui"
-	"github.com/jastribl/photosync/findmissing"
+	"github.com/jastribl/photosync/albumdiff"
+	"github.com/jastribl/photosync/managealbums"
 	"github.com/jastribl/photosync/photos"
 	"github.com/jastribl/photosync/preferences"
 	"github.com/jastribl/photosync/savedselections"
@@ -39,16 +39,7 @@ func newPhotosyncTestServer(t *testing.T, root string) (*Server, *stubPhotosClie
 		filepath.Join(dir, "photos-usage.json"),
 	)
 	s.prefsPath = filepath.Join(dir, "preferences.json")
-	diff := findmissing.NewServer(nil)
-	diff.SetPreferencesPath(s.prefsPath)
-	diff.SetRailRenderer(func() string { return s.stepNav("diff") })
-	diff.SetStockProvider(s.stockView)
-	diff.SetSavedStore(s.label.savedStore)
-	s.mountTool("/findmissing", diff.Handler())
-	create := createalbumui.NewServer(stub, s.label.store)
-	create.SetPreferencesPath(s.prefsPath)
-	create.SetRailRenderer(func() string { return s.stepNav("createalbum") })
-	s.mountTool("/createalbum", create.Handler())
+	s.mountTools(albumdiff.NewServer(nil), managealbums.NewServer(stub, s.label.store))
 	s.sort = newSortState()
 	return s, stub
 }
@@ -362,10 +353,10 @@ func TestStepNavOnPages(t *testing.T) {
 	root := gateRoot(t, []string{"2026-11-19 - Souvla"}, nil)
 	s, _ := newPhotosyncTestServer(t, root)
 	for path, current := range map[string]string{
-		"/sort":         "1 · Sort",
-		"/name":         "2 · Name folders",
-		"/findmissing/": "3 · Album diff",
-		"/label":        "4 · Label albums",
+		"/sort":       "1 · Sort",
+		"/name":       "2 · Name folders",
+		"/albumdiff/": "3 · Album diff",
+		"/label":      "4 · Label albums",
 	} {
 		status, _, body := getPage(t, s, path)
 		if status != http.StatusOK {
@@ -401,13 +392,13 @@ func TestStepNavOnPages(t *testing.T) {
 	// The album diff is step 3 in the same tab; only the
 	// Manage Albums is a new-tab side link.
 	_, _, body = getPage(t, s, "/label")
-	if !strings.Contains(body, `<a class="step" data-step="diff" href="/findmissing/">3 · Album diff</a>`) {
+	if !strings.Contains(body, `<a class="step" data-step="diff" href="/albumdiff/">3 · Album diff</a>`) {
 		t.Error("rail should carry the album diff as step 3, same tab")
 	}
-	if strings.Contains(body, `href="/findmissing/" target="_blank"`) {
+	if strings.Contains(body, `href="/albumdiff/" target="_blank"`) {
 		t.Error("the album diff should no longer open in a new tab")
 	}
-	if !strings.Contains(body, `<a class="rail-diff" href="/createalbum/">Manage Albums</a>`) {
+	if !strings.Contains(body, `<a class="rail-diff" href="/managealbums/">Manage Albums</a>`) {
 		t.Error("rail should link Manage Albums same-tab")
 	}
 	if strings.Contains(body, "rail-quotas") {
@@ -417,7 +408,7 @@ func TestStepNavOnPages(t *testing.T) {
 }
 
 // The album diff tool is step 3 in the app, hosted under
-// /findmissing/: page, assets, and API serve under the subpath
+// /albumdiff/: page, assets, and API serve under the subpath
 // (relative paths inside the tool), the bare path redirects to
 // the trailing-slash form, it works before a folder is chosen
 // (never gated), and its server-side state survives switching to
@@ -425,15 +416,15 @@ func TestStepNavOnPages(t *testing.T) {
 func TestFindmissingMountedInApp(t *testing.T) {
 	s, _ := newPhotosyncTestServer(t, "")
 
-	status, location, _ := getPage(t, s, "/findmissing")
-	if status != http.StatusFound || location != "/findmissing/" {
-		t.Errorf("GET /findmissing = %d -> %q, want redirect to /findmissing/", status, location)
+	status, location, _ := getPage(t, s, "/albumdiff")
+	if status != http.StatusFound || location != "/albumdiff/" {
+		t.Errorf("GET /albumdiff = %d -> %q, want redirect to /albumdiff/", status, location)
 	}
-	status, _, body := getPage(t, s, "/findmissing/")
+	status, _, body := getPage(t, s, "/albumdiff/")
 	if status != http.StatusOK || !strings.Contains(body, `src="app.js"`) || !strings.Contains(body, `href="style.css"`) {
-		t.Errorf("GET /findmissing/ = %d, want the diff page with relative assets", status)
+		t.Errorf("GET /albumdiff/ = %d, want the diff page with relative assets", status)
 	}
-	for _, path := range []string{"/findmissing/app.js", "/findmissing/style.css", "/findmissing/shared.css", "/findmissing/saved.js", "/findmissing/api/state"} {
+	for _, path := range []string{"/albumdiff/app.js", "/albumdiff/style.css", "/albumdiff/shared.css", "/albumdiff/saved.js", "/albumdiff/api/state"} {
 		if status, _, _ := getPage(t, s, path); status != http.StatusOK {
 			t.Errorf("GET %s = %d, want 200", path, status)
 		}
@@ -450,7 +441,7 @@ func TestFindmissingMountedInApp(t *testing.T) {
 		t.Error("diff page rail should mark step 3 current")
 	}
 	_, _, chooseBody := getPage(t, s, "/choose")
-	if !strings.Contains(chooseBody, `<a class="step" data-step="diff" href="/findmissing/">3 · Album diff</a>`) {
+	if !strings.Contains(chooseBody, `<a class="step" data-step="diff" href="/albumdiff/">3 · Album diff</a>`) {
 		t.Error("album diff step should be enabled with no folder chosen")
 	}
 	if !strings.Contains(chooseBody, `<span class="step disabled" data-step="label"`) {
@@ -466,12 +457,12 @@ func TestFindmissingMountedInApp(t *testing.T) {
 	}, savedselections.DecisionAddNew); err != nil {
 		t.Fatal(err)
 	}
-	_, diffState := getJSON(t, s, "/findmissing/api/state")
+	_, diffState := getJSON(t, s, "/albumdiff/api/state")
 	saved, _ := diffState["saved"].([]any)
 	if len(saved) != 1 || saved[0].(map[string]any)["name"] != "Shared batch" {
 		t.Errorf("diff saved = %v, want the shared selection visible immediately", diffState["saved"])
 	}
-	if _, body := postJSON(t, s, "/findmissing/api/saved/delete", `{"id":"shared-1"}`); !body["ok"].(bool) {
+	if _, body := postJSON(t, s, "/albumdiff/api/saved/delete", `{"id":"shared-1"}`); !body["ok"].(bool) {
 		t.Fatalf("diff delete: %v", body)
 	}
 	if _, found := s.label.savedStore.Get("shared-1"); found {
@@ -479,13 +470,13 @@ func TestFindmissingMountedInApp(t *testing.T) {
 	}
 	// The date exclusion is URL state: sent per state request, not
 	// stored server-side.
-	_, diffState = getJSON(t, s, "/findmissing/api/state?from=2026-11-01&to=2026-11-30")
+	_, diffState = getJSON(t, s, "/albumdiff/api/state?from=2026-11-01&to=2026-11-30")
 	if _, stored := diffState["excludeFrom"]; stored {
 		t.Errorf("diff state should not carry a stored exclusion: %v", diffState)
 	}
 }
 
-// Manage Albums is hosted in the app under /createalbum/:
+// Manage Albums is hosted in the app under /managealbums/:
 // page, assets, and API serve under the subpath, the bare path
 // redirects, it works before a folder is chosen, and creating the
 // missing stock albums auto-hides them in the shared album cache
@@ -497,18 +488,27 @@ func TestCreateAlbumMountedInApp(t *testing.T) {
 		{ID: "stock-2", Title: "NewScriptAlbum2", MediaItemsCount: "0"},
 	})
 
-	status, location, _ := getPage(t, s, "/createalbum")
-	if status != http.StatusFound || location != "/createalbum/" {
-		t.Errorf("GET /createalbum = %d -> %q, want redirect to /createalbum/", status, location)
+	status, location, _ := getPage(t, s, "/managealbums")
+	if status != http.StatusFound || location != "/managealbums/" {
+		t.Errorf("GET /createalbum = %d -> %q, want redirect to /managealbums/", status, location)
 	}
-	status, _, body := getPage(t, s, "/createalbum/")
+	// Pre-rename bookmarks redirect to the new paths.
+	for legacy, want := range map[string]string{
+		"/createalbum/": "/managealbums/", "/findmissing/": "/albumdiff/",
+		"/createalbum": "/managealbums/", "/findmissing": "/albumdiff/",
+	} {
+		if status, location, _ := getPage(t, s, legacy); status != http.StatusFound || location != want {
+			t.Errorf("GET %s = %d -> %q, want 302 %s", legacy, status, location, want)
+		}
+	}
+	status, _, body := getPage(t, s, "/managealbums/")
 	if status != http.StatusOK || !strings.Contains(body, `src="app.js"`) || !strings.Contains(body, `href="style.css"`) {
-		t.Errorf("GET /createalbum/ = %d, want the create page with relative assets", status)
+		t.Errorf("GET /managealbums/ = %d, want the create page with relative assets", status)
 	}
 	if !strings.Contains(body, `<span class="rail-diff current" aria-current="page">Manage Albums</span>`) {
 		t.Error("create page rail should mark Manage Albums current")
 	}
-	for _, path := range []string{"/createalbum/app.js", "/createalbum/style.css", "/createalbum/shared.css", "/createalbum/api/state"} {
+	for _, path := range []string{"/managealbums/app.js", "/managealbums/style.css", "/managealbums/shared.css", "/managealbums/api/state"} {
 		if status, _, _ := getPage(t, s, path); status != http.StatusOK {
 			t.Errorf("GET %s = %d, want 200", path, status)
 		}
@@ -516,12 +516,12 @@ func TestCreateAlbumMountedInApp(t *testing.T) {
 
 	// One slot present, nine missing; creating makes exactly those
 	// five and hides them (plus only them) in the shared cache.
-	_, stateBody := getJSON(t, s, "/createalbum/api/state")
+	_, stateBody := getJSON(t, s, "/managealbums/api/state")
 	state := stateBody["state"].(map[string]any)
 	if state["ready"].(float64) != 1 || len(state["missing"].([]any)) != 5 {
 		t.Fatalf("stock state = ready %v missing %v, want 1 ready, 5 missing", state["ready"], state["missing"])
 	}
-	_, created := postJSON(t, s, "/createalbum/api/create-missing", "{}")
+	_, created := postJSON(t, s, "/managealbums/api/create-missing", "{}")
 	if !created["ok"].(bool) || len(created["created"].([]any)) != 5 || len(created["failed"].([]any)) != 0 {
 		t.Fatalf("create missing = %v, want 5 created, none failed", created)
 	}
@@ -563,7 +563,7 @@ func TestRailLowStockWarning(t *testing.T) {
 	stock := func(n int) []*photos.Album {
 		albums := []*photos.Album{{ID: "album-1", Title: "Trip A"}}
 		for i := 1; i <= n; i++ {
-			albums = append(albums, &photos.Album{ID: "stock-" + string(rune('0'+i)), Title: createalbumui.StockTitle(i)})
+			albums = append(albums, &photos.Album{ID: "stock-" + string(rune('0'+i)), Title: managealbums.StockTitle(i)})
 		}
 		return albums
 	}
@@ -587,7 +587,7 @@ func TestRailLowStockWarning(t *testing.T) {
 	}
 	// The header state carries the count for the live badge
 	// update on every page, mounted tools included.
-	for _, path := range []string{"/api/quotas/state", "/findmissing/api/quotas/state", "/createalbum/api/quotas/state"} {
+	for _, path := range []string{"/api/quotas/state", "/albumdiff/api/quotas/state", "/managealbums/api/quotas/state"} {
 		_, stateBody := getJSON(t, s, path)
 		stockState, ok := stateBody["stock"].(map[string]any)
 		if !ok || stockState["ready"].(float64) != 4 || stockState["known"] != true || stockState["low"] != true {
@@ -596,7 +596,7 @@ func TestRailLowStockWarning(t *testing.T) {
 	}
 	// The badge shows on Manage Albums itself and the quotas
 	// page too — the rail is the same on all pages.
-	for _, path := range []string{"/createalbum/", "/quotas", "/findmissing/"} {
+	for _, path := range []string{"/managealbums/", "/quotas", "/albumdiff/"} {
 		_, _, pageBody := getPage(t, s, path)
 		if !strings.Contains(pageBody, "⚠ 4/6") {
 			t.Errorf("GET %s should carry the ⚠ 4/6 badge", path)

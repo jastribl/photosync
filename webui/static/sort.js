@@ -475,7 +475,7 @@ async function sortByDates() {
 
 // The Picker tab is opened synchronously inside the click (a blank
 // tab first, navigated once the session exists) so popup blockers
-// don't eat it — the findmissing pattern.
+// don't eat it — the albumdiff pattern.
 async function sortWithPicker() {
   const tab = window.open("", "_blank");
   busy = true;

@@ -4,7 +4,7 @@
 // shared album cache (served immediately, refreshed from the API
 // in the background — the page polls while a refresh is in
 // flight, like the labelling page). Relative paths throughout, so
-// the page works standalone and mounted under /createalbum/.
+// the page works standalone and mounted under /managealbums/.
 "use strict";
 
 const $ = (id) => document.getElementById(id);

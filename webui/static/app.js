@@ -190,7 +190,7 @@
         cont.classList.remove("disabled");
         cont.removeAttribute("aria-disabled");
         cont.removeAttribute("title");
-        cont.setAttribute("href", "/findmissing/");
+        cont.setAttribute("href", "/albumdiff/");
         cont.textContent = "Continue to album diff \u2192";
       }
       if (state.folders.length > 0 && done === state.folders.length) {

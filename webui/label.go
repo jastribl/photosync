@@ -38,7 +38,7 @@
 // The preview overlays the session state, so it shows exactly what
 // the run will write. The per-album picks are saved in the shared saved
 // selections file (cache/saved-picker-sessions.json), the same list
-// findmissing uses, so a pick can be reloaded instead of re-picked.
+// albumdiff uses, so a pick can be reloaded instead of re-picked.
 // Loading one closes the Load saved dialog immediately and runs in
 // the background — the album card shows a spinner, other albums
 // stay usable, and loads into different albums run in parallel (a
@@ -439,7 +439,7 @@ func (s *Server) labelPlanDataLocked(album *labelAlbumState, edits map[string]st
 }
 
 // mergeLabelItems merges a fresh pick batch into an accumulated pick
-// (the same key as findmissing's MergeItems): an item already picked
+// (the same key as albumdiff's MergeItems): an item already picked
 // is counted once, and a fresh copy of it wins — its base URL is the
 // live one.
 func mergeLabelItems(existing, fresh []*photos.MediaItem) []*photos.MediaItem {
@@ -494,7 +494,7 @@ func (s *Server) labelPickStartLocked(album *labelAlbumState, appendMode bool) (
 	return session.PickerURI + "/autoclose", nil
 }
 
-// labelPollStep mirrors findmissing's pollStep for one album's pick:
+// labelPollStep mirrors albumdiff's pollStep for one album's pick:
 // it reports the phase the page shows, and fetches the picked items
 // once the session is set. A session change mid-fetch is dropped —
 // the fresh session's poll picks it up.
@@ -552,7 +552,7 @@ func (s *Server) labelPollStep(album *labelAlbumState) (done bool, count int, ph
 }
 
 // labelPickSaveLocked saves one album's pick under a name in the
-// shared saved selections file (the same list findmissing uses), so
+// shared saved selections file (the same list albumdiff uses), so
 // it can be reloaded instead of re-picked. A blank name defaults to
 // "<album title> - yyyy/mm/dd" with today's date, the same default
 // the page pre-fills.
@@ -591,7 +591,7 @@ func (s *Server) labelPickSaveLocked(album *labelAlbumState, name, decision stri
 // labelPickLoad loads a saved selection as one album's pick. A live
 // session re-lists fresh (merged into the stored items, so earlier
 // batches are kept) and an expired one loads from the stored items,
-// marked stale — the same rule findmissing uses.
+// marked stale — the same rule albumdiff uses.
 //
 // Loads into different albums run in parallel: the dialog closes the
 // moment a selection is chosen and the album card shows a spinner,

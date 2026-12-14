@@ -1,4 +1,4 @@
-// Command findmissing: which of a set of pictures are missing from an
+// Command albumdiff: which of a set of pictures are missing from an
 // album. It opens Picker sessions — first the album, then the pictures
 // to compare, as many picture picks as needed — and shows the diff in
 // a web page.
@@ -39,8 +39,8 @@
 //
 // The frontend uses relative paths throughout (assets, api/ calls,
 // thumbnail URLs), so the same server works standalone at /
-// (cmd/findmissing, the manual backup) and mounted under a subpath
-// in the photosync app (/findmissing/, via http.StripPrefix),
+// (cmd/albumdiff, the manual backup) and mounted under a subpath
+// in the photosync app (/albumdiff/, via http.StripPrefix),
 // where it is step 3 of the flow (sort, name, album diff, label —
 // it helps add pictures to albums before labelling). It needs no
 // root folder and is never gated, so in the app it works before a
@@ -50,7 +50,7 @@
 // same as the labelling page — one shared store in-process when
 // mounted; running standalone and in-app at once has the usual
 // cross-process load-once caveat.
-package findmissing
+package albumdiff
 
 import (
 	_ "embed"
@@ -164,7 +164,7 @@ func (s *Server) mediaRefLocked(id string) (mediaRef, bool) {
 	return ref, ok
 }
 
-// Server is the findmissing web UI: the album pick, the accumulating
+// Server is the albumdiff web UI: the album pick, the accumulating
 // pictures picks, and the diff between them.
 type Server struct {
 	client *photos.Client
@@ -281,10 +281,10 @@ func defaultRail(theme string) string {
 		Steps: []webassets.RailStep{
 			{ID: "sort", Label: "1 · Sort", Href: "/sort"},
 			{ID: "name", Label: "2 · Name folders", Href: "/name"},
-			{ID: "diff", Label: "3 · Album diff", Href: "/findmissing/"},
+			{ID: "diff", Label: "3 · Album diff", Href: "/albumdiff/"},
 			{ID: "label", Label: "4 · Label albums", Href: "/label"},
 		},
-		ManageAlbumsHref: "/createalbum/",
+		ManageAlbumsHref: "/managealbums/",
 		Theme:            theme,
 	}.HTML()
 }
@@ -536,13 +536,13 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := s.fetchMedia(req)
 	if err != nil {
-		log.Printf("findmissing: thumbnail %s: fetch failed: %v", id, err)
+		log.Printf("albumdiff: thumbnail %s: fetch failed: %v", id, err)
 		http.Error(w, fmt.Sprintf("could not fetch the thumbnail: %v", err), http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		log.Printf("findmissing: thumbnail %s: upstream %d", id, resp.StatusCode)
+		log.Printf("albumdiff: thumbnail %s: upstream %d", id, resp.StatusCode)
 		http.Error(w, "could not fetch the thumbnail", http.StatusBadGateway)
 		return
 	}
@@ -607,17 +607,17 @@ func (s *Server) handleVideo(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	resp, err := s.fetchWithRetry(req)
 	if err != nil {
-		log.Printf("findmissing: video %s: fetch failed: %v", id, err)
+		log.Printf("albumdiff: video %s: fetch failed: %v", id, err)
 		http.Error(w, fmt.Sprintf("could not fetch the video: %v", err), http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
-		log.Printf("findmissing: video %s: upstream %d after %s", id, resp.StatusCode, time.Since(start).Round(time.Millisecond))
+		log.Printf("albumdiff: video %s: upstream %d after %s", id, resp.StatusCode, time.Since(start).Round(time.Millisecond))
 		http.Error(w, "could not fetch the video", http.StatusBadGateway)
 		return
 	}
-	log.Printf("findmissing: video %s: upstream %d %s (%s) in %s", id, resp.StatusCode, resp.Header.Get("Content-Type"), resp.Header.Get("Content-Length"), time.Since(start).Round(time.Millisecond))
+	log.Printf("albumdiff: video %s: upstream %d %s (%s) in %s", id, resp.StatusCode, resp.Header.Get("Content-Type"), resp.Header.Get("Content-Length"), time.Since(start).Round(time.Millisecond))
 	for _, h := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"} {
 		if v := resp.Header.Get(h); v != "" {
 			w.Header().Set(h, v)

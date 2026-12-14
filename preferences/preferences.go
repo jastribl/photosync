@@ -1,6 +1,6 @@
 // Package preferences is the one general website-preferences file
 // shared by every page: the photosync app, the mounted Album diff
-// tool, the standalone findmissing, and the backup tools. Justin's
+// tool, the standalone albumdiff, and the backup tools. Justin's
 // call (Dec 11, 2026): the theme is a single value, not saved per
 // website/origin the way browser localStorage would, and the file
 // is a general JSON object so future preferences slot in beside it.

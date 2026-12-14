@@ -17,7 +17,7 @@
 //
 // The list lives in one file, cache/saved-picker-sessions.json. It is
 // deliberately a plain list of named item sets, not tied to any one
-// page, so findmissing and the labelling UI share it. At this scale
+// page, so albumdiff and the labelling UI share it. At this scale
 // (a handful of named batches, each capped at 2,000 items) one list
 // is simpler than one file per selection: one read loads the list,
 // one write replaces it, no orphans, easy to inspect. The file's real
@@ -257,7 +257,7 @@ func DefaultName(side string, count int) string {
 
 // diffKey is the key two picked items share when they are the same
 // photo: lowercase filename plus creation time when there is one,
-// filename alone when there is not. It is findmissing's diff key, so
+// filename alone when there is not. It is albumdiff's diff key, so
 // a saved selection and a fresh re-list agree on identity.
 func diffKey(item *photos.MediaItem) string {
 	key := strings.ToLower(item.Filename)

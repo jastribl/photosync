@@ -32,7 +32,7 @@ type RailStep struct {
 // a folder is chosen); ChangeFolderHref is "" where the folder
 // cannot be changed from this server (backup tools' fixed root).
 type Rail struct {
-	Current          string // step ID, "createalbum", or ""
+	Current          string // step ID, "managealbums", or ""
 	Folder           string
 	ChangeFolderHref string
 	Steps            []RailStep
@@ -88,7 +88,7 @@ func (r Rail) HTML() string {
 	// 6). API quotas is not in the rail: it lives in the pinned
 	// title/quota header on every page.
 	b.WriteString(`<div class="rail-tools"><div class="rail-tool-row">`)
-	if r.Current == "createalbum" {
+	if r.Current == "managealbums" {
 		b.WriteString(`<span class="rail-diff current" aria-current="page">Manage Albums</span>`)
 	} else {
 		fmt.Fprintf(&b, `<a class="rail-diff" href="%s">Manage Albums</a>`, html.EscapeString(r.ManageAlbumsHref))

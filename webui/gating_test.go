@@ -106,16 +106,16 @@ func TestStepGatingMatrixAndRedirects(t *testing.T) {
 	if status, _, _ := getPage(t, s, "/label"); status != http.StatusOK {
 		t.Errorf("all-named GET /label = %d, want 200 (direct navigation never redirects when enabled)", status)
 	}
-	if status, _, _ := getPage(t, s, "/findmissing/"); status != http.StatusOK {
-		t.Errorf("all-named GET /findmissing/ = %d, want 200", status)
+	if status, _, _ := getPage(t, s, "/albumdiff/"); status != http.StatusOK {
+		t.Errorf("all-named GET /albumdiff/ = %d, want 200", status)
 	}
 	// Naming's done-modal continue goes to album diff (step 3),
 	// and the diff step ends with a continue to labelling.
 	_, _, body = getPage(t, s, "/name")
-	if !strings.Contains(body, `<a id="done-continue" class="nav-link" href="/findmissing/">Continue to album diff`) {
+	if !strings.Contains(body, `<a id="done-continue" class="nav-link" href="/albumdiff/">Continue to album diff`) {
 		t.Errorf("naming page should continue to album diff, not labelling")
 	}
-	_, _, body = getPage(t, s, "/findmissing/")
+	_, _, body = getPage(t, s, "/albumdiff/")
 	if !strings.Contains(body, `<a class="continue" href="/label">Continue to labelling`) {
 		t.Errorf("mounted diff page should end with a continue to labelling link")
 	}

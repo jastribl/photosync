@@ -321,7 +321,7 @@ function renderAlbums() {
       ? "Every album is hidden. Unhide one below to label it."
       : state.albumsRefreshing
         ? "Loading albums…"
-        : "No albums yet — create one with <code>createalbum</code>, then press Refresh.";
+        : "No albums yet — create one in Manage Albums, then press Refresh.";
     el.innerHTML = `${albumsHeading}${warning}${notice}<p class="hint">${hint}</p>
       ${renderHiddenAlbums(hidden, hiddenOpen)}`;
     return;

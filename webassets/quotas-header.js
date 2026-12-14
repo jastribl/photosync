@@ -138,7 +138,7 @@
       badge.className = "rail-stock-warning";
       row.appendChild(badge);
     }
-    badge.href = stock.manageAlbumsUrl || "/createalbum/";
+    badge.href = stock.manageAlbumsUrl || "/managealbums/";
     badge.textContent = "⚠ " + stock.ready + "/" + stock.total;
     badge.title = "Only " + stock.ready + " of " + stock.total +
       " pre-created albums left — create more";

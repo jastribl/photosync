@@ -101,7 +101,7 @@ func TestQuotasPageAndRailLink(t *testing.T) {
 	if strings.Contains(sortBody, "rail-quotas") {
 		t.Error("sort page rail should not link API quotas")
 	}
-	if !strings.Contains(sortBody, `<div class="rail-tools"><div class="rail-tool-row"><a class="rail-diff" href="/createalbum/">Manage Albums</a>`) {
+	if !strings.Contains(sortBody, `<div class="rail-tools"><div class="rail-tool-row"><a class="rail-diff" href="/managealbums/">Manage Albums</a>`) {
 		t.Error("sort page rail should carry Manage Albums same-tab in its own row")
 	}
 	for _, path := range []string{"/quotas.js", "/quotas.css"} {
@@ -226,7 +226,7 @@ func TestQuotasSeedMissingCacheFiles(t *testing.T) {
 // are gone.
 func TestQuotaHeaderOnEveryPage(t *testing.T) {
 	s, _, _ := quotasTestServer(t)
-	for _, path := range []string{"/sort", "/name", "/label", "/quotas", "/findmissing/", "/createalbum/"} {
+	for _, path := range []string{"/sort", "/name", "/label", "/quotas", "/albumdiff/", "/managealbums/"} {
 		status, _, body := getPage(t, s, path)
 		if status != http.StatusOK {
 			t.Errorf("GET %s = %d, want 200", path, status)
@@ -251,7 +251,7 @@ func TestQuotaHeaderOnEveryPage(t *testing.T) {
 		}
 	}
 	// Mounted tools' header state points the link at the app page.
-	for _, path := range []string{"/findmissing/api/quotas/state", "/createalbum/api/quotas/state"} {
+	for _, path := range []string{"/albumdiff/api/quotas/state", "/managealbums/api/quotas/state"} {
 		status, body := getJSON(t, s, path)
 		if status != http.StatusOK || body["quotasUrl"] != "/quotas" {
 			t.Errorf("GET %s = %d quotasUrl %v, want 200 /quotas", path, status, body["quotasUrl"])

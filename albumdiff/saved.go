@@ -4,7 +4,7 @@
 // re-picked in the Picker UI every time. The list itself lives in the
 // shared savedselections package (cache/saved-picker-sessions.json),
 // so the labelling UI reads and writes the same file — this file is
-// only the findmissing page's side of it: saving and loading into the
+// only the albumdiff page's side of it: saving and loading into the
 // album or pictures pick.
 //
 // What is stored is the picked items themselves, plus the Picker
@@ -19,7 +19,7 @@
 // load falls back to the stored items and the thumbnails just drop,
 // the way stale ones already do.
 
-package findmissing
+package albumdiff
 
 import (
 	"encoding/json"
