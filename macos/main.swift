@@ -1,4 +1,4 @@
-// Photosync menu bar launcher (option 1).
+// Photosync menu bar launcher.
 //
 // Resident menu bar app, server off by default: launching this
 // app only puts the icon in the menu bar (outline = stopped);
@@ -10,7 +10,7 @@
 // exits or the health check stops answering. Enable Launch at
 // Login (default off) to have the icon always present.
 //
-// Built on the Mac with macos/build-menubar.sh (swiftc, ad-hoc
+// Built on the Mac with macos/build-app.sh (swiftc, ad-hoc
 // signed). This file is AppKit (NSStatusItem), not SwiftUI, so it
 // builds with any recent Xcode command-line tools.
 
@@ -39,7 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let env = ProcessInfo.processInfo.environment["PHOTOSYNC_HOME"], fm.fileExists(atPath: env) {
             return URL(fileURLWithPath: env)
         }
-        // Path stamped into the bundle by build-menubar.sh.
+        // Path stamped into the bundle by build-app.sh.
         if let stamped = Bundle.main.url(forResource: "repo-path", withExtension: "txt"),
            let text = try? String(contentsOf: stamped, encoding: .utf8) {
             let path = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -86,7 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func startServer(openBrowser: Bool) {
         guard child == nil else { return }
         guard let repo = repoURL() else {
-            alert("Could not find the photosync repo. Rebuild with 'make app-menubar' from the repo, or set PHOTOSYNC_HOME.")
+            alert("Could not find the photosync repo. Rebuild with 'make app' from the repo, or set PHOTOSYNC_HOME.")
             return
         }
         let binary = repo.appendingPathComponent("bin/photosync")
@@ -164,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let child {
             child.terminate() // SIGTERM: graceful, same as Ctrl-C
         } else if externalRunning {
-            // Started elsewhere (terminal/simple app): ask it to
+            // Started elsewhere (e.g. terminal): ask it to
             // stop through the same endpoint the web Quit uses.
             var request = URLRequest(url: baseURL.appendingPathComponent("api/shutdown"))
             request.httpMethod = "POST"
@@ -276,7 +276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Quitting the menu bar app also stops the server it owns
         // (applicationWillTerminate); Stop alone leaves the icon
         // resident with the server off.
-        let quit = NSMenuItem(title: "Quit Photosync Menu Bar", action: #selector(quitClicked), keyEquivalent: "q")
+        let quit = NSMenuItem(title: "Quit Photosync", action: #selector(quitClicked), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
 

@@ -1,6 +1,6 @@
 export MAKEFLAGS="-j 16"
 
-.PHONY: run build_all clean check app-simple app-menubar
+.PHONY: run build_all clean check app
 
 # Default target: bare `make` builds the app, then starts it. The
 # recipe only runs if the build succeeds, so a failed build never
@@ -18,10 +18,8 @@ clean:
 check: build_all
 	go vet ./...
 
-# Mac launchers (see macos/README.md): build into macos/dist/
-# for copying to /Applications. Launch-on-demand, never at login.
-app-simple:
-	./macos/build-simple.sh
-
-app-menubar:
-	./macos/build-menubar.sh
+# Mac menu bar launcher (see macos/README.md): builds
+# Photosync.app into macos/dist/ for copying to /Applications.
+# Resident icon, server off until Start; never at login by default.
+app:
+	./macos/build-app.sh

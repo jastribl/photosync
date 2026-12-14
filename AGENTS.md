@@ -81,31 +81,31 @@ enforcer. |
   the labelling UI needed the same list, so both pages read and write
   one shared file. A per-album pick saved in the labelling UI shows up
   in albumdiff, and vice versa. The labelling UI has pick / add-more (only once picked) / save / load via the Load saved dialog, plus delete (trash, confirmed) in that dialog — the same controls sort and albumdiff have. **Saved-selection kinds (Dec 11, 2026):** each selection stores `kind` (`album` from an album pick in either tool, `random` from a albumdiff pictures pick; `savedselections.KindForSide`/`MatchesKind`/`PrepareSave`). Loading filters by kind (labelling dialog + Load as album: album only; Load as pictures and the sort step's Load saved: random only; sort saves are always random), rows carry an Album/Random badge, and the server refuses cross-type loads; untagged entries (pre-kind saves) are ignored — never listed, never loadable (Dec 12, 2026, Justin deleted his old selections). Saving the same name + kind asks overwrite / add new / cancel in both tools (never auto-overwrite; overwrite keeps the ID, replaces items/session/date; undecided duplicate returns prompt data — JSON `duplicate` in labelling, HTTP 409 JSON in albumdiff). Delete asks for confirmation in every tool; rename was cut everywhere Dec 13, 2026 (simplification round). List order stays newest-first (no grouping). **Consistency pass (Dec 12, 2026, Justin: pages consistent, shared components):** Sort/Album diff/Label/Create-album share `webassets/shared.css` + `webassets/saved.js` (`PhotosyncSaved`: kind badge, date/meta text, icons, dialog row markup, corrupt note), served by every server (app `/shared.css`+`/saved.js`, mounted/standalone tools relative) and loaded before page CSS, which keeps only page layout (diff inline two-line list + parallel-load state, rail/shell copies, naming page untouched). Save rows everywhere: label ("Save sort/album/pictures pick"), name input with the default name as placeholder (blank saves under it), Save, green ✓ Saved!; overwrite/delete dialogs share copy ("Saved pick already exists" / "Delete saved pick?"). Picker waits everywhere: spinner + "Waiting for the pick… Next check in Ns…" + Open the Picker ↗ (sort/label countdowns added; diff already had it); fetching/loading states spinner + same copy; label Pick the album is primary like diff/sort. **Quota header + page (Dec 12, 2026, Justin):** one shared header (`webassets/quotas-header.js` + shared.css, placeholder `<div data-quota-header></div>`) at the top of every page — Sort, Name, Album diff, Label, Manage Albums, quota page, choose screen, and standalone albumdiff/managealbums/suggestnames/labelui — compact "Library API today: N / 10,000 · Places this month: N / 5,000" with mini bars, warn ≥80%, API quotas ↗ link (new tab); quota strip + page title header wrapped in one sticky `.pinned-header` (shared.css, opaque surface, z 20) so both stay visible while the main column scrolls (naming: never shrinks above its internal scroll regions) (Dec 13, 2026, Justin); polls the shared state endpoint (`quotas` package: `quotas.State`/`quotas.Handler`, one shape) every 10s, endpoint beside the script like theme.js; standalone/backup state returns `quotasUrl` = the app page (`quotas.AppURL`, 127.0.0.1:8768/quotas), mounted tools get "/quotas" via `SetQuotasURL`. Old per-page usage displays removed (Label usage bar, Name header usage, `/api/usage`, usage fields in naming/label state) — exactly one quota display. Naming page now loads shared.css before style.css for the header (page CSS still wins). **API quotas page** (`/quotas`, linked from the pinned quota header same-tab — NOT in the rail, Dec 13, 2026, Justin; rail/shell CSS lives in `webassets/shared.css`, not copied per page — app-mounted only, no standalone cmd): both tallies with what-counts, count/limit + bar (warn ≥80%), period, cache file, counting-since, Cloud Console (history lists cut Dec 13, 2026; stored per-period maps kept on disk) quotas links (`console.cloud.google.com/apis/api/photoslibrary.googleapis.com/quotas` + `.../places.googleapis.com/quotas`, no project hardcoded, select-right-project note), seed/edit current period to an exact value with old → new confirmation + non-negative-integer validation (quoted/fractional/negative refused server-side), writes via `photos.SeedUsage` (added mirroring `suggest.SeedUsage`, atomic, preserves other periods) / `suggest.SeedUsage`; explains seeding is for moving machines without cache files / verifying against console; Picker quota noted untracked. Backup tools 404 the page/seed but serve header state.
-- **Mac launchers (Dec 13, 2026, branch `feature/launchers`):** two
-  launch-on-demand options for Justin to compare, server off by
-  default in both (no launch-at-login unless he toggles it in the
-  menu bar app): option 3 simple script `.app` (`macos/simple/`,
-  `make app-simple`, execs `bin/photosync` so Dock Quit = graceful
-  stop) and option 1 Swift/AppKit menu bar app
-  (`macos/menubar/main.swift`, `make app-menubar`). Menu bar app is
-  resident-only on launch (Justin's Dec 13, 2026 ask): launching it
-  shows the outline icon and does NOT start the server or open the
-  browser; Start in the menu (single entry while stopped, no Open
-  item) starts the child + opens the browser, Stop kills the server
-  and leaves the icon resident, Quit stops an owned server and
-  exits; status icon, logs, SMAppService login toggle default off
-  (that's how the icon is always present). Shared prerequisite: rail **Quit
-  Photosync** button (`data-photosync-quit`, wired in
-  `quotas-header.js`) → `POST /api/shutdown` (custom
-  `X-Photosync-Quit` header + same-origin check; same graceful path
-  as Ctrl-C, temp-dir cleanup) and `GET /api/health`
-  (`{"app":"photosync"}`) so launchers detect an already-running
-  server instead of duplicating it. Bundles stamp the repo path at
-  build time (`repo-path.txt`) to pin the working directory for
+- **Mac launcher (Dec 13, 2026):** Justin compared two
+  launch-on-demand options and chose the menu bar model; the
+  simple script `.app` was removed and the menu bar app renamed
+  to `Photosync.app` (Spotlight "Photosync", `make app`,
+  `macos/main.swift` + `macos/build-app.sh`). Resident-only on
+  launch (Justin's Dec 13, 2026 ask): launching it shows the
+  outline icon and does NOT start the server or open the
+  browser; Start in the menu (single entry while stopped, no
+  Open item) starts the child + opens the page once running,
+  Open re-opens the page, Stop kills the server and leaves the
+  icon resident, Quit Photosync stops an owned server and
+  exits; status icon, logs, SMAppService login toggle default
+  off (that's how the icon is always present). Shared
+  prerequisite: rail **Quit Photosync** button
+  (`data-photosync-quit`, wired in `quotas-header.js`) →
+  `POST /api/shutdown` (custom `X-Photosync-Quit` header +
+  same-origin check; same graceful path as Ctrl-C, temp-dir
+  cleanup) and `GET /api/health` (`{"app":"photosync"}`) so the
+  launcher detects an already-running server instead of
+  duplicating it. The bundle stamps the repo path at build time
+  (`repo-path.txt`) to pin the working directory for
   `config/`+`cache/`; logs at `~/Library/Logs/Photosync.log`;
-  `PHOTOSYNC_HOME`/`PHOTOSYNC_PORT` overrides. Swift cannot compile
-  on the Linux VM — source is syntax-reviewed only, first real build
-  is on Justin's Mac. See `macos/README.md`.
+  `PHOTOSYNC_HOME`/`PHOTOSYNC_PORT` overrides. Swift cannot
+  compile on the Linux VM — source is syntax-reviewed only,
+  builds happen on Justin's Mac. See `macos/README.md`.
 - `metadata/` holds the shared EXIF GPS + taken-time extraction (moved out
   of `sortlocal` in Nov 2026 so `suggestnames` could reuse it). The primary
   path is the `imagemeta` library, which also reads HEIC; on macOS there is
