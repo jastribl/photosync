@@ -409,9 +409,9 @@ function renderAlbums() {
       if (a.pickStale) status += ` <span class="stale">(${a.pickStale === "expired" ? "saved session expired — loaded from the stored pick" : "could not re-list the saved session — loaded from the stored pick"})</span>`;
       if (a.sessionExpired) status += ` <span class="stale">(session expired)</span>`;
     } else if (pickPhase === "fetching") {
-      status = `<span class="pick-waiting"><span class="spinner" aria-hidden="true"></span>Your pick is ready — fetching…</span>`;
+      status = `<span class="pick-waiting">${window.PhotosyncPicker.fetchingHTML()}</span>`;
     } else if (pickPhase === "waiting") {
-      status = `<span class="pick-waiting"><span class="spinner" aria-hidden="true"></span>Waiting for the pick… <span data-pick-countdown="${esc(a.id)}"></span></span> <a href="${esc(a.pickerUri || "")}" target="_blank">Open the Picker ↗</a>`;
+      status = `<span class="pick-waiting">${window.PhotosyncPicker.waitingHTML(a.pickerUri, a.id)}</span>`;
     } else {
       status = `<span class="pick-none">Not picked yet</span>`;
     }
@@ -932,8 +932,7 @@ function showPickCountdowns() {
   document.querySelectorAll("[data-pick-countdown]").forEach((el) => {
     const next = pickNextCheckAt[el.dataset.pickCountdown];
     if (!next) return;
-    const left = Math.max(0, Math.ceil((next - Date.now()) / 1000));
-    el.textContent = `Next check in ${left}s…`;
+    el.textContent = window.PhotosyncPicker.countdownText(next);
   });
 }
 
@@ -995,14 +994,14 @@ function startRunPoller() {
 // Picker's /autoclose from closing its own tab. If the tab was
 // blocked, the waiting line's "Open the Picker" link is the fallback.
 async function startPick(albumId, addMode) {
-  const tab = window.open("", "_blank");
+  const tab = window.PhotosyncPicker.openTab();
   const data = await postJSON(`/api/label/albums/${encodeURIComponent(albumId)}/pick/${addMode ? "add" : "start"}`);
   if (!data.ok) {
-    if (tab) tab.close();
+    window.PhotosyncPicker.closeTab(tab);
     showError(data.error || "Could not start the Picker session.");
     return;
   }
-  if (tab) tab.location.href = data.pickerUri;
+  window.PhotosyncPicker.navigate(tab, data.pickerUri);
   startPickPoller(albumId);
   await loadState();
 }

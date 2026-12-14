@@ -66,6 +66,7 @@ import (
 	"time"
 
 	"github.com/jastribl/photosync/photos"
+	"github.com/jastribl/photosync/pickerpick"
 	"github.com/jastribl/photosync/preferences"
 	"github.com/jastribl/photosync/quotas"
 	"github.com/jastribl/photosync/savedselections"
@@ -86,33 +87,9 @@ var styleCSS []byte
 // 8765, so this one uses 8766 — the two can run at once.
 const DefaultPort = 8766
 
-// pickState is one side of the diff: the Picker session for it, and
-// the items fetched from it once the user has picked.
-type pickState struct {
-	sessionID string
-	pickerURI string
-	fetching  bool
-	// done means this session's items have been fetched. For the
-	// pictures side that does not finish the step — the user can
-	// pick again to add more, and finishes with "Show the diff".
-	done bool
-	// appendMode merges fetched items into items (the pictures side,
-	// which accumulates across sessions) instead of replacing them
-	// (the album side, which is one pick).
-	appendMode bool
-	items      []*photos.MediaItem
-	// sessionExpires is when the Picker session that produced these
-	// items expires (zero when unknown). A saved selection keeps it,
-	// so loading can tell whether the session is still worth
-	// re-listing without calling it.
-	sessionExpires time.Time
-	// stale says why these items came from the saved copy instead of
-	// a live session: "" (fresh), "expired" (the session had
-	// expired), "unreachable" (the session looked alive but the
-	// re-list failed). Stale items still diff and link correctly;
-	// only their thumbnails may not load.
-	stale string
-}
+// pickState is one side of the diff: the shared Picker lifecycle
+// state (session, fetched items, append/stale flags).
+type pickState = pickerpick.Pick
 
 // mediaRef is what the media proxy needs for one picked item: the
 // base URL to fetch, and the session it came from (kept for the day
@@ -235,6 +212,42 @@ func NewServer(client *photos.Client) *Server {
 	return s
 }
 
+// pickerClient adapts the server's stubbable fields to the shared
+// Picker lifecycle client.
+type pickerClient struct{ s *Server }
+
+func (c pickerClient) NewPickerSession() (*photos.PickerSession, error) {
+	return c.s.newPickerSession()
+}
+func (c pickerClient) GetSessionInfo(sessionID string) (*photos.PickerSession, error) {
+	if c.s.client == nil {
+		return nil, fmt.Errorf("no Photos client")
+	}
+	return c.s.client.GetSessionInfo(sessionID)
+}
+func (c pickerClient) GetAllMediaItemsForSessionID(sessionID string) ([]*photos.MediaItem, error) {
+	return c.s.fetchSessionItems(sessionID)
+}
+
+// startPick opens a Picker session into one side and writes the
+// picker URI response. reset replaces the side wholesale first
+// (album pick, pictures reselect); otherwise the side's items stay
+// and the new batch appends (add-more).
+func (s *Server) startPick(w http.ResponseWriter, side *pickState, reset, appendMode bool) {
+	session, err := s.newPickerSession()
+	if err != nil {
+		http.Error(w, fmt.Sprintf("could not create a Picker session: %v", err), http.StatusInternalServerError)
+		return
+	}
+	s.mu.Lock()
+	if reset {
+		*side = pickState{}
+	}
+	uri := side.Begin(session, pickerpick.StartOptions{Append: appendMode, Clear: reset})
+	s.mu.Unlock()
+	writeJSON(w, map[string]string{"pickerUri": uri})
+}
+
 // Handler returns the server's HTTP handler.
 func (s *Server) Handler() http.Handler { return s.mux }
 
@@ -297,6 +310,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/auth/reauth", photos.ReauthHandler(s.client))
 	s.mux.HandleFunc("GET /shared.css", webassets.ServeSharedCSS)
 	s.mux.HandleFunc("GET /saved.js", webassets.ServeSavedJS)
+	s.mux.HandleFunc("GET /picker.js", webassets.ServePickerJS)
 	s.mux.HandleFunc("GET /quotas-header.js", webassets.ServeQuotasHeaderJS)
 	s.mux.HandleFunc("GET /api/quotas/state", func(w http.ResponseWriter, r *http.Request) {
 		quotas.Handler(photos.DefaultUsagePath, suggest.DefaultUsagePath, s.quotasURL, s.stockProvider, s.client.AuthExpired)(w, r)
@@ -455,29 +469,29 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := stateJSON{
-		AlbumPicker:      s.album.pickerURI,
-		AlbumDone:        s.album.done,
-		AlbumCount:       len(s.album.items),
-		PicturesPicker:   s.pictures.pickerURI,
-		PicturesPickDone: s.pictures.done,
-		PicturesCount:    len(s.pictures.items),
+		AlbumPicker:      s.album.PickerURI,
+		AlbumDone:        s.album.Done,
+		AlbumCount:       len(s.album.Items),
+		PicturesPicker:   s.pictures.PickerURI,
+		PicturesPickDone: s.pictures.Done,
+		PicturesCount:    len(s.pictures.Items),
 		Saved:            savedMetas,
 		SavedCorrupt:     savedCorrupt,
-		AlbumStale:       s.album.stale,
-		PicturesStale:    s.pictures.stale,
+		AlbumStale:       s.album.Stale,
+		PicturesStale:    s.pictures.Stale,
 	}
-	compared := ApplyExclusion(s.pictures.items, excludeFrom, excludeTo)
-	st.ExcludedCount = len(s.pictures.items) - len(compared)
+	compared := ApplyExclusion(s.pictures.Items, excludeFrom, excludeTo)
+	st.ExcludedCount = len(s.pictures.Items) - len(compared)
 	st.Step = "album"
-	if s.album.done {
+	if s.album.Done {
 		st.Step = "pictures"
 	}
 	// The diff shows as soon as there are pictures to compare — there
 	// is no "show the diff" step anymore. Adding more pictures just
 	// grows the set and the diff updates.
-	if s.album.done && len(s.pictures.items) > 0 {
+	if s.album.Done && len(s.pictures.Items) > 0 {
 		st.Step = "done"
-		missing, present := Diff(s.album.items, compared)
+		missing, present := Diff(s.album.Items, compared)
 		for _, item := range missing {
 			st.Missing = append(st.Missing, toItemJSON(item))
 		}
@@ -630,52 +644,23 @@ func (s *Server) handleVideo(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleAlbumStart picks the album, swapping only the album side:
+// the pictures and the URL date exclusion stay exactly as they are,
+// so swapping albums never forces a re-pick of the pictures.
 func (s *Server) handleAlbumStart(w http.ResponseWriter, r *http.Request) {
-	session, err := s.newPickerSession()
-	if err != nil {
-		http.Error(w, fmt.Sprintf("could not create a Picker session: %v", err), http.StatusInternalServerError)
-		return
-	}
-	s.mu.Lock()
-	// Picking the album only swaps the album: the pictures stay
-	// exactly as they are, and so does the page's URL date
-	// exclusion. The diff
-	// re-runs on the same pictures once the new album is picked, so
-	// swapping albums never forces a re-pick of the pictures. The
-	// pictures only change when they are re-picked on purpose.
-	s.album = pickState{sessionID: session.ID, pickerURI: photos.AutocloseURI(session.PickerURI), sessionExpires: session.ExpireTime}
-	s.mu.Unlock()
-	writeJSON(w, map[string]string{"pickerUri": photos.AutocloseURI(session.PickerURI)})
+	s.startPick(w, &s.album, true, false)
 }
 
-// handleAlbumAdd picks another batch into the album on top of what is
-// already there, instead of replacing it — the mirror of adding more
-// pictures. That is how an album bigger than the 2,000-item
-// per-session cap is built: pick, pick again, and the sets merge
-// (MergeItems dedupes by filename + creation time, so a photo picked
-// in both batches is counted once). The pictures and the date
-// exclusion (URL state) is untouched.
+// handleAlbumAdd picks another batch into the album on top of what
+// is already there — how an album bigger than the 2,000-item
+// per-session cap is built. The pictures and exclusion are untouched.
 func (s *Server) handleAlbumAdd(w http.ResponseWriter, r *http.Request) {
-	session, err := s.newPickerSession()
-	if err != nil {
-		http.Error(w, fmt.Sprintf("could not create a Picker session: %v", err), http.StatusInternalServerError)
-		return
-	}
-	s.mu.Lock()
-	s.album.sessionID = session.ID
-	s.album.pickerURI = photos.AutocloseURI(session.PickerURI)
-	s.album.sessionExpires = session.ExpireTime
-	s.album.fetching = false
-	s.album.done = false
-	s.album.appendMode = true
-	s.mu.Unlock()
-	writeJSON(w, map[string]string{"pickerUri": photos.AutocloseURI(session.PickerURI)})
+	s.startPick(w, &s.album, false, true)
 }
 
 // handleReset clears the current comparison — the album, the
-// pictures and the thumbnail cache — and puts the
-// page back at the start. The saved selections are untouched: they
-// are how he gets back to where he was.
+// pictures and the thumbnail cache. The saved selections are
+// untouched: they are how he gets back to where he was.
 func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.album = pickState{}
@@ -685,114 +670,36 @@ func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
+// handlePicturesStart adds another pictures batch to the ones
+// already picked — it never clears them.
 func (s *Server) handlePicturesStart(w http.ResponseWriter, r *http.Request) {
-	session, err := s.newPickerSession()
-	if err != nil {
-		http.Error(w, fmt.Sprintf("could not create a Picker session: %v", err), http.StatusInternalServerError)
-		return
-	}
-	s.mu.Lock()
-	// A new pictures pick adds to the ones already picked — it never
-	// clears them. That is how a comparison bigger than the 2,000-item
-	// per-session cap is built: pick, pick again, and the sets merge.
-	s.pictures.sessionID = session.ID
-	s.pictures.pickerURI = photos.AutocloseURI(session.PickerURI)
-	s.pictures.sessionExpires = session.ExpireTime
-	s.pictures.fetching = false
-	s.pictures.done = false
-	s.pictures.appendMode = true
-	s.mu.Unlock()
-	writeJSON(w, map[string]string{"pickerUri": photos.AutocloseURI(session.PickerURI)})
+	s.startPick(w, &s.pictures, false, true)
 }
 
-// handlePicturesReselect drops the picked pictures and starts a fresh
-// pictures pick: the album stays (the page clears the URL date
-// exclusion, which belonged to the old pictures), and the diff is
-// hidden until the new
-// pick lands — the step goes back to pictures because the pictures
-// are empty, and it goes to done again as soon as the new pick has
-// items. The in-flight fetch guard in pollStep drops a fetch for the
-// old session, so a reselect mid-poll is safe.
+// handlePicturesReselect drops the picked pictures and starts a
+// fresh pictures pick: the album stays, and the page clears the URL
+// date exclusion, which belonged to the old pictures.
 func (s *Server) handlePicturesReselect(w http.ResponseWriter, r *http.Request) {
-	session, err := s.newPickerSession()
-	if err != nil {
-		http.Error(w, fmt.Sprintf("could not create a Picker session: %v", err), http.StatusInternalServerError)
-		return
-	}
-	s.mu.Lock()
-	s.pictures = pickState{sessionID: session.ID, pickerURI: photos.AutocloseURI(session.PickerURI), appendMode: true, sessionExpires: session.ExpireTime}
-	s.mu.Unlock()
-	writeJSON(w, map[string]string{"pickerUri": photos.AutocloseURI(session.PickerURI)})
+	s.startPick(w, &s.pictures, true, true)
 }
 
-// pollStep checks one pick's session: if the user has picked, it
-// fetches the picked items once and records them. It is called from
-// the status endpoints, which the page polls every few seconds. The
-// fetch runs outside the lock (it takes a while for a big pick), and
-// the fetching flag keeps two concurrent polls from fetching twice.
-// Fetched items are registered for the thumbnail proxy, and on an
-// accumulating side they merge into the items already picked instead
-// of replacing them. It also reports the phase — "waiting" while the
-// pick is still open or Google is processing it, "fetching" while the
-// picked items are being downloaded, "done" once they are in — so the
-// page can say what it is doing instead of looping a bare countdown
-// while the download runs.
+// pollStep polls one side through the shared lifecycle, registering
+// fetched items for the thumbnail proxy and merging append batches
+// existing-first.
 func (s *Server) pollStep(st *pickState) (done bool, count int, phase string, err error) {
-	s.mu.Lock()
-	if st.done {
-		defer s.mu.Unlock()
-		return true, len(st.items), "done", nil
-	}
-	if st.fetching {
-		defer s.mu.Unlock()
-		return false, 0, "fetching", nil
-	}
-	if st.sessionID == "" {
-		defer s.mu.Unlock()
-		return false, 0, "waiting", nil
-	}
-	sessionID := st.sessionID
-	appendMode := st.appendMode
-	s.mu.Unlock()
-
-	info, err := s.client.GetSessionInfo(sessionID)
+	res, err := pickerpick.Poll(pickerClient{s}, st, pickerpick.Hooks{
+		Lock: s.mu.Lock, Unlock: s.mu.Unlock,
+		Merge: func(existing, fresh []*photos.MediaItem) []*photos.MediaItem {
+			return pickerpick.MergeItems(existing, fresh, false)
+		},
+		OnApplied: func(fresh []*photos.MediaItem) {
+			s.registerMediaLocked(fresh)
+		},
+	})
 	if err != nil {
-		return false, 0, "", err
+		return false, 0, "", pickerpick.Cause(err)
 	}
-	if !info.MediaItemsSet {
-		return false, 0, "waiting", nil
-	}
-
-	s.mu.Lock()
-	if st.done {
-		defer s.mu.Unlock()
-		return true, len(st.items), "done", nil
-	}
-	st.fetching = true
-	s.mu.Unlock()
-
-	items, err := s.client.GetAllMediaItemsForSessionID(sessionID)
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if st.sessionID != sessionID {
-		// The user restarted this step while the fetch was running,
-		// so the fetched items belong to the old session — drop them
-		// and leave the new step's state untouched.
-		return false, 0, "waiting", nil
-	}
-	st.fetching = false
-	if err != nil {
-		return false, 0, "", err
-	}
-	if appendMode {
-		st.items = MergeItems(st.items, items)
-	} else {
-		st.items = items
-	}
-	s.registerMediaLocked(items)
-	st.done = true
-	return true, len(st.items), "done", nil
+	return res.Done, res.Count, res.Phase, nil
 }
 
 func (s *Server) handleAlbumStatus(w http.ResponseWriter, r *http.Request) {

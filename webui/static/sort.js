@@ -112,8 +112,8 @@ function render() {
     </div>`;
     if (waiting) {
       html += state.pickPhase === "fetching"
-        ? `<p class="pick-waiting"><span class="spinner" aria-hidden="true"></span>Your pick is ready — fetching…</p>`
-        : `<p class="pick-waiting"><span class="spinner" aria-hidden="true"></span>Waiting for the pick… <span data-pick-countdown></span> <a href="${esc(state.pickerUri || "")}" target="_blank">Open the Picker ↗</a></p>`;
+        ? `<p class="pick-waiting">${window.PhotosyncPicker.fetchingHTML()}</p>`
+        : `<p class="pick-waiting">${window.PhotosyncPicker.waitingHTML(state.pickerUri)}</p>`;
     }
     html += `<ul class="unsorted-list">` +
       unsorted.map((name) => `<li>${esc(name)}</li>`).join("") + `</ul>`;
@@ -585,24 +585,22 @@ async function sortByDates() {
 // tab first, navigated once the session exists) so popup blockers
 // don't eat it — the albumdiff pattern.
 async function sortWithPicker(mode) {
-  const tab = window.open("", "_blank");
+  const tab = window.PhotosyncPicker.openTab();
   busy = true;
   render();
   try {
     const data = await postJSON("/api/sort/picker/start", { mode: mode || "picker" });
     if (!data.ok) {
-      if (tab) tab.close();
+      window.PhotosyncPicker.closeTab(tab);
       showError(data.error || "Could not start a Picker session.");
       return;
     }
     showError("");
-    if (tab) {
-      tab.location.href = data.pickerUri;
-    }
+    window.PhotosyncPicker.navigate(tab, data.pickerUri);
     await loadState();
     startPickPolling();
   } catch (e) {
-    if (tab) tab.close();
+    window.PhotosyncPicker.closeTab(tab);
     showError("Could not reach the server: " + e.message);
   } finally {
     busy = false;
@@ -616,8 +614,7 @@ async function sortWithPicker(mode) {
 function showPickCountdown() {
   const el = document.querySelector("[data-pick-countdown]");
   if (!el) return;
-  const left = Math.max(0, Math.ceil((pickNextCheckAt - Date.now()) / 1000));
-  el.textContent = `Next check in ${left}s…`;
+  el.textContent = window.PhotosyncPicker.countdownText(pickNextCheckAt);
 }
 
 function startPickPolling() {

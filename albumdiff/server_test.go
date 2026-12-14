@@ -222,12 +222,12 @@ func TestHandleVideoUnknownItem(t *testing.T) {
 func TestPollStepPhases(t *testing.T) {
 	s := NewServer(nil)
 
-	done := &pickState{done: true, items: []*photos.MediaItem{{ID: "x"}}}
+	done := &pickState{Done: true, Items: []*photos.MediaItem{{ID: "x"}}}
 	if _, _, phase, err := s.pollStep(done); err != nil || phase != "done" {
 		t.Errorf("a done step should report phase done, got %q, err %v", phase, err)
 	}
 
-	fetching := &pickState{sessionID: "session-1", fetching: true}
+	fetching := &pickState{SessionID: "session-1", Fetching: true}
 	if _, _, phase, err := s.pollStep(fetching); err != nil || phase != "fetching" {
 		t.Errorf("a fetching step should report phase fetching, got %q, err %v", phase, err)
 	}
@@ -243,29 +243,29 @@ func TestAlbumAdd(t *testing.T) {
 	s.newPickerSession = func() (*photos.PickerSession, error) {
 		return &photos.PickerSession{ID: "sess-add", PickerURI: "https://photos.google.com/picker/add"}, nil
 	}
-	s.album = pickState{sessionID: "sess-1", items: testSavedItems(2), done: true}
+	s.album = pickState{SessionID: "sess-1", Items: testSavedItems(2), Done: true}
 	rec := postJSON(t, s, "/api/album/add", `{}`)
 	if rec.Code != 200 {
 		t.Fatalf("album add should be 200, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if len(s.album.items) != 2 {
-		t.Errorf("adding to the album should keep the picked items, got %d", len(s.album.items))
+	if len(s.album.Items) != 2 {
+		t.Errorf("adding to the album should keep the picked items, got %d", len(s.album.Items))
 	}
-	if s.album.pickerURI != "https://photos.google.com/picker/add/autoclose" {
-		t.Errorf("album pickerURI = %q, want /autoclose suffix exactly once", s.album.pickerURI)
+	if s.album.PickerURI != "https://photos.google.com/picker/add/autoclose" {
+		t.Errorf("album pickerURI = %q, want /autoclose suffix exactly once", s.album.PickerURI)
 	}
 	if !strings.Contains(rec.Body.String(), `"pickerUri":"https://photos.google.com/picker/add/autoclose"`) {
 		t.Errorf("album add response = %s, want pickerUri with /autoclose", rec.Body.String())
 	}
-	if !s.album.appendMode || s.album.sessionID != "sess-add" || s.album.done {
+	if !s.album.Append || s.album.SessionID != "sess-add" || s.album.Done {
 		t.Errorf("adding should start an accumulating pick on the new session, got %+v", s.album)
 	}
 }
 
 func TestReset(t *testing.T) {
 	s := testSavedServer(t)
-	s.album = pickState{sessionID: "sess-album", items: testSavedItems(2), done: true}
-	s.pictures = pickState{sessionID: "sess-pics", items: testSavedItems(1), done: true}
+	s.album = pickState{SessionID: "sess-album", Items: testSavedItems(2), Done: true}
+	s.pictures = pickState{SessionID: "sess-pics", Items: testSavedItems(1), Done: true}
 	if rec := postJSON(t, s, "/api/saved", `{"name":"Keep me","side":"album"}`); rec.Code != 200 {
 		t.Fatalf("save should be 200, got %d", rec.Code)
 	}
@@ -284,8 +284,8 @@ func TestReset(t *testing.T) {
 
 func TestStateExclusionFromQueryParams(t *testing.T) {
 	s := testSavedServer(t)
-	s.album = pickState{sessionID: "sess-album", items: testSavedItems(1), done: true}
-	s.pictures = pickState{sessionID: "sess-pics", items: testSavedItems(2), done: true}
+	s.album = pickState{SessionID: "sess-album", Items: testSavedItems(1), Done: true}
+	s.pictures = pickState{SessionID: "sess-pics", Items: testSavedItems(2), Done: true}
 	get := func(path string) (int, stateJSON) {
 		rec := httptest.NewRecorder()
 		s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", path, nil))

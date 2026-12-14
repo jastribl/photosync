@@ -29,7 +29,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jastribl/photosync/photos"
+	"github.com/jastribl/photosync/pickerpick"
 	"github.com/jastribl/photosync/savedselections"
 )
 
@@ -62,14 +62,11 @@ func (s *Server) handleSavedSave(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var items []*photos.MediaItem
-	var sessionID string
-	var sessionExpires time.Time
-	if req.Side == "album" {
-		items, sessionID, sessionExpires = s.album.items, s.album.sessionID, s.album.sessionExpires
-	} else {
-		items, sessionID, sessionExpires = s.pictures.items, s.pictures.sessionID, s.pictures.sessionExpires
+	pick := s.album
+	if req.Side == "pictures" {
+		pick = s.pictures
 	}
+	items := pick.Items
 	if len(items) == 0 {
 		http.Error(w, "nothing picked to save yet", http.StatusBadRequest)
 		return
@@ -78,15 +75,7 @@ func (s *Server) handleSavedSave(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = savedselections.DefaultName(req.Side, len(items))
 	}
-	sel := savedselections.Selection{
-		ID:             savedselections.NewID(),
-		Name:           name,
-		Kind:           savedselections.KindForSide(req.Side),
-		SavedAt:        time.Now(),
-		SessionID:      sessionID,
-		SessionExpires: sessionExpires,
-		Items:          items,
-	}
+	sel := pick.Selection(name, savedselections.KindForSide(req.Side), time.Now())
 	// Same name + kind already saved: ask first (the page prompts
 	// overwrite / add new / cancel) — never auto-overwrite. The
 	// conflict travels as JSON so the page can prompt and retry.
@@ -143,45 +132,17 @@ func (s *Server) handleSavedLoad(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	sessionID := sel.SessionID
-	sessionExpires := sel.SessionExpires
-	stored := sel.Items
-
-	items := stored
-	stale := ""
-	if !sessionExpires.IsZero() && time.Now().After(sessionExpires) {
-		// The session has expired: no point calling it.
-		stale = "expired"
-	} else if sessionID != "" && s.fetchSessionItems != nil {
-		if fresh, err := s.fetchSessionItems(sessionID); err == nil && len(fresh) > 0 {
-			// Merge, do not replace: the stored set may hold
-			// earlier batches picked through other sessions, which
-			// this session never saw. The fresh items win on the
-			// keys they share (fresh base URLs), the rest are kept.
-			items = savedselections.RefreshItems(stored, fresh)
-			// Keep the stored copy whole too, so the next load
-			// starts from the full set. If the write fails the
-			// load still goes ahead — the in-memory items are
-			// what this load uses.
-			_ = s.savedStore.UpdateItems(req.ID, items)
-		} else {
-			// The session looked alive but could not be re-listed
-			// (revoked, network, or already gone): the stored
-			// items still work.
-			stale = "unreachable"
-		}
-	}
-	if len(items) == 0 {
+	items, stale, err := pickerpick.ResolveSaved(s.savedStore, sel, s.fetchSessionItems, true, nil)
+	if err != nil {
 		http.Error(w, "This saved selection can no longer be used — pick the photos again.", http.StatusBadRequest)
 		return
 	}
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if req.Side == "album" {
-		s.album = pickState{sessionID: sessionID, items: items, done: true, sessionExpires: sessionExpires, stale: stale}
+		s.album.ApplySaved(sel, items, stale, false)
 	} else {
-		s.pictures = pickState{sessionID: sessionID, items: items, done: true, appendMode: true, sessionExpires: sessionExpires, stale: stale}
+		s.pictures.ApplySaved(sel, items, stale, true)
 	}
 	s.registerMediaLocked(items)
 	writeJSON(w, map[string]bool{"ok": true})

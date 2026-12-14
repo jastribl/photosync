@@ -84,8 +84,7 @@ function startPolling(side, pollFn, statusEl, waitingText, fetchingText) {
     if (phase === 'fetching') {
       setStatus(statusEl, fetchingText);
     } else {
-      const left = Math.max(0, Math.ceil((nextCheckAt - Date.now()) / 1000));
-      setStatus(statusEl, `${waitingText} Next check in ${left}s…`);
+      setStatus(statusEl, `${waitingText} ${window.PhotosyncPicker.countdownText(nextCheckAt)}`);
     }
   };
   const run = async () => {
@@ -692,44 +691,18 @@ function closeLightbox() {
   document.removeEventListener('keydown', lightboxKeys);
 }
 
-// openPickerTab opens the Picker tab synchronously inside the click
-// handler, so the browser treats it as part of the gesture. The
-// session is created by a fetch that follows, and by the time it
-// returns the gesture is gone — window.open then gets blocked — so
-// the tab is opened blank first and navigated once the Picker URL
-// arrives. Returns the tab, or null if the popup blocker stopped it,
-// in which case the page falls back to a link.
-function openPickerTab() {
-  try {
-    return window.open('', '_blank');
-  } catch {
-    return null;
-  }
-}
-
-// navigatePickerTab sends an opened tab to the Picker URL, or shows
-// the fallback link when no tab could be opened.
-function navigatePickerTab(tab, pickerUri, linkEl, pickerEl) {
-  if (tab) {
-    tab.location.href = pickerUri;
-  } else {
-    linkEl.href = pickerUri;
-    pickerEl.hidden = false;
-  }
-}
-
 async function startAlbum(endpoint, buttonEl) {
-  const tab = openPickerTab();
+  const tab = window.PhotosyncPicker.openTab();
   buttonEl.disabled = true;
   const res = await fetch(endpoint, { method: 'POST' });
   buttonEl.disabled = false;
   if (!res.ok) {
-    if (tab) tab.close();
+    window.PhotosyncPicker.closeTab(tab);
     setStatus($('album-status'), 'Could not start the Picker: ' + (await res.text()), false);
     return;
   }
   const data = await res.json();
-  navigatePickerTab(tab, data.pickerUri, $('album-link'), $('album-picker'));
+  window.PhotosyncPicker.navigate(tab, data.pickerUri, $('album-link'), $('album-picker'));
   startPolling('album', pollAlbum, $('album-status'), 'Picker open…', 'Your pick is ready — fetching the album photos…');
 }
 
@@ -767,19 +740,19 @@ async function pollAlbum() {
 }
 
 async function startPictures() {
-  const tab = openPickerTab();
+  const tab = window.PhotosyncPicker.openTab();
   $('pictures-start').disabled = true;
   $('pictures-add').disabled = true;
   const res = await fetch('api/pictures/start', { method: 'POST' });
   $('pictures-start').disabled = false;
   $('pictures-add').disabled = false;
   if (!res.ok) {
-    if (tab) tab.close();
+    window.PhotosyncPicker.closeTab(tab);
     setStatus($('pictures-status'), 'Could not start the Picker: ' + (await res.text()), false);
     return;
   }
   const data = await res.json();
-  navigatePickerTab(tab, data.pickerUri, $('pictures-link'), $('pictures-picker'));
+  window.PhotosyncPicker.navigate(tab, data.pickerUri, $('pictures-link'), $('pictures-picker'));
   startPolling('pictures', pollPictures, $('pictures-status'), 'Picker open…', 'Your pick is ready — fetching the pictures…');
 }
 
@@ -802,17 +775,17 @@ async function pollPictures() {
 async function reselectPictures() {
   clearExclusion();
   stopPolling('pictures');
-  const tab = openPickerTab();
+  const tab = window.PhotosyncPicker.openTab();
   $('pictures-reselect').disabled = true;
   const res = await fetch('api/pictures/reselect', { method: 'POST' });
   $('pictures-reselect').disabled = false;
   if (!res.ok) {
-    if (tab) tab.close();
+    window.PhotosyncPicker.closeTab(tab);
     setStatus($('pictures-status'), 'Could not start the Picker: ' + (await res.text()), false);
     return;
   }
   const data = await res.json();
-  navigatePickerTab(tab, data.pickerUri, $('pictures-link'), $('pictures-picker'));
+  window.PhotosyncPicker.navigate(tab, data.pickerUri, $('pictures-link'), $('pictures-picker'));
   startPolling('pictures', pollPictures, $('pictures-status'), 'Picker open…', 'Your pick is ready — fetching the pictures…');
 }
 

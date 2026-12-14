@@ -70,7 +70,7 @@ func (s *Server) handleLabelThumb(w http.ResponseWriter, r *http.Request) {
 	album, err := s.labelVisibleAlbumLocked(r.PathValue("id"))
 	var item *photos.MediaItem
 	if err == nil {
-		for _, candidate := range album.items {
+		for _, candidate := range album.Items {
 			if candidate.ID == r.PathValue("itemId") {
 				item = candidate
 				break
@@ -181,7 +181,7 @@ func (s *Server) handleLabelVisualization(w http.ResponseWriter, r *http.Request
 
 func (s *Server) visualizeViewLocked(album *labelAlbumState, texts map[string]string, unchecked map[string]bool) visualizeView {
 	preview, _, _, _, folders, infos := s.labelPlanDataLocked(album, nil, nil)
-	items := append([]*photos.MediaItem{}, album.items...)
+	items := append([]*photos.MediaItem{}, album.Items...)
 
 	// Folder membership by item ID. A duplicate filename can match
 	// several folders; the photo counts as labelled if any enabled

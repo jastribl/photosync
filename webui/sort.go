@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/jastribl/photosync/photos"
+	"github.com/jastribl/photosync/pickerpick"
 	"github.com/jastribl/photosync/preferences"
 	"github.com/jastribl/photosync/savedselections"
 	"github.com/jastribl/photosync/sorting"
@@ -42,25 +43,11 @@ import (
 // sortState is the sort step's state, guarded by its own mutex so a
 // sort (or a Picker wait) does not block naming or labelling.
 type sortState struct {
-	mu             sync.Mutex
-	sessionID      string
-	sessionExpires time.Time
-	pickerURI      string
-	fetching       bool
-	done           bool // the current pick has been fetched and sorted
-	// items is the current sort pick, retained after sorting so it
-	// can be saved (shared saved selections, random kind) or used
-	// again on newly-loose files. pickName is the saved name it was
-	// loaded from ("" for a fresh pick); pickStale is "expired" or
-	// "unreachable" when a loaded pick fell back to stored items.
-	items       []*photos.MediaItem
-	pickName    string
-	pickStale   string
-	pickVersion int
-	// generation bumps whenever the pick is replaced, cleared, or
-	// the root switches, so a saved-pick load in flight can tell
-	// its result is orphaned and drop it.
-	generation int
+	mu sync.Mutex
+	// pick is the retained sort pick (shared lifecycle): retained
+	// after sorting so it can be saved (random kind) or used again
+	// on newly-loose files.
+	pickerpick.Pick
 	// pickMode is how the in-flight/next pick sorts: "picker"
 	// (default) or "both" (combined plan-then-apply). Set when a
 	// pick starts or a saved pick loads.
@@ -147,23 +134,18 @@ func (s *Server) sortStateView() (sortStateView, error) {
 	view.Saved, view.SavedCorrupt = s.sortSavedMetas()
 	s.sort.mu.Lock()
 	defer s.sort.mu.Unlock()
-	switch {
-	case s.sort.done:
-		view.PickPhase = "done"
-	case s.sort.fetching:
-		view.PickPhase = "fetching"
-	case s.sort.sessionID != "":
-		view.PickPhase = "waiting"
-		view.PickerURI = s.sort.pickerURI
+	view.PickPhase = s.sort.Phase()
+	if view.PickPhase == "waiting" {
+		view.PickerURI = s.sort.PickerURI
 	}
 	view.LastMethod = s.sort.lastMethod
 	view.Last = s.sort.last
 	view.Plan = s.sort.plan
 	view.PlanVersion = s.sort.planVersion
-	view.PickCount = len(s.sort.items)
-	view.PickName = s.sort.pickName
-	view.PickStale = s.sort.pickStale
-	view.PickVersion = s.sort.pickVersion
+	view.PickCount = len(s.sort.Items)
+	view.PickName = s.sort.Name
+	view.PickStale = s.sort.Stale
+	view.PickVersion = s.sort.Version
 	if view.PickCount > 0 {
 		view.PickDefaultName = savedselections.DefaultName("pictures", view.PickCount)
 	}
@@ -201,16 +183,16 @@ func sortMode(mode string) string {
 // page Applies it.
 func (s *Server) finishPickLocked(root string, unsorted []string) {
 	if s.sort.pickMode == "both" {
-		s.sort.plan = sorting.PlanBoth(root, unsorted, s.sort.items)
+		s.sort.plan = sorting.PlanBoth(root, unsorted, s.sort.Items)
 		s.sort.planVersion++
 		s.sort.last = nil
 		s.sort.lastMethod = ""
 	} else {
 		s.sort.plan = nil
-		s.sort.last = sorting.WithPicker(root, unsorted, s.sort.items, log.Printf)
+		s.sort.last = sorting.WithPicker(root, unsorted, s.sort.Items, log.Printf)
 		s.sort.lastMethod = "picker"
 	}
-	s.sort.done = true
+	s.sort.Done = true
 }
 
 func (s *Server) handleSortIndex(w http.ResponseWriter, r *http.Request) {
@@ -268,9 +250,8 @@ func (s *Server) handleSortByDates(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleSortPickStart opens a Picker session for the sort pick. The
-// picker link gets /autoclose so the tab closes after picking, like
-// the labelling and albumdiff picks. The body's mode ("both" for
-// the combined sort) decides what the completed pick does.
+// body's mode ("both" for the combined sort) decides what the
+// completed pick does.
 func (s *Server) handleSortPickStart(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSort(w) {
 		return
@@ -289,93 +270,49 @@ func (s *Server) handleSortPickStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.sort.mu.Lock()
-	s.sort.generation++
-	s.sort.sessionID = session.ID
-	s.sort.sessionExpires = session.ExpireTime
-	s.sort.pickerURI = photos.AutocloseURI(session.PickerURI)
-	s.sort.fetching = false
-	s.sort.done = false
-	s.sort.items = nil
-	s.sort.pickName = ""
-	s.sort.pickStale = ""
-	s.sort.pickVersion++
+	uri := s.sort.Begin(session, pickerpick.StartOptions{Clear: true, ClearStale: true})
+	s.sort.Version++
 	s.sort.pickMode = sortMode(req.Mode)
 	s.sort.plan = nil
 	s.sort.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "pickerUri": photos.AutocloseURI(session.PickerURI)})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "pickerUri": uri})
 }
 
-// handleSortPickStatus polls the sort pick; once the pick is set it
-// fetches the picked items and runs the Picker sort over the files
-// unsorted at that moment. A session change mid-fetch is dropped —
-// the fresh session's poll picks it up (the labelling poll's rule).
+// handleSortPickStatus polls the sort pick through the shared
+// lifecycle; once the pick lands it runs the Picker sort (or the
+// combined plan) over the files unsorted at that moment.
 func (s *Server) handleSortPickStatus(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSort(w) {
 		return
 	}
-	s.sort.mu.Lock()
-	if s.sort.done {
-		s.sort.mu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "done": true, "phase": "done"})
-		return
-	}
-	if s.sort.fetching {
-		s.sort.mu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "done": false, "phase": "fetching"})
-		return
-	}
-	sessionID := s.sort.sessionID
-	s.sort.mu.Unlock()
-	if sessionID == "" {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "done": false, "phase": "waiting"})
-		return
-	}
-	info, err := s.photos.GetSessionInfo(sessionID)
-	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": fmt.Sprintf("could not check the pick: %v", err)})
-		return
-	}
-	if !info.MediaItemsSet {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "done": false, "phase": "waiting"})
-		return
-	}
-	s.sort.mu.Lock()
-	if s.sort.done {
-		s.sort.mu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "done": true, "phase": "done"})
-		return
-	}
-	s.sort.fetching = true
-	s.sort.mu.Unlock()
-
-	items, err := s.photos.GetAllMediaItemsForSessionID(sessionID)
-	root := s.currentRoot()
+	var root string
 	var unsorted []string
-	if err == nil {
-		unsorted, err = unsortedNames(root)
-	}
-
-	s.sort.mu.Lock()
-	if s.sort.sessionID != sessionID {
-		s.sort.mu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "done": false, "phase": "waiting"})
-		return
-	}
-	s.sort.fetching = false
+	res, err := pickerpick.Poll(s.photos, &s.sort.Pick, pickerpick.Hooks{
+		Lock: s.sort.mu.Lock, Unlock: s.sort.mu.Unlock, UpdateExpiry: true,
+		BeforeApply: func([]*photos.MediaItem) error {
+			root = s.currentRoot()
+			var err error
+			unsorted, err = unsortedNames(root)
+			return err
+		},
+		OnApplied: func([]*photos.MediaItem) {
+			s.sort.Name = ""
+			s.sort.Stale = ""
+			s.finishPickLocked(root, unsorted)
+		},
+	})
 	if err != nil {
-		s.sort.mu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": fmt.Sprintf("could not fetch the pick: %v", err)})
+		what := "could not fetch the pick"
+		if errors.Is(err, pickerpick.ErrCheck) {
+			what = "could not check the pick"
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": fmt.Sprintf("%s: %v", what, pickerpick.Cause(err))})
 		return
 	}
-	s.sort.items = items
-	s.sort.sessionExpires = info.ExpireTime
-	s.sort.pickName = ""
-	s.sort.pickStale = ""
-	s.sort.pickVersion++
-	s.finishPickLocked(root, unsorted)
-	s.sort.mu.Unlock()
-	s.refreshNamingFolders()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "done": true, "phase": "done"})
+	if res.Landed {
+		s.refreshNamingFolders()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "done": res.Done, "phase": res.Phase})
 }
 
 // --- Saved sort picks ---
@@ -425,12 +362,12 @@ func (s *Server) handleSortWithCurrentPick(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.sort.mu.Lock()
-	if len(s.sort.items) == 0 {
+	if len(s.sort.Items) == 0 {
 		s.sort.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "no pick yet — Sort with Picker or load a saved pick first"})
 		return
 	}
-	if s.sort.fetching {
+	if s.sort.Fetching {
 		s.sort.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "a pick is loading — wait for it to finish"})
 		return
@@ -522,10 +459,9 @@ func (s *Server) handleSortPickSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.sort.mu.Lock()
-	items := s.sort.items
-	sessionID := s.sort.sessionID
-	sessionExpires := s.sort.sessionExpires
+	pick := s.sort.Pick
 	s.sort.mu.Unlock()
+	items := pick.Items
 	if len(items) == 0 {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "nothing picked to save yet"})
 		return
@@ -538,15 +474,7 @@ func (s *Server) handleSortPickSave(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = savedselections.DefaultName("pictures", len(items))
 	}
-	saved := savedselections.Selection{
-		ID:             savedselections.NewID(),
-		Name:           name,
-		Kind:           savedselections.KindRandom,
-		SavedAt:        time.Now(),
-		SessionID:      sessionID,
-		SessionExpires: sessionExpires,
-		Items:          items,
-	}
+	saved := pick.Selection(name, savedselections.KindRandom, time.Now())
 	saved, duplicate, err := s.label.savedStore.Save(saved, req.Decision)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
@@ -588,22 +516,22 @@ func (s *Server) handleSortPickLoad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.sort.mu.Lock()
-	if s.sort.fetching || (s.sort.sessionID != "" && !s.sort.done) {
+	if s.sort.Fetching || s.sort.InProgress() {
 		s.sort.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "a pick is already in progress — wait for it to finish"})
 		return
 	}
-	s.sort.generation++
-	generation := s.sort.generation
-	s.sort.fetching = true
+	s.sort.Generation++
+	generation := s.sort.Generation
+	s.sort.Fetching = true
 	s.sort.mu.Unlock()
 
 	saved, found := s.label.savedStore.Get(req.SavedID)
 
 	fail := func(msg string) {
 		s.sort.mu.Lock()
-		if s.sort.generation == generation {
-			s.sort.fetching = false
+		if s.sort.Generation == generation {
+			s.sort.Fetching = false
 		}
 		s.sort.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": msg})
@@ -617,30 +545,13 @@ func (s *Server) handleSortPickLoad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	items := saved.Items
-	stale := ""
-	refreshed := false
-	if !saved.SessionExpires.IsZero() && time.Now().After(saved.SessionExpires) {
-		stale = "expired"
-	} else if saved.SessionID != "" {
-		fresh, fetchErr := s.photos.GetAllMediaItemsForSessionID(saved.SessionID)
-		if fetchErr != nil {
-			stale = "unreachable"
-		} else {
-			items = savedselections.RefreshItems(saved.Items, fresh)
-			refreshed = true
-		}
-	}
-	if len(items) == 0 {
-		fail("this saved selection can no longer be used — pick the photos again")
-		return
-	}
-	if refreshed {
-		// Refresh the stored copy with the fresh items, unless the
-		// selection was deleted while the load was in flight.
-		if writeErr := s.label.savedStore.UpdateItems(req.SavedID, items); writeErr != nil && !errors.Is(writeErr, savedselections.ErrNotFound) {
+	items, stale, resolveErr := pickerpick.ResolveSaved(s.label.savedStore, saved,
+		s.photos.GetAllMediaItemsForSessionID, false, func(writeErr error) {
 			log.Printf("saved selections: cannot refresh %s: %v", s.label.savedStore.Path(), writeErr)
-		}
+		})
+	if resolveErr != nil {
+		fail(resolveErr.Error())
+		return
 	}
 	unsorted, err := unsortedNames(root)
 	if err != nil {
@@ -648,19 +559,12 @@ func (s *Server) handleSortPickLoad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.sort.mu.Lock()
-	if s.sort.generation != generation || s.currentRoot() != root {
+	if s.sort.Generation != generation || s.currentRoot() != root {
 		s.sort.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "the folder changed while the pick was loading — load it again"})
 		return
 	}
-	s.sort.fetching = false
-	s.sort.items = items
-	s.sort.sessionID = saved.SessionID
-	s.sort.sessionExpires = saved.SessionExpires
-	s.sort.pickerURI = ""
-	s.sort.pickName = saved.Name
-	s.sort.pickStale = stale
-	s.sort.pickVersion++
+	s.sort.ApplySaved(saved, items, stale, false)
 	s.sort.pickMode = sortMode(req.Mode)
 	s.finishPickLocked(root, unsorted)
 	s.sort.mu.Unlock()
@@ -675,16 +579,7 @@ func (s *Server) handleSortPickClear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.sort.mu.Lock()
-	s.sort.generation++
-	s.sort.sessionID = ""
-	s.sort.sessionExpires = time.Time{}
-	s.sort.pickerURI = ""
-	s.sort.fetching = false
-	s.sort.done = false
-	s.sort.items = nil
-	s.sort.pickName = ""
-	s.sort.pickStale = ""
-	s.sort.pickVersion++
+	s.sort.Clear()
 	s.sort.pickMode = ""
 	s.sort.plan = nil
 	s.sort.mu.Unlock()
@@ -779,16 +674,16 @@ func (s *Server) setRoot(root string) error {
 	}
 	if s.sort != nil {
 		s.sort.mu.Lock()
-		s.sort.generation++
-		s.sort.sessionID = ""
-		s.sort.sessionExpires = time.Time{}
-		s.sort.pickerURI = ""
-		s.sort.fetching = false
-		s.sort.done = false
-		s.sort.items = nil
-		s.sort.pickName = ""
-		s.sort.pickStale = ""
-		s.sort.pickVersion++
+		s.sort.Generation++
+		s.sort.SessionID = ""
+		s.sort.SessionExpires = time.Time{}
+		s.sort.PickerURI = ""
+		s.sort.Fetching = false
+		s.sort.Done = false
+		s.sort.Items = nil
+		s.sort.Name = ""
+		s.sort.Stale = ""
+		s.sort.Version++
 		s.sort.pickMode = ""
 		s.sort.plan = nil
 		s.sort.last = nil

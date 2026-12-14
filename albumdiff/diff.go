@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/jastribl/photosync/photos"
+	"github.com/jastribl/photosync/pickerpick"
 )
 
 // diffKey identifies a photo for matching between two Picker sessions:
@@ -49,22 +50,9 @@ func Diff(album, selected []*photos.MediaItem) (missing, present []*photos.Media
 }
 
 // MergeItems appends new items to existing, skipping any whose diff
-// key is already present — so picking the same photo in two sessions
-// does not list it twice. Order is kept: the existing items first,
-// then the new ones in the order they were picked.
+// key is already present — the shared pick merge, existing-first.
 func MergeItems(existing, newItems []*photos.MediaItem) []*photos.MediaItem {
-	seen := map[string]bool{}
-	for _, item := range existing {
-		seen[diffKey(item)] = true
-	}
-	out := append([]*photos.MediaItem{}, existing...)
-	for _, item := range newItems {
-		if key := diffKey(item); !seen[key] {
-			seen[key] = true
-			out = append(out, item)
-		}
-	}
-	return out
+	return pickerpick.MergeItems(existing, newItems, false)
 }
 
 // takenDate is the date part (YYYY-MM-DD) of a photo's creation time,

@@ -12,7 +12,10 @@ The old single-step CLIs/standalone tools were removed Dec 13, 2026
 tool rows below are kept as behavior history for the steps that
 absorbed them. Packages: `webui` (shell/sort/name/label/quotas),
 `albumdiff` (step 3), `managealbums`, `webassets` (shared CSS/JS/rail),
-`albumcache`, `savedselections`, `quotas`, `preferences`, `sorting`,
+`albumcache`, `savedselections`, `pickerpick` (the one Picker-session
+lifecycle — start/poll/fetch/append/save/load — shared by sort, label,
+and album diff, Dec 13, 2026 consolidation; shared JS in
+`webassets/picker.js`), `quotas`, `preferences`, `sorting`,
 `labelling`, `matching`, `suggest`, `metadata`, `files`, `config`.
 
 ## Build / check

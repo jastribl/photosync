@@ -73,6 +73,7 @@ import (
 	"github.com/jastribl/photosync/albumcache"
 	"github.com/jastribl/photosync/labelling"
 	"github.com/jastribl/photosync/photos"
+	"github.com/jastribl/photosync/pickerpick"
 	"github.com/jastribl/photosync/savedselections"
 	"github.com/jastribl/photosync/webassets"
 )
@@ -81,13 +82,10 @@ import (
 // *photos.Client satisfies it; tests pass a stub.
 type PhotosClient interface {
 	labelling.EnrichmentAdder
+	pickerpick.Client
 	GetAllAlbums() ([]*photos.Album, error)
-	NewPickerSession() (*photos.PickerSession, error)
-	GetSessionInfo(sessionID string) (*photos.PickerSession, error)
-	GetAllMediaItemsForSessionID(sessionID string) ([]*photos.MediaItem, error)
 	// DoWithAuth fetches a picked item's base URL with the user's
-	// token, for the thumbnail proxy (hover previews and the
-	// visualization grid) — a plain <img> cannot send the
+	// token, for the thumbnail proxy (hover previews) — a plain <img> cannot send the
 	// Authorization header a base URL needs.
 	DoWithAuth(req *http.Request) (*http.Response, error)
 }
@@ -100,26 +98,12 @@ type PhotosClient interface {
 type labelAlbumState struct {
 	id    string
 	title string
-	// The pick: the album's photos, from a Picker session (or a saved
-	// selection). sessionID is the latest session the pick came from;
-	// items is the accumulated set across batches.
-	sessionID      string
-	pickerURI      string
-	sessionExpires time.Time
-	items          []*photos.MediaItem
-	fetching       bool
-	done           bool
-	appendMode     bool
-	stale          string // "", "expired", or "unreachable"
-	// loading is a saved-pick load in flight into this album. Loads
-	// into different albums run in parallel (the dialog closes at
-	// once and the card shows a spinner); a second load into the
-	// same album, or a pick start, is refused until it lands.
-	loading bool
-	// pickVersion bumps whenever the picked set changes, so the
-	// page refetches the plan exactly then (a reload with the same
-	// photo count still counts).
-	pickVersion int
+	// Pick is the album's photos, from a Picker session (or a saved
+	// selection), accumulated across batches — the shared lifecycle.
+	// Loading (in Pick) is a saved-pick load in flight into this
+	// album: loads into different albums run in parallel; a second
+	// load into the same album, or a pick start, is refused.
+	pickerpick.Pick
 }
 
 // labelRunResult is one label in a run, in plan order. FolderID
@@ -270,7 +254,7 @@ func (s *Server) syncLabelAlbumsLocked() {
 	}
 	for _, entry := range s.label.store.DrainRemoved() {
 		prev, ok := s.label.byID[entry.ID]
-		if ok && (len(prev.items) > 0 || (prev.sessionID != "" && !prev.done)) {
+		if ok && (len(prev.Items) > 0 || prev.InProgress()) {
 			note := fmt.Sprintf("%q is no longer in your album list, so it was removed from this page.", entry.Title)
 			if !strings.Contains(s.label.albumsNotice, note) {
 				if s.label.albumsNotice != "" {
@@ -395,7 +379,7 @@ func (s *Server) labelPlanLocked(album *labelAlbumState, edits map[string]string
 func (s *Server) labelPlanDataLocked(album *labelAlbumState, edits map[string]string, unchecked map[string]bool) (preview []labelPlanItem, placements []labelling.LabelPlacement, placementItems [][]*photos.MediaItem, placementFolderIDs []string, folders []*folderState, infos []*labelling.FolderInfo) {
 	var dirs []string
 	folders, dirs = s.labelFoldersSnapshot()
-	infos = labelling.FolderInfosForDirs(dirs, album.items)
+	infos = labelling.FolderInfosForDirs(dirs, album.Items)
 	plan := labelling.BuildLabelPlan(infos, s.labelRootSlash())
 	byText := map[string]labelling.LabelPlacement{}
 	for _, p := range plan {
@@ -448,117 +432,33 @@ func (s *Server) labelPlanDataLocked(album *labelAlbumState, edits map[string]st
 	return preview, placements, placementItems, placementFolderIDs, folders, infos
 }
 
-// mergeLabelItems merges a fresh pick batch into an accumulated pick
-// (the same key as albumdiff's MergeItems): an item already picked
-// is counted once, and a fresh copy of it wins — its base URL is the
-// live one.
-func mergeLabelItems(existing, fresh []*photos.MediaItem) []*photos.MediaItem {
-	type key struct {
-		filename string
-		taken    string
-	}
-	seen := map[key]bool{}
-	out := make([]*photos.MediaItem, 0, len(existing)+len(fresh))
-	for _, item := range fresh {
-		k := key{strings.ToLower(item.Filename), item.MediaMetadata.CreationTime}
-		if seen[k] {
-			continue
-		}
-		seen[k] = true
-		out = append(out, item)
-	}
-	for _, item := range existing {
-		k := key{strings.ToLower(item.Filename), item.MediaMetadata.CreationTime}
-		if seen[k] {
-			continue
-		}
-		seen[k] = true
-		out = append(out, item)
-	}
-	return out
-}
-
 // labelPickStartLocked opens a Picker session for one album. With
 // appendMode, the new pick adds to the album's existing items (an
 // album over the 2,000-item per-session cap is built in batches);
-// otherwise it replaces them. The picker link gets /autoclose so the
-// tab closes after picking.
+// otherwise it replaces them.
 func (s *Server) labelPickStartLocked(album *labelAlbumState, appendMode bool) (string, error) {
-	if album.loading {
+	if album.Loading {
 		return "", errors.New("a saved pick is loading into this album — wait for it to finish")
 	}
 	session, err := s.photos.NewPickerSession()
 	if err != nil {
 		return "", err
 	}
-	album.sessionID = session.ID
-	album.pickerURI = photos.AutocloseURI(session.PickerURI)
-	album.sessionExpires = session.ExpireTime
-	album.fetching = false
-	album.done = false
-	album.appendMode = appendMode
-	album.stale = ""
-	if !appendMode {
-		album.items = nil
-	}
-	return photos.AutocloseURI(session.PickerURI), nil
+	return album.Begin(session, pickerpick.StartOptions{
+		Append: appendMode, Clear: !appendMode, ClearStale: true,
+	}), nil
 }
 
-// labelPollStep mirrors albumdiff's pollStep for one album's pick:
-// it reports the phase the page shows, and fetches the picked items
-// once the session is set. A session change mid-fetch is dropped —
-// the fresh session's poll picks it up.
+// labelPollStep polls one album's pick through the shared
+// lifecycle, merging add-more batches fresh-first.
 func (s *Server) labelPollStep(album *labelAlbumState) (done bool, count int, phase string, err error) {
-	s.label.mu.Lock()
-	if album.done {
-		defer s.label.mu.Unlock()
-		return true, len(album.items), "done", nil
-	}
-	if album.fetching {
-		defer s.label.mu.Unlock()
-		return false, 0, "fetching", nil
-	}
-	if album.sessionID == "" {
-		defer s.label.mu.Unlock()
-		return false, 0, "waiting", nil
-	}
-	sessionID := album.sessionID
-	appendMode := album.appendMode
-	s.label.mu.Unlock()
-
-	info, err := s.photos.GetSessionInfo(sessionID)
-	if err != nil {
-		return false, 0, "", err
-	}
-	if !info.MediaItemsSet {
-		return false, 0, "waiting", nil
-	}
-	s.label.mu.Lock()
-	if album.done {
-		defer s.label.mu.Unlock()
-		return true, len(album.items), "done", nil
-	}
-	album.fetching = true
-	s.label.mu.Unlock()
-
-	items, err := s.photos.GetAllMediaItemsForSessionID(sessionID)
-	s.label.mu.Lock()
-	defer s.label.mu.Unlock()
-	if album.sessionID != sessionID {
-		return false, 0, "waiting", nil
-	}
-	album.fetching = false
-	if err != nil {
-		return false, 0, "", err
-	}
-	if appendMode {
-		album.items = mergeLabelItems(album.items, items)
-	} else {
-		album.items = items
-	}
-	album.done = true
-	album.pickVersion++
-	return true, len(album.items), "done", nil
+	res, err := pickerpick.Poll(s.photos, &album.Pick, pickerpick.Hooks{
+		Lock: s.label.mu.Lock, Unlock: s.label.mu.Unlock,
+		Merge: func(existing, fresh []*photos.MediaItem) []*photos.MediaItem {
+			return pickerpick.MergeItems(existing, fresh, true)
+		},
+	})
+	return res.Done, res.Count, res.Phase, err
 }
 
 // labelPickSaveLocked saves one album's pick under a name in the
@@ -567,25 +467,17 @@ func (s *Server) labelPollStep(album *labelAlbumState) (done bool, count int, ph
 // "<album title> - yyyy/mm/dd" with today's date, the same default
 // the page pre-fills.
 func (s *Server) labelPickSaveLocked(album *labelAlbumState, name, decision string) (*savedselections.Selection, *savedselections.Selection, error) {
-	if album.loading {
+	if album.Loading {
 		return nil, nil, errors.New("a saved pick is loading into this album — wait for it to finish")
 	}
-	if len(album.items) == 0 {
+	if len(album.Items) == 0 {
 		return nil, nil, errors.New("nothing picked to save yet")
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name = fmt.Sprintf("%s - %s", album.title, s.label.now().Format("2006/01/02"))
 	}
-	saved := savedselections.Selection{
-		ID:             savedselections.NewID(),
-		Name:           name,
-		Kind:           savedselections.KindAlbum,
-		SavedAt:        time.Now(),
-		SessionID:      album.sessionID,
-		SessionExpires: album.sessionExpires,
-		Items:          album.items,
-	}
+	saved := album.Selection(name, savedselections.KindAlbum, time.Now())
 	// Same name + kind already saved: ask first (the page prompts
 	// overwrite / add new / cancel) — never auto-overwrite.
 	saved, duplicate, err := s.label.savedStore.Save(saved, decision)
@@ -620,7 +512,7 @@ func (s *Server) labelPickLoad(albumID, savedID string) (stale string, count int
 		s.label.mu.Unlock()
 		return "", 0, err
 	}
-	if album.loading {
+	if album.Loading {
 		s.label.mu.Unlock()
 		return "", 0, errors.New("a saved pick is already loading into this album")
 	}
@@ -633,47 +525,22 @@ func (s *Server) labelPickLoad(albumID, savedID string) (stale string, count int
 		s.label.mu.Unlock()
 		return "", 0, errors.New("that saved selection is a random selection, not an album pick")
 	}
-	album.loading = true
+	album.Loading = true
 	s.label.mu.Unlock()
 
-	items := saved.Items
-	refreshed := false
-	if !saved.SessionExpires.IsZero() && time.Now().After(saved.SessionExpires) {
-		stale = "expired"
-	} else if saved.SessionID != "" {
-		fresh, fetchErr := s.photos.GetAllMediaItemsForSessionID(saved.SessionID)
-		if fetchErr != nil {
-			stale = "unreachable"
-		} else {
-			items = savedselections.RefreshItems(saved.Items, fresh)
-			refreshed = true
-		}
-	}
+	items, stale, resolveErr := pickerpick.ResolveSaved(s.label.savedStore, saved,
+		s.photos.GetAllMediaItemsForSessionID, false, func(writeErr error) {
+			log.Printf("saved selections: cannot refresh %s: %v", s.label.savedStore.Path(), writeErr)
+		})
 
 	s.label.mu.Lock()
 	defer s.label.mu.Unlock()
-	album.loading = false
-	if len(items) == 0 {
-		return "", 0, errors.New("this saved selection can no longer be used — pick the photos again")
-	}
-	if refreshed {
-		// Refresh the stored copy with the fresh items, so the next
-		// load starts from the live list — unless the selection was
-		// deleted while the load was in flight, in which case the
-		// deletion stands and nothing is written back.
-		if writeErr := s.label.savedStore.UpdateItems(savedID, items); writeErr != nil && !errors.Is(writeErr, savedselections.ErrNotFound) {
-			log.Printf("saved selections: cannot refresh %s: %v", s.label.savedStore.Path(), writeErr)
-		}
+	album.Loading = false
+	if resolveErr != nil {
+		return "", 0, resolveErr
 	}
 	if s.label.byID[albumID] == album {
-		album.items = items
-		album.sessionID = saved.SessionID
-		album.sessionExpires = saved.SessionExpires
-		album.done = true
-		album.fetching = false
-		album.appendMode = true
-		album.stale = stale
-		album.pickVersion++
+		album.ApplySaved(saved, items, stale, true)
 	}
 	return stale, len(items), nil
 }
@@ -709,7 +576,7 @@ func (s *Server) startLabelRun(albumID string, edits map[string]string, unchecke
 		s.label.mu.Unlock()
 		return err
 	}
-	if !album.done || len(album.items) == 0 {
+	if !album.Done || len(album.Items) == 0 {
 		s.label.mu.Unlock()
 		return errors.New("pick the album's photos first")
 	}
@@ -916,23 +783,16 @@ func (s *Server) labelStateViewLocked() labelStateView {
 			ID:          album.id,
 			Title:       album.title,
 			ProductURL:  productURLByID[album.id],
-			PickedCount: len(album.items),
-			PickStale:   album.stale,
-			Loading:     album.loading,
-			PickVersion: album.pickVersion,
+			PickedCount: len(album.Items),
+			PickStale:   album.Stale,
+			Loading:     album.Loading,
+			PickVersion: album.Version,
 		}
-		switch {
-		case album.done:
-			av.PickPhase = "done"
-		case album.fetching:
-			av.PickPhase = "fetching"
-		case album.sessionID != "":
-			av.PickPhase = "waiting"
-			av.PickerURI = album.pickerURI
+		av.PickPhase = album.Phase()
+		if av.PickPhase == "waiting" {
+			av.PickerURI = album.PickerURI
 		}
-		if !album.sessionExpires.IsZero() && time.Now().After(album.sessionExpires) {
-			av.SessionExpired = true
-		}
+		av.SessionExpired = album.Expired(time.Now())
 		view.Albums = append(view.Albums, av)
 	}
 	// The hidden section, collapsed at the bottom: hidden albums in
@@ -1017,22 +877,15 @@ func (s *Server) handleLabelPickClear(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	if album.loading {
+	if album.Loading {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "a saved pick is loading into this album — wait for it to finish, then clear"})
 		return
 	}
-	if album.sessionID != "" && !album.done {
+	if album.InProgress() {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "a pick is in progress for this album — finish or abandon it in the Picker, then clear"})
 		return
 	}
-	album.sessionID = ""
-	album.pickerURI = ""
-	album.sessionExpires = time.Time{}
-	album.items = nil
-	album.done = false
-	album.appendMode = false
-	album.stale = ""
-	album.pickVersion++
+	album.Clear()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -1124,7 +977,7 @@ func (s *Server) handleLabelPickStatus(w http.ResponseWriter, r *http.Request) {
 	s.label.mu.Unlock()
 	done, count, phase, err := s.labelPollStep(album)
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": fmt.Sprintf("could not fetch the pick: %v", err)})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": fmt.Sprintf("could not fetch the pick: %v", pickerpick.Cause(err))})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "done": done, "count": count, "phase": phase})
@@ -1283,7 +1136,7 @@ func (s *Server) handleLabelPlan(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	if !album.done || len(album.items) == 0 {
+	if !album.Done || len(album.Items) == 0 {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "picked": false, "items": []labelPlanItem{}})
 		return
 	}
