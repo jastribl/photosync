@@ -17,6 +17,7 @@ import (
 
 	"github.com/jastribl/photosync/suggest"
 	"github.com/jastribl/photosync/testutil"
+	"github.com/jastribl/photosync/webassets"
 )
 
 // countingClient wraps a PlacesClient and counts SearchNearby calls, so
@@ -76,6 +77,7 @@ func newTestServer(t *testing.T, root string, places suggest.PlacesClient) *Serv
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
+	s.prefsPath = filepath.Join(t.TempDir(), "preferences.json")
 	t.Cleanup(func() { s.Cleanup() })
 	return s
 }
@@ -107,6 +109,28 @@ func postJSON(t *testing.T, s *Server, path, payload string) (int, map[string]an
 		t.Fatalf("POST %s: decode: %v", path, err)
 	}
 	return resp.StatusCode, body
+}
+
+// confirmPicks posts a confirm carrying browser picks for folder id:
+// picks maps cluster index to mode/name/place, keyed by the cluster
+// keys from a fresh folder detail, as the page sends them.
+func confirmPicks(t *testing.T, s *Server, id, name string, picks map[int]map[string]string) (int, map[string]any) {
+	t.Helper()
+	_, detail := getJSON(t, s, "/api/folders/"+id)
+	clusters := detail["clusters"].([]any)
+	sent := []map[string]string{}
+	for i, pick := range picks {
+		entry := map[string]string{"clusterKey": clusters[i].(map[string]any)["key"].(string)}
+		for k, v := range pick {
+			entry[k] = v
+		}
+		sent = append(sent, entry)
+	}
+	payload, err := json.Marshal(map[string]any{"name": name, "picks": sent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return postJSON(t, s, "/api/folders/"+id+"/confirm", string(payload))
 }
 
 func TestStateListsDateFoldersOnly(t *testing.T) {
@@ -257,18 +281,25 @@ func TestRefreshReloadsMovedPhotos(t *testing.T) {
 	}
 }
 
-func TestRefreshKeepsPicksWhenNothingMoved(t *testing.T) {
+func TestRefreshKeepsClusterKeysWhenNothingMoved(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
 	status, body := getJSON(t, s, "/api/folders/2026-11-27")
 	if status != http.StatusOK {
 		t.Fatalf("folder status = %d: %v", status, body)
 	}
-	if status, body := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"place","placeIndex":0}`); status != http.StatusOK {
-		t.Fatalf("pick status = %d: %v", status, body)
+	if body["root"] != root {
+		t.Errorf("root = %v, want %v (browser keys stored picks by it)", body["root"], root)
 	}
-	// Refresh with nothing moved must not drop the pick: the folder's
-	// file listing is unchanged, so its cached clusters stay.
+	if body["contentSig"] == nil || body["contentSig"] == "" {
+		t.Errorf("contentSig missing (browser keys stored picks by it): %v", body)
+	}
+	key := body["clusters"].([]any)[0].(map[string]any)["key"]
+	if key == nil || key == "" {
+		t.Fatalf("cluster key missing: %v", body["clusters"])
+	}
+	// Refresh with nothing moved keeps the cached clusters, so the
+	// cluster key a stored browser pick is keyed by still matches.
 	if status, _ := postJSON(t, s, "/api/refresh", ""); status != http.StatusOK {
 		t.Fatalf("refresh status = %d", status)
 	}
@@ -276,12 +307,13 @@ func TestRefreshKeepsPicksWhenNothingMoved(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("folder status = %d: %v", status, body)
 	}
-	picks, ok := body["picks"].([]any)
-	if !ok || len(picks) == 0 {
-		t.Fatalf("picks = %v, want at least 1", body["picks"])
+	if got := body["clusters"].([]any)[0].(map[string]any)["key"]; got != key {
+		t.Errorf("cluster key after refresh = %v, want %v", got, key)
 	}
-	if mode := picks[0].(map[string]any)["mode"]; mode != "place" {
-		t.Errorf("pick mode after refresh = %v, want place", mode)
+	// The server stores no picks: a bare folder's starting picks are
+	// all unpicked, whatever was confirmed in a previous session.
+	if mode := body["picks"].([]any)[0].(map[string]any)["mode"]; mode != "none" {
+		t.Errorf("starting pick mode = %v, want none", mode)
 	}
 }
 
@@ -324,22 +356,13 @@ func TestFolderLoadIsLazyAndOnce(t *testing.T) {
 	}
 }
 
-func TestPickPlaceAndConfirmRenames(t *testing.T) {
+func TestConfirmWithPlacePicksRenames(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
-
-	status, _ := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"place","placeIndex":0}`)
-	if status != http.StatusOK {
-		t.Fatalf("pick status = %d", status)
-	}
-	status, body := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":1,"mode":"place","placeIndex":1}`)
-	if status != http.StatusOK {
-		t.Fatalf("pick status = %d", status)
-	}
-	if got := body["proposedName"]; got != "2026-11-27 - Stub Restaurant, Stub Cafe" {
-		t.Fatalf("proposedName = %q, want the two picks in cluster order", got)
-	}
-	status, body = postJSON(t, s, "/api/folders/2026-11-27/confirm", `{}`)
+	status, body := confirmPicks(t, s, "2026-11-27", "", map[int]map[string]string{
+		0: {"mode": "place", "name": "Stub Restaurant", "place": "Stub Restaurant"},
+		1: {"mode": "place", "name": "Stub Cafe", "place": "Stub Cafe"},
+	})
 	if status != http.StatusOK {
 		t.Fatalf("confirm status = %d: %v", status, body)
 	}
@@ -359,37 +382,33 @@ func TestPickPlaceAndConfirmRenames(t *testing.T) {
 	}
 }
 
-func TestPickCustomRejectsBareYesNo(t *testing.T) {
+func TestConfirmCustomPickRejectsBareYesNo(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
 	for _, bad := range []string{"y", "yes", "n", "no", "Y"} {
-		status, body := postJSON(t, s, "/api/folders/2026-11-27/pick", fmt.Sprintf(`{"cluster":0,"mode":"custom","name":%q}`, bad))
+		status, body := confirmPicks(t, s, "2026-11-27", "", map[int]map[string]string{
+			0: {"mode": "custom", "name": bad},
+		})
 		if status != http.StatusBadRequest {
 			t.Errorf("custom name %q: status = %d, want 400: %v", bad, status, body)
 		}
 	}
-	status, body := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"custom","name":"My Cafe"}`)
-	if status != http.StatusOK {
-		t.Fatalf("custom pick status = %d: %v", status, body)
-	}
-	if got := body["proposedName"]; got != "2026-11-27 - My Cafe" {
-		t.Errorf("proposedName = %q, want the custom name", got)
+	status, body := confirmPicks(t, s, "2026-11-27", "", map[int]map[string]string{
+		0: {"mode": "custom", "name": "My Cafe"},
+	})
+	if status != http.StatusOK || body["newName"] != "2026-11-27 - My Cafe" {
+		t.Fatalf("custom confirm = %d %v, want rename to the custom name", status, body)
 	}
 }
 
-func TestPickSkipAndSkipFolder(t *testing.T) {
+func TestConfirmSkipPickAndSkipFolder(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
-	status, body := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"skip"}`)
-	if status != http.StatusOK {
-		t.Fatalf("skip pick status = %d", status)
-	}
-	if got := body["proposedName"]; got != "" {
-		t.Errorf("proposedName = %q after skipping the only picked cluster, want empty", got)
-	}
-	status, body = postJSON(t, s, "/api/folders/2026-11-27/confirm", `{}`)
+	status, body := confirmPicks(t, s, "2026-11-27", "", map[int]map[string]string{
+		0: {"mode": "skip"},
+	})
 	if status != http.StatusBadRequest {
-		t.Errorf("confirm with no picks: status = %d, want 400", status)
+		t.Errorf("confirm with only skipped picks: status = %d, want 400: %v", status, body)
 	}
 	status, _ = postJSON(t, s, "/api/folders/2026-11-27/skip", `{}`)
 	if status != http.StatusOK {
@@ -404,10 +423,6 @@ func TestPickSkipAndSkipFolder(t *testing.T) {
 func TestConfirmEditedName(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
-	// Pick something first; the edited name below replaces it.
-	if status, _ := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"place","placeIndex":0}`); status != http.StatusOK {
-		t.Fatalf("pick status = %d", status)
-	}
 	status, body := postJSON(t, s, "/api/folders/2026-11-27/confirm", `{"name":"2026-11-27 - My Edited Place"}`)
 	if status != http.StatusOK {
 		t.Fatalf("confirm status = %d: %v", status, body)
@@ -423,9 +438,6 @@ func TestConfirmEditedName(t *testing.T) {
 func TestConfirmEditedNameValidatesDateAndCaps(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
-	if status, _ := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"place","placeIndex":0}`); status != http.StatusOK {
-		t.Fatalf("pick status = %d", status)
-	}
 	// Wrong date prefix.
 	status, _ := postJSON(t, s, "/api/folders/2026-11-27/confirm", `{"name":"2026-12-25 - Christmas"}`)
 	if status != http.StatusBadRequest {
@@ -457,9 +469,6 @@ func TestConfirmEditedNameValidatesDateAndCaps(t *testing.T) {
 func TestConfirmEditedNameReplacesSlash(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
-	if status, _ := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"place","placeIndex":0}`); status != http.StatusOK {
-		t.Fatalf("pick status = %d", status)
-	}
 	// A slash cannot appear in a folder name at all — on macOS it
 	// is the path separator, so the rename used to fail as if the
 	// name were a subdirectory that does not exist. It is now
@@ -592,6 +601,15 @@ func TestNoGPSFolder(t *testing.T) {
 	}
 	if places.calls != 0 {
 		t.Errorf("calls = %d, want 0 — no Places lookup for a folder with no GPS", places.calls)
+	}
+	// Gating requires every date folder named before labelling, so
+	// a no-GPS folder must still be nameable by hand.
+	status, out := postJSON(t, s, "/api/folders/2026-11-29/confirm", `{"name":"2026-11-29 - Manual Name","picks":[]}`)
+	if status != http.StatusOK || out["renamed"] != true {
+		t.Errorf("manual confirm of no-GPS folder = %d %v, want renamed", status, out)
+	}
+	if _, err := os.Stat(filepath.Join(root, "2026-11-29 - Manual Name")); err != nil {
+		t.Errorf("renamed folder missing: %v", err)
 	}
 }
 
@@ -878,47 +896,38 @@ func (c *emptyMiddleClient) SearchNearby(ctx context.Context, lat, lng, radiusM 
 	return suggest.NewStubClient().SearchNearby(ctx, lat, lng, radiusM, maxResults)
 }
 
-func TestPickEditedKeepsCandidateAndTrimsName(t *testing.T) {
+func TestConfirmEditedPickRenames(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
-	status, _ := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"place","placeIndex":0}`)
-	if status != http.StatusOK {
-		t.Fatalf("pick status = %d", status)
-	}
 	// Edit the picked candidate in place: "Stub Restaurant" -> "Stub".
-	status, body := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"edited","place":"Stub Restaurant","name":"Stub"}`)
-	if status != http.StatusOK {
-		t.Fatalf("edited pick status = %d: %v", status, body)
-	}
-	if got := body["proposedName"]; got != "2026-11-27 - Stub" {
-		t.Fatalf("proposedName = %q, want the edited name", got)
-	}
-	picks := body["picks"].([]any)
-	pick := picks[0].(map[string]any)
-	if pick["mode"] != "edited" || pick["name"] != "Stub" || pick["place"] != "Stub Restaurant" {
-		t.Errorf("pick = %v, want mode edited, name Stub, place Stub Restaurant", pick)
-	}
 	// The edited name lands in the actual rename.
-	status, body = postJSON(t, s, "/api/folders/2026-11-27/confirm", `{}`)
+	status, body := confirmPicks(t, s, "2026-11-27", "", map[int]map[string]string{
+		0: {"mode": "edited", "place": "Stub Restaurant", "name": "Stub"},
+	})
 	if status != http.StatusOK || body["newName"] != "2026-11-27 - Stub" {
 		t.Fatalf("confirm = %d %v, want rename to the edited name", status, body)
 	}
 }
 
-func TestPickEditedRejectsBadInput(t *testing.T) {
+func TestConfirmEditedPickRejectsBadInput(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
-	if status, _ := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"place","placeIndex":0}`); status != http.StatusOK {
-		t.Fatalf("pick status = %d", status)
-	}
-	for _, bad := range []string{
-		`{"cluster":0,"mode":"edited","place":"No Such Place","name":"Stub"}`,
-		`{"cluster":0,"mode":"edited","place":"Stub Restaurant","name":""}`,
-		`{"cluster":0,"mode":"edited","place":"Stub Restaurant","name":"y"}`,
+	for _, bad := range []map[string]string{
+		{"mode": "edited", "place": "Stub Restaurant", "name": ""},
+		{"mode": "edited", "place": "Stub Restaurant", "name": "y"},
+		{"mode": "bogus", "name": "Stub"},
 	} {
-		if status, body := postJSON(t, s, "/api/folders/2026-11-27/pick", bad); status != http.StatusBadRequest {
-			t.Errorf("edited pick %s: status = %d, want 400: %v", bad, status, body)
+		status, body := confirmPicks(t, s, "2026-11-27", "", map[int]map[string]string{0: bad})
+		if status != http.StatusBadRequest {
+			t.Errorf("edited pick %v: status = %d, want 400: %v", bad, status, body)
 		}
+	}
+	// A pick whose cluster key matches no current cluster is ignored,
+	// never applied to a different stop.
+	status, body := postJSON(t, s, "/api/folders/2026-11-27/confirm",
+		`{"picks":[{"clusterKey":"stale-key","mode":"custom","name":"Wrong Stop"}]}`)
+	if status != http.StatusBadRequest {
+		t.Errorf("stale-key pick: status = %d, want 400 (no picks): %v", status, body)
 	}
 }
 
@@ -1004,27 +1013,24 @@ func TestZeroResultClusterDoesNotNullTheFolder(t *testing.T) {
 	}
 }
 
-func TestPickCustomTrimsTrailingSpace(t *testing.T) {
+func TestConfirmCustomPickTrimsTrailingSpace(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
-	// The page sends the raw value while typing (a trailing space is
-	// part of the name being typed); the server trims it when the
-	// pick is stored, so the proposed name never carries it.
-	status, body := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"custom","name":"My Cafe "}`)
-	if status != http.StatusOK {
-		t.Fatalf("pick status = %d: %v", status, body)
-	}
-	if got := body["proposedName"]; got != "2026-11-27 - My Cafe" {
-		t.Errorf("proposedName = %q, want the trailing space trimmed at submit", got)
-	}
-	picks := body["picks"].([]any)
-	if picks[0].(map[string]any)["name"] != "My Cafe" {
-		t.Errorf("pick = %v, want the stored name trimmed", picks[0])
-	}
-	// A whitespace-only name still counts as clearing the pick.
-	status, body = postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"custom","name":"   "}`)
+	// A whitespace-only name is not a pick.
+	status, body := confirmPicks(t, s, "2026-11-27", "", map[int]map[string]string{
+		0: {"mode": "custom", "name": "   "},
+	})
 	if status != http.StatusBadRequest {
 		t.Errorf("whitespace-only custom: status = %d, want 400: %v", status, body)
+	}
+	// The page may send the raw value while typing (a trailing space
+	// is part of the name being typed); the server trims it at
+	// confirm, so the folder name never carries it.
+	status, body = confirmPicks(t, s, "2026-11-27", "", map[int]map[string]string{
+		0: {"mode": "custom", "name": "My Cafe "},
+	})
+	if status != http.StatusOK || body["newName"] != "2026-11-27 - My Cafe" {
+		t.Fatalf("confirm = %d %v, want the trailing space trimmed", status, body)
 	}
 }
 
@@ -1059,8 +1065,8 @@ func TestRefreshShowsExternalRename(t *testing.T) {
 	if f["name"] != "2026-11-27 - Hand Renamed" {
 		t.Errorf("name = %v, want the new name under the same date id", f["name"])
 	}
-	if f["status"] != "pending" {
-		t.Errorf("status = %v, want pending — a hand rename does not finish the folder", f["status"])
+	if f["status"] != "renamed" {
+		t.Errorf("status = %v, want renamed — a folder renamed by hand to include places is done, not todo", f["status"])
 	}
 	// Thumbnails still resolve: the URL is keyed by date, and the
 	// server follows the rename to the new path.
@@ -1070,6 +1076,66 @@ func TestRefreshShowsExternalRename(t *testing.T) {
 	}
 	if ct != "image/jpeg" {
 		t.Errorf("thumb content-type = %q, want image/jpeg", ct)
+	}
+}
+
+// Folder status follows the name on disk across refreshes: bare
+// date is todo, a name with places is done, in both directions —
+// while an in-session skip of a bare folder survives a refresh.
+func TestRefreshStatusFollowsFolderName(t *testing.T) {
+	root, places := fixtureRoot(t)
+	s := newTestServer(t, root, places)
+	statusOf := func(id string) string {
+		t.Helper()
+		f, ok := folderNamesFromState(t, s)[id]
+		if !ok {
+			t.Fatalf("folder %s missing from state", id)
+		}
+		return f["status"].(string)
+	}
+	rename := func(from, to string) {
+		t.Helper()
+		if err := os.Rename(filepath.Join(root, from), filepath.Join(root, to)); err != nil {
+			t.Fatal(err)
+		}
+		if status, _ := postJSON(t, s, "/api/refresh", `{}`); status != http.StatusOK {
+			t.Fatalf("refresh status = %d", status)
+		}
+	}
+
+	// Bare loads todo; renamed by hand to include places, done.
+	if got := statusOf("2026-11-27"); got != "pending" {
+		t.Errorf("bare folder status = %q, want pending", got)
+	}
+	rename("2026-11-27", "2026-11-27 - Hand Renamed")
+	if got := statusOf("2026-11-27"); got != "renamed" {
+		t.Errorf("hand-named folder status = %q, want renamed", got)
+	}
+	// Renamed back to a bare date by hand: todo again.
+	rename("2026-11-27 - Hand Renamed", "2026-11-27")
+	if got := statusOf("2026-11-27"); got != "pending" {
+		t.Errorf("folder renamed back to bare status = %q, want pending", got)
+	}
+	// Skipping a bare folder in-session survives a refresh: still
+	// skipped (and so still counted not-done), not reset.
+	if status, _ := postJSON(t, s, "/api/folders/2026-11-28/skip", `{}`); status != http.StatusOK {
+		t.Fatalf("skip status = %d", status)
+	}
+	if status, _ := postJSON(t, s, "/api/refresh", `{}`); status != http.StatusOK {
+		t.Fatalf("refresh status = %d", status)
+	}
+	if got := statusOf("2026-11-28"); got != "skipped" {
+		t.Errorf("skipped bare folder after refresh = %q, want skipped", got)
+	}
+	// Mixed set: one named (done), one skipped, one bare (todo) —
+	// the counts the progress line and popup derive from.
+	rename("2026-11-27", "2026-11-27 - Hand Renamed")
+	counts := map[string]int{}
+	for _, f := range folderNamesFromState(t, s) {
+		counts[f["status"].(string)]++
+	}
+	if counts["renamed"] != 1 || counts["skipped"] != 1 || counts["pending"] != 1 {
+		t.Errorf("mixed-set status counts = %v, want 1 renamed, 1 skipped, 1 pending", counts)
 	}
 }
 
@@ -1123,13 +1189,10 @@ func TestRefreshDropsDeletedAndAddsNewFolder(t *testing.T) {
 func TestReopenRenamedFolder(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
-	if status, _ := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"place","placeIndex":0}`); status != http.StatusOK {
-		t.Fatalf("pick status = %d", status)
-	}
-	if status, _ := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":1,"mode":"place","placeIndex":1}`); status != http.StatusOK {
-		t.Fatalf("pick status = %d", status)
-	}
-	if status, body := postJSON(t, s, "/api/folders/2026-11-27/confirm", `{}`); status != http.StatusOK || body["newName"] != "2026-11-27 - Stub Restaurant, Stub Cafe" {
+	if status, body := confirmPicks(t, s, "2026-11-27", "", map[int]map[string]string{
+		0: {"mode": "place", "name": "Stub Restaurant", "place": "Stub Restaurant"},
+		1: {"mode": "place", "name": "Stub Cafe", "place": "Stub Cafe"},
+	}); status != http.StatusOK || body["newName"] != "2026-11-27 - Stub Restaurant, Stub Cafe" {
 		t.Fatalf("confirm = %d %v", status, body)
 	}
 	callsAfterFirstRename := places.calls
@@ -1253,10 +1316,9 @@ func TestReopenKeepsExtraSegmentsInName(t *testing.T) {
 func TestConfirmAfterExternalRename(t *testing.T) {
 	root, places := fixtureRoot(t)
 	s := newTestServer(t, root, places)
-	if status, _ := postJSON(t, s, "/api/folders/2026-11-27/pick", `{"cluster":0,"mode":"place","placeIndex":0}`); status != http.StatusOK {
-		t.Fatalf("pick status = %d", status)
-	}
-	if status, body := postJSON(t, s, "/api/folders/2026-11-27/confirm", `{}`); status != http.StatusOK || body["newName"] != "2026-11-27 - Stub Restaurant" {
+	if status, body := confirmPicks(t, s, "2026-11-27", "", map[int]map[string]string{
+		0: {"mode": "place", "name": "Stub Restaurant", "place": "Stub Restaurant"},
+	}); status != http.StatusOK || body["newName"] != "2026-11-27 - Stub Restaurant" {
 		t.Fatalf("confirm = %d %v", status, body)
 	}
 	// Rename it by hand again, then confirm a new name from the UI:
@@ -1282,45 +1344,10 @@ func (quotaFailingClient) SearchNearby(ctx context.Context, lat, lng, radiusM fl
 	return nil, fmt.Errorf("places search nearby: %w (HTTP 429)", suggest.ErrQuotaExceeded)
 }
 
-func TestUsageEndpointShowsSeededCounts(t *testing.T) {
-	root, _ := fixtureRoot(t)
-	s := newTestServer(t, root, suggest.NewStubClient())
-	usagePath := filepath.Join(t.TempDir(), "usage.json")
-	s.usagePath = usagePath
-	// Seed from a Console total, as Justin does for real (154 for
-	// December 2026): the endpoint must show it, with the seed date
-	// as the "counting since" date.
-	if _, err := suggest.SeedUsage(usagePath, 154, time.Now()); err != nil {
-		t.Fatalf("SeedUsage: %v", err)
-	}
-	status, body := getJSON(t, s, "/api/usage")
-	if status != http.StatusOK {
-		t.Fatalf("usage status = %d", status)
-	}
-	if body["month"] != float64(154) {
-		t.Errorf("month = %v, want 154", body["month"])
-	}
-	if body["today"] != float64(0) {
-		t.Errorf("today = %v, want 0 (seed covers the month, not today)", body["today"])
-	}
-	if body["freeTier"] != float64(5000) {
-		t.Errorf("freeTier = %v, want 5000", body["freeTier"])
-	}
-	if body["counted"] != false {
-		t.Errorf("counted = %v, want false (stub makes no real calls)", body["counted"])
-	}
-	if body["since"] != time.Now().Format("2006-01-02") {
-		t.Errorf("since = %v, want today", body["since"])
-	}
-	if body["sinceDisplay"] != time.Now().Format("Jan 2, 2006") {
-		t.Errorf("sinceDisplay = %v, want today rendered", body["sinceDisplay"])
-	}
-	if body["warning"] != false {
-		t.Errorf("warning = %v, want false at 154/5000", body["warning"])
-	}
-}
-
-func TestStateIncludesUsage(t *testing.T) {
+// The shared quota header state replaces the old per-page usage
+// displays: seeded Places counts show there, with the seed date
+// as the "counting since" date.
+func TestQuotaStateShowsSeededCounts(t *testing.T) {
 	root, _ := fixtureRoot(t)
 	s := newTestServer(t, root, suggest.NewStubClient())
 	usagePath := filepath.Join(t.TempDir(), "usage.json")
@@ -1328,16 +1355,27 @@ func TestStateIncludesUsage(t *testing.T) {
 	if _, err := suggest.SeedUsage(usagePath, 154, time.Now()); err != nil {
 		t.Fatalf("SeedUsage: %v", err)
 	}
-	status, body := getJSON(t, s, "/api/state")
+	status, body := getJSON(t, s, "/api/quotas/state")
 	if status != http.StatusOK {
-		t.Fatalf("state status = %d", status)
+		t.Fatalf("quota state status = %d", status)
 	}
-	usage, ok := body["usage"].(map[string]any)
-	if !ok {
-		t.Fatalf("state has no usage object: %v", body)
+	places := quotaByID(t, body, "places")
+	if places["count"] != float64(154) {
+		t.Errorf("places count = %v, want 154", places["count"])
 	}
-	if usage["month"] != float64(154) {
-		t.Errorf("state usage month = %v, want 154", usage["month"])
+	if places["limit"] != float64(5000) {
+		t.Errorf("places limit = %v, want 5000", places["limit"])
+	}
+	if places["sinceDisplay"] != time.Now().Format("Jan 2, 2006") {
+		t.Errorf("sinceDisplay = %v, want today rendered", places["sinceDisplay"])
+	}
+	if places["warning"] != false {
+		t.Errorf("warning = %v, want false at 154/5000", places["warning"])
+	}
+	// Naming state no longer carries its own usage copy.
+	_, state := getJSON(t, s, "/api/state")
+	if _, ok := state["usage"]; ok {
+		t.Errorf("naming state still carries usage = %v, want header-only display", state["usage"])
 	}
 }
 
@@ -1355,30 +1393,17 @@ func TestUsageCountsSearchesThroughServer(t *testing.T) {
 		t.Fatalf("folder status = %d: %v", status, body)
 	}
 	// Two clusters in the folder, one Places call each.
-	usage := body["usage"].(map[string]any)
-	if usage["month"] != float64(2) {
-		t.Errorf("usage month after open = %v, want 2", usage["month"])
+	if got := suggest.LoadUsage(usagePath).MonthCount(time.Now()); got != 2 {
+		t.Errorf("usage month after open = %d, want 2", got)
 	}
-	if usage["today"] != float64(2) {
-		t.Errorf("usage today after open = %v, want 2", usage["today"])
-	}
-	if usage["counted"] != true {
-		t.Errorf("counted = %v, want true (wrapped client counts)", usage["counted"])
-	}
-	// A re-search is another call, and the detail response carries
-	// the bumped total live.
-	status, body = postJSON(t, s, "/api/folders/2026-11-27/research", `{"cluster":0,"count":10}`)
+	// A re-search is another call; the quota header state agrees.
+	status, _ = postJSON(t, s, "/api/folders/2026-11-27/research", `{"cluster":0,"count":10}`)
 	if status != http.StatusOK {
-		t.Fatalf("research status = %d: %v", status, body)
+		t.Fatalf("research status = %d", status)
 	}
-	usage = body["usage"].(map[string]any)
-	if usage["month"] != float64(3) {
-		t.Errorf("usage month after research = %v, want 3", usage["month"])
-	}
-	// The standalone endpoint agrees.
-	_, body = getJSON(t, s, "/api/usage")
-	if body["month"] != float64(3) {
-		t.Errorf("usage endpoint month = %v, want 3", body["month"])
+	_, body = getJSON(t, s, "/api/quotas/state")
+	if places := quotaByID(t, body, "places"); places["count"] != float64(3) {
+		t.Errorf("quota state places count = %v, want 3", places["count"])
 	}
 }
 
@@ -1390,16 +1415,16 @@ func TestUsageWarningAtEightyPercent(t *testing.T) {
 	if _, err := suggest.SeedUsage(usagePath, 3999, time.Now()); err != nil {
 		t.Fatalf("SeedUsage: %v", err)
 	}
-	_, body := getJSON(t, s, "/api/usage")
-	if body["warning"] != false {
-		t.Errorf("warning at 3999 = %v, want false", body["warning"])
+	_, body := getJSON(t, s, "/api/quotas/state")
+	if places := quotaByID(t, body, "places"); places["warning"] != false {
+		t.Errorf("warning at 3999 = %v, want false", places["warning"])
 	}
 	if _, err := suggest.SeedUsage(usagePath, 4000, time.Now()); err != nil {
 		t.Fatalf("SeedUsage: %v", err)
 	}
-	_, body = getJSON(t, s, "/api/usage")
-	if body["warning"] != true {
-		t.Errorf("warning at 4000 = %v, want true (80%% of 5000)", body["warning"])
+	_, body = getJSON(t, s, "/api/quotas/state")
+	if places := quotaByID(t, body, "places"); places["warning"] != true {
+		t.Errorf("warning at 4000 = %v, want true (80%% of 5000)", places["warning"])
 	}
 }
 
@@ -1424,5 +1449,51 @@ func TestQuotaErrorShowsFriendlyMessage(t *testing.T) {
 	// The folder still renders both clusters despite the failures.
 	if _, ok := clusters[1].(map[string]any)["candidates"]; !ok {
 		t.Errorf("second cluster has no candidates key: %v", clusters[1])
+	}
+}
+
+// The app shell fits the viewport and the page itself never
+// scrolls (Dec 11, 2026: the naming page scrolled as a whole, so
+// the empty-state hint slid under the title bar, on top of the
+// folder list's own scrollbar). These are CSS structure checks —
+// real rendering is verified in the browser.
+func TestShellScrollStructure(t *testing.T) {
+	// The shell/rail rules live once in shared.css (Dec 13,
+	// 2026); page stylesheets keep only their scrolling rule.
+	if !strings.Contains(string(webassets.SharedCSS), ".app-layout { display: flex; align-items: stretch; max-width: 1440px; margin: 0 auto; height: 100vh; height: 100dvh; }") {
+		t.Error("shared.css: app shell should be exactly viewport height")
+	}
+	for name, css := range map[string][]byte{
+		"style.css": styleCSS, "sort.css": sortCSS, "label.css": labelCSS,
+	} {
+		s := string(css)
+		if strings.Contains(s, "min-height: 100vh") {
+			t.Errorf("%s: min-height shell lets the page scroll past the viewport", name)
+		}
+	}
+	naming := string(styleCSS)
+	// No sticky folder list under an assumed header height: the
+	// list and the detail pane are the scroll regions.
+	if strings.Contains(naming, "73px") {
+		t.Error("style.css: stale 73px header assumption is back")
+	}
+	for _, want := range []string{
+		".app-main { display: flex; flex-direction: column; overflow: hidden; }",
+		"#layout { display: flex; align-items: stretch; flex: 1; min-height: 0;",
+		"#detail { flex: 1; padding: 20px 24px 40px; min-width: 0; min-height: 0; max-width: 920px; overflow-y: auto; }",
+	} {
+		if !strings.Contains(naming, want) {
+			t.Errorf("style.css: missing %q", want)
+		}
+	}
+	if !strings.Contains(naming, "#folders {\n  width: 300px;\n  flex-shrink: 0;\n  min-height: 0;") {
+		t.Error("style.css: folder list should be a min-height:0 scroll region")
+	}
+	// Sort/choose and label/visualize scroll their main column
+	// inside the shell instead.
+	for name, css := range map[string][]byte{"sort.css": sortCSS, "label.css": labelCSS} {
+		if !strings.Contains(string(css), ".app-main { overflow-y: auto; }") {
+			t.Errorf("%s: main column should be the scroll region", name)
+		}
 	}
 }

@@ -1,0 +1,72 @@
+/* Sort step + folder choice: shared palette and spacing with the naming
+   and labelling pages, so the steps read as one app. */
+
+/* Left rail: the folder block on top (photosync app), then the
+   steps as a vertical tab list; main content sits to the right.
+   (Same rules in style.css, sort.css, and label.css.) */
+/* The shell fits the viewport exactly: the page itself never
+   scrolls, so nothing can slide under the title bar. Scrolling
+   happens inside the rail and each page's content region. */
+.app-main { flex: 1; min-width: 0; min-height: 0; }
+.nav-link { display: inline-block; margin-top: 8px; font-size: 13px; color: var(--accent); text-decoration: none; }
+.nav-link:hover { text-decoration: underline; }
+
+.hint { margin: 12px 24px; max-width: 900px; }
+section .hint { margin: 12px 0; }
+.error { margin: 12px 24px; }
+section .error { margin: 12px 0; }
+
+section { max-width: 1100px; margin: 0 auto; padding: 8px 24px; }
+section h2 { font-size: 16px; margin: 16px 0 6px; }
+
+.sort-actions { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
+.all-sorted { color: var(--ok); font-size: 14px; }
+.unsorted-list, .result-list {
+  margin: 8px 0; padding: 10px 14px 10px 32px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); font-size: 13px;
+  max-height: 320px; overflow-y: auto;
+}
+.unsorted-list li, .result-list li { padding: 1px 0; word-break: break-all; }
+
+footer { max-width: 1100px; margin: 0 auto; padding: 16px 24px 32px; }
+.continue { font-size: 14px; font-weight: 600; color: var(--accent); text-decoration: none; }
+.continue:hover { text-decoration: underline; }
+.continue.disabled { color: var(--muted); opacity: 0.55; cursor: not-allowed; text-decoration: none; }
+
+/* Sort and folder-choice pages: the main column scrolls inside the shell, with the
+   title bar sticky at its top; the page itself never scrolls. */
+.app-main { overflow-y: auto; }
+
+/* Current pick + save row, and the Load saved dialog: same shapes
+   as the labelling page's album actions and saved dialog, so the
+   steps read as one app. */
+.pick-row { margin: 10px 0; }
+.pick-status { margin: 6px 0 8px; font-size: 13px; color: var(--muted); }
+.pick-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* Folder controls in the sort tab body (the rail keeps its own
+   Change folder link; both drive the same folder state). */
+.folder-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+#folder-main .hint { margin: 6px 0; }
+#folder-main .error { margin: 8px 0; }
+
+/* Combined (both-dates) plan: conflict rows with a local thumbnail
+   and File/Google/Skip choices, shown before anything moves. */
+.both-plan { margin: 10px 0; }
+.both-plan .hint { margin: 6px 0; }
+.plan-row {
+  display: flex; gap: 12px; align-items: center;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 8px 12px; margin: 8px 0;
+}
+.plan-thumb {
+  width: 72px; height: 72px; object-fit: cover; flex: none;
+  border-radius: var(--radius); background: var(--surface-muted, var(--surface));
+}
+.plan-main { min-width: 0; }
+.plan-name { font-size: 13px; word-break: break-all; margin-bottom: 6px; }
+.plan-choices { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; }
+.plan-choice { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.plan-missing { color: var(--muted); cursor: default; }
+.saved-both { display: flex; gap: 8px; align-items: center; font-size: 13px; margin: 8px 0; cursor: pointer; }

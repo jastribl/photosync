@@ -9,32 +9,65 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"strings"
 	"syscall"
 
+	"github.com/jastribl/photosync/albumcache"
+	"github.com/jastribl/photosync/albumdiff"
+	"github.com/jastribl/photosync/managealbums"
+	"github.com/jastribl/photosync/photos"
+	"github.com/jastribl/photosync/savedselections"
 	"github.com/jastribl/photosync/suggest"
 )
 
-// Serve starts the web UI for cfg and blocks until the user stops it
-// with Ctrl-C. It listens on 127.0.0.1:port — 8765 by default, so the
-// URL is the same every run and can be bookmarked (never 8080, which
-// the Photos OAuth callback uses) — prints the URL, and opens it in
-// the browser on macOS (best-effort; elsewhere it just prints the
-// URL). If the port is already in use it says so plainly instead of
-// silently picking another one: use --port to pick a different port.
-func Serve(cfg suggest.Config, port int) error {
+// ServePhotosync starts the app (cmd/photosync): folder choice,
+// then sort -> name -> album diff -> label for one root dir, on
+// 127.0.0.1:port — 8768 by default. cfg.RootDir may be empty: the
+// app then starts on
+// the folder-choice screen. The last-used folder is remembered in
+// cache/preferences.json and offered there. The side tools are hosted in the same
+// server — the album diff tool (albumdiff) under /albumdiff/
+// as step 3 (never gated; its state survives step switches) and
+// Manage Albums under /managealbums/ as a side tool —
+// sharing the Photos client; neither needs a folder.
+// Manage Albums shares the labelling step's album cache
+// store, so albums it creates (auto-hidden) are labelling's list
+// too.
+func ServePhotosync(cfg suggest.Config, photosClient *photos.Client, port int) error {
 	s, err := NewServer(cfg)
 	if err != nil {
 		return err
 	}
+	s.photos = photosClient
+	s.label = newLabelState(savedselections.NewStore(savedselections.DefaultPath), albumcache.NewStore(photosClient, albumcache.DefaultPath), photos.DefaultUsagePath)
+	s.mountTools(albumdiff.NewServer(photosClient), managealbums.NewServer(photosClient, s.label.store))
+	s.sort = newSortState()
+	if root := s.currentRoot(); root != "" {
+		s.rememberFolder(root)
+	}
+	return serve(s, port, "Photosync")
+}
+
+func serve(s *Server, port int, name string) error {
 	// Thumbnails live in a per-run temp dir; delete it on every exit,
 	// including an interrupted run.
 	defer s.Cleanup()
 	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
-		return fmt.Errorf("cannot listen on 127.0.0.1:%d (is another suggestnames web UI already running? use --port to pick another): %w", port, err)
+		return fmt.Errorf("cannot listen on 127.0.0.1:%d (is another web UI already running? use --port to pick another): %w", port, err)
 	}
 	url := "http://" + listener.Addr().String()
-	fmt.Printf("Suggestnames web UI running at %s\n", url)
+	fmt.Printf("%s running at %s\n", name, url)
+	if name == "Labelui web UI" {
+		fmt.Printf("Label albums at %s/label\n", url)
+	}
+	if name == "Photosync" {
+		if root := s.currentRoot(); root != "" {
+			fmt.Printf("Folder: %s\n", root)
+		} else {
+			fmt.Println("No folder given — choose one on the page.")
+		}
+	}
 	if !s.hasFFmpeg {
 		log.Println("ffmpeg not found: video previews are disabled; install it with: brew install ffmpeg")
 	}
@@ -54,4 +87,32 @@ func Serve(cfg suggest.Config, port int) error {
 	<-stop
 	fmt.Println("\nStopping the web UI.")
 	return server.Close()
+}
+
+// mountTools hosts the album diff step and Manage Albums inside
+// the app, sharing the Photos client, preferences file, rail, and
+// (for the diff) the one saved-selections store, so a save on any
+// page is visible on the others. The pre-rename paths
+// (/findmissing/, /createalbum/) redirect to the new ones so old
+// bookmarks keep working.
+func (s *Server) mountTools(diff *albumdiff.Server, create *managealbums.Server) {
+	diff.SetPreferencesPath(s.prefsPath)
+	// The diff page carries the same left rail as the app pages
+	// (folder block, steps linking back, theme toggle), rendered
+	// per request so the folder shown is the current one.
+	diff.SetRailRenderer(func() string { return s.stepNav("diff") })
+	diff.SetStockProvider(s.stockView)
+	diff.SetSavedStore(s.label.savedStore)
+	s.mountTool("/albumdiff", diff.Handler())
+	create.SetPreferencesPath(s.prefsPath)
+	create.SetRailRenderer(func() string { return s.stepNav("managealbums") })
+	s.mountTool("/managealbums", create.Handler())
+	for legacy, current := range map[string]string{"/findmissing": "/albumdiff", "/createalbum": "/managealbums"} {
+		s.mux.HandleFunc("GET "+legacy+"/", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, current+strings.TrimPrefix(r.URL.Path, legacy), http.StatusFound)
+		})
+		s.mux.HandleFunc("GET "+legacy, func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, current+"/", http.StatusFound)
+		})
+	}
 }

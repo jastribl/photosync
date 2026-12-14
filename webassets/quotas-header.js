@@ -1,0 +1,177 @@
+// Shared quota header: both tracked tallies (Library API today,
+// Places this month) with mini usage bars and a link to the API
+// quotas page, identical at the top of every page — app steps,
+// Manage Albums, Album diff, the quota page itself, and the
+// standalone/backup tools. Pages carry a
+// <div data-quota-header></div> placeholder and load this script;
+// it renders into the placeholder and polls the quota state
+// endpoint beside this script (the app serves
+// /quotas-header.js + /api/quotas/state, mounted/standalone tools
+// quotas-header.js + api/quotas/state), so counts stay live
+// without each page wiring its own display. The state response
+// carries quotasUrl — where the link opens the management page
+// ("/quotas" in the app, the app's URL from standalone tools) —
+// and stock, the pre-created album count behind the rail's
+// low-stock badge beside Manage Albums. The badge is kept live
+// here, on every page, from the same poll: server renders show
+// it when the album cache is already loaded, and on a cold
+// start the first polls report the count unknown (no badge,
+// never a false warning) until the background cache load lands
+// and a later poll inserts it — no navigation needed. The poll
+// runs immediately on page load, then every 10s.
+(function () {
+  "use strict";
+  var script = document.currentScript;
+  var stateURL = "/api/quotas/state";
+  var reauthURL = "/api/auth/reauth";
+  if (script && script.src) {
+    stateURL = script.src.replace(/\/quotas-header\.js(\?.*)?$/, "/api/quotas/state");
+    reauthURL = script.src.replace(/\/quotas-header\.js(\?.*)?$/, "/api/auth/reauth");
+  }
+  var quotas = null;
+  var quotasURL = "/quotas";
+  var stock = null;
+  var authExpired = false;
+  var reauthBusy = false;
+  var reauthError = "";
+
+  function fmt(n) { return Number(n).toLocaleString(); }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  // Short labels for the compact header; full names live on the
+  // management page.
+  function shortLabel(q) {
+    return q.id === "library" ? "Library API today" : "Places this month";
+  }
+
+  function render() {
+    document.querySelectorAll("[data-quota-header]").forEach(function (el) {
+      el.className = "quota-header";
+      el.setAttribute("aria-live", "polite");
+      if (!quotas) {
+        el.innerHTML = '<span class="quota-header-item">API quotas…</span>';
+        return;
+      }
+      var parts = quotas.map(function (q) {
+        var pct = q.limit > 0 ? Math.min(100, (q.count / q.limit) * 100) : 0;
+        return '<span class="quota-header-item' + (q.warning ? " warn" : "") + '">' +
+          esc(shortLabel(q)) + ": <strong>" + fmt(q.count) + " / " + fmt(q.limit) + "</strong>" +
+          '<span class="quota-header-bar" aria-hidden="true"><span class="quota-header-fill' +
+            (q.warning ? " warn" : "") + '" style="width:' + pct + '%"></span></span>' +
+          "</span>";
+      });
+      el.innerHTML = parts.join('<span class="quota-header-sep" aria-hidden="true">·</span>') +
+        '<a class="quota-header-link" href="' + esc(quotasURL) +
+        '">API quotas</a>';
+    });
+    renderAuthBanner();
+  }
+
+  // The sign-in-expired banner: when the saved Google refresh
+  // token is dead (invalid_grant), every page shows it above the
+  // quota header with a Re-authenticate button that runs the
+  // browser OAuth flow on the server; the running app recovers
+  // without a restart and the next poll clears the banner.
+  function renderAuthBanner() {
+    var banner = document.querySelector(".auth-expired-banner");
+    if (!authExpired) {
+      if (banner) banner.remove();
+      return;
+    }
+    var header = document.querySelector("[data-quota-header]");
+    if (!header || !header.parentNode) return;
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.className = "auth-expired-banner";
+      banner.setAttribute("role", "alert");
+      header.parentNode.insertBefore(banner, header);
+    }
+    banner.innerHTML =
+      '<span class="auth-expired-text"><strong>Google sign-in expired.</strong> ' +
+      "The saved sign-in is no longer valid, so Photos calls will fail until you sign in again.</span>" +
+      (reauthError ? '<span class="auth-expired-error">' + esc(reauthError) + "</span>" : "") +
+      '<button type="button" class="auth-expired-button"' + (reauthBusy ? " disabled" : "") + ">" +
+      (reauthBusy ? "Waiting for sign-in…" : "Re-authenticate") + "</button>";
+    var button = banner.querySelector(".auth-expired-button");
+    button.addEventListener("click", function () {
+      if (reauthBusy) return;
+      reauthBusy = true;
+      reauthError = "";
+      renderAuthBanner();
+      fetch(reauthURL, { method: "POST" })
+        .then(function (r) { return r.json(); })
+        .then(function (body) {
+          reauthBusy = false;
+          if (body.ok) {
+            authExpired = false;
+          } else {
+            reauthError = body.error || "Re-authentication failed.";
+          }
+          renderAuthBanner();
+          load();
+        })
+        .catch(function () {
+          reauthBusy = false;
+          reauthError = "Re-authentication request failed — is the app still running?";
+          renderAuthBanner();
+        });
+    });
+  }
+
+  // The rail's low-stock badge beside Manage Albums, inserted /
+  // updated / removed from the poll state. Unknown or healthy
+  // stock removes it; low stock shows ⚠ ready/total linking to
+  // Manage Albums (same markup the server renders).
+  function renderStock() {
+    var row = document.querySelector(".rail-tools .rail-tool-row");
+    if (!row) return;
+    var badge = row.querySelector(".rail-stock-warning");
+    if (!stock || !stock.known || !stock.low) {
+      if (badge) badge.remove();
+      return;
+    }
+    if (!badge) {
+      badge = document.createElement("a");
+      badge.className = "rail-stock-warning";
+      row.appendChild(badge);
+    }
+    badge.href = stock.manageAlbumsUrl || "/managealbums/";
+    badge.textContent = "⚠ " + stock.ready + "/" + stock.total;
+    badge.title = "Only " + stock.ready + " of " + stock.total +
+      " pre-created albums left — create more";
+  }
+
+  function load() {
+    fetch(stateURL)
+      .then(function (r) { return r.json(); })
+      .then(function (body) {
+        if (!body.ok) return;
+        quotas = body.quotas || [];
+        if (body.quotasUrl) quotasURL = body.quotasUrl;
+        if (body.stock) stock = body.stock;
+        authExpired = !!body.authExpired;
+        render();
+        renderStock();
+      })
+      .catch(function () { /* keep the last render; next poll retries */ });
+  }
+
+  // Pages whose own state already carries quota data may push it
+  // here instead of waiting for the poll.
+  window.photosyncUpdateQuotas = function (next, url, nextStock) {
+    if (next) quotas = next;
+    if (url) quotasURL = url;
+    if (nextStock) stock = nextStock;
+    render();
+    renderStock();
+  };
+
+  document.addEventListener("DOMContentLoaded", function () {
+    render();
+    load();
+    setInterval(load, 10000);
+  });
+})();

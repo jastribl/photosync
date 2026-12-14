@@ -3,10 +3,22 @@ package photos
 import (
 	"encoding/json"
 	"fmt"
-	"log"
-	"os/exec"
-	"time"
+	"strings"
 )
+
+// AutocloseURI returns the Picker URI with /autoclose appended, so
+// the Picker tab closes itself once picking is done. Idempotent:
+// a URI already carrying /autoclose is returned unchanged, and an
+// empty URI stays empty. Every picker URI handed to the frontend
+// (start responses and state views alike) goes through here — a
+// fallback "Open the Picker" link without /autoclose leaves the
+// tab open after picking.
+func AutocloseURI(uri string) string {
+	if uri == "" || strings.HasSuffix(uri, "/autoclose") {
+		return uri
+	}
+	return strings.TrimSuffix(uri, "/") + "/autoclose"
+}
 
 func (m *Client) NewPickerSession() (*PickerSession, error) {
 	request := PickerSessionRequest{}
@@ -22,7 +34,7 @@ func (m *Client) NewPickerSession() (*PickerSession, error) {
 }
 
 func (m *Client) GetSessionInfo(sessionID string) (*PickerSession, error) {
-	resp, err := m.httpClient.Get(fmt.Sprintf(
+	resp, err := m.get(fmt.Sprintf(
 		"https://photospicker.googleapis.com/v1/sessions/%s",
 		sessionID,
 	))
@@ -35,30 +47,4 @@ func (m *Client) GetSessionInfo(sessionID string) (*PickerSession, error) {
 	err = json.NewDecoder(resp.Body).Decode(d)
 
 	return d, err
-}
-
-func (m *Client) WaitForSession(session *PickerSession) (*PickerSession, error) {
-	err := exec.Command("open", session.PickerURI).Start()
-	if err != nil {
-		return nil, err
-	}
-
-	sessionInfo := &PickerSession{}
-	for true {
-		log.Print("Checking session state...")
-		sessionInfo, err = m.GetSessionInfo(session.ID)
-		if err != nil {
-			return nil, err
-		}
-		if sessionInfo.MediaItemsSet {
-			break
-		} else {
-			log.Print("Media items not set yet, sleeping 5s...")
-			time.Sleep(5 * time.Second)
-		}
-	}
-
-	log.Print("Session waiting complete!")
-
-	return sessionInfo, nil
 }

@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manage Albums</title>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app-layout">
+<!--STEP_NAV-->
+<div class="app-main">
+<div class="pinned-header">
+<div data-quota-header></div>
+<header>
+  <div>
+    <h1>Manage Albums</h1>
+  </div>
+  <button id="refresh" type="button">↻ Refresh</button>
+</header>
+</div>
+<main>
+  <section class="card">
+    <h2>Create a named album</h2>
+    <form id="create-named-form" class="named-create">
+      <input id="named-title" type="text" placeholder="Album name" autocomplete="off" aria-label="Album name">
+      <button id="create-named" class="primary" type="submit">Create album</button>
+      <span id="creating-named" class="status" hidden><span class="spinner" aria-hidden="true"></span>Creating…</span>
+    </form>
+    <div id="named-result" aria-live="polite"></div>
+    <p class="hint">A named album is ready to use right away — it is not hidden on the Label step (a stock name, NewScriptAlbum1–6, is hidden like stock).</p>
+  </section>
+  <section class="card">
+    <div class="stock-heading">
+      <h2 id="summary">Loading albums…</h2>
+      <span id="refreshing" class="status" hidden><span class="spinner" aria-hidden="true"></span>Refreshing the album list…</span>
+    </div>
+    <p id="warning" class="error" hidden></p>
+    <p id="error" class="error" hidden></p>
+    <ul id="slots" class="slot-list"></ul>
+    <div class="actions">
+      <button id="create-missing" class="primary" type="button" hidden></button>
+      <span id="all-ready" class="all-ready" hidden>All 6 ready</span>
+      <span id="creating" class="status" hidden><span class="spinner" aria-hidden="true"></span>Creating albums…</span>
+    </div>
+    <div id="result" aria-live="polite"></div>
+    <p class="hint">Stock albums are hidden on the Label step until you rename one in Google Photos — renaming unhides it. New albums created here are hidden automatically.</p>
+  </section>
+  <section class="card">
+    <h2 id="all-albums-heading">All albums</h2>
+    <div data-album-filter></div>
+    <p id="all-albums-empty" class="hint">Loading albums…</p>
+    <ul id="all-albums" class="slot-list"></ul>
+  </section>
+</main>
+</div>
+</div>
+<script src="album-filter.js"></script>
+<script src="app.js"></script>
+<script src="quotas-header.js"></script>
+</body>
+</html>

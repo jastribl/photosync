@@ -40,7 +40,7 @@ func (m *Client) GetMediaItemsFromSession(sessionID, pageToken string) (*MediaIt
 		otherParams += fmt.Sprintf("&pageToken=%s", pageToken)
 	}
 
-	resp, err := m.httpClient.Get(fmt.Sprintf(
+	resp, err := m.get(fmt.Sprintf(
 		"https://photospicker.googleapis.com/v1/mediaItems?pageSize=100&sessionId=%s%s",
 		sessionID,
 		otherParams,

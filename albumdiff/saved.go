@@ -1,0 +1,176 @@
+// Saved Picker selections: a picked set (the album, or the pictures to
+// compare) can be saved under a name and loaded again later, so a batch
+// that gets compared against several albums does not have to be
+// re-picked in the Picker UI every time. The list itself lives in the
+// shared savedselections package (cache/saved-picker-sessions.json),
+// so the labelling UI reads and writes the same file — this file is
+// only the albumdiff page's side of it: saving and loading into the
+// album or pictures pick.
+//
+// What is stored is the picked items themselves, plus the Picker
+// session they came from. The session ID alone is not enough: a Picker
+// session expires (its expireTime is on the session; reports put it at
+// roughly a day to a week), and its base URLs die after about an hour.
+// The stored items keep working after the session is gone — the diff
+// only needs filename + creation time, and the Google Photos link only
+// needs the item ID — while loading tries the stored session first, so
+// as long as it is still alive the items come back with fresh base
+// URLs and the thumbnails keep working. If the session is gone, the
+// load falls back to the stored items and the thumbnails just drop,
+// the way stale ones already do.
+
+package albumdiff
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/jastribl/photosync/pickerpick"
+	"github.com/jastribl/photosync/savedselections"
+)
+
+// The saved list has no hard limit: it can hold as many named
+// selections as he wants. The page only ever shows about five rows
+// of it — the box scrolls past that (see style.css) — so the page
+// stays short no matter how long the list grows.
+
+type saveSelectionRequest struct {
+	Name     string `json:"name"`
+	Side     string `json:"side"`
+	Decision string `json:"decision"`
+}
+
+// handleSavedSave saves the side's current pick under a name. A blank
+// name gets a default built from the side and the count.
+func (s *Server) handleSavedSave(w http.ResponseWriter, r *http.Request) {
+	var req saveSelectionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "could not read the save request", http.StatusBadRequest)
+		return
+	}
+	if req.Side != "album" && req.Side != "pictures" {
+		http.Error(w, "side must be album or pictures", http.StatusBadRequest)
+		return
+	}
+	if s.savedStore.Corrupt() {
+		http.Error(w, "the saved selections file is unreadable — remove or fix "+s.savedStore.Path()+" to save again", http.StatusInternalServerError)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pick := s.album
+	if req.Side == "pictures" {
+		pick = s.pictures
+	}
+	items := pick.Items
+	if len(items) == 0 {
+		http.Error(w, "nothing picked to save yet", http.StatusBadRequest)
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = savedselections.DefaultName(req.Side, len(items))
+	}
+	sel := pick.Selection(name, savedselections.KindForSide(req.Side), time.Now())
+	// Same name + kind already saved: ask first (the page prompts
+	// overwrite / add new / cancel) — never auto-overwrite. The
+	// conflict travels as JSON so the page can prompt and retry.
+	saved, duplicate, err := s.savedStore.Save(sel, req.Decision)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("could not save the selection: %v", err), http.StatusInternalServerError)
+		return
+	}
+	if duplicate != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok": false, "duplicate": true, "existing": savedselections.MetaOf(*duplicate),
+		})
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "saved": savedselections.MetaOf(saved)})
+}
+
+type loadSelectionRequest struct {
+	ID   string `json:"id"`
+	Side string `json:"side"`
+}
+
+// stored Picker session first, so the items come back with fresh base
+// URLs while the session is still alive; if the session has expired
+// (by its stored expiry, so no call is wasted on it) or the re-list
+// fails, it falls back to the stored items, which still diff and link
+// correctly — the side is marked stale, so the page can say the
+// thumbnails may not load. A selection with no usable items at all
+// cannot be loaded: the user has to pick the photos again. Loading as
+// the album swaps only the album; loading as the pictures replaces the
+// pictures (the page clears the URL date exclusion, as on reselect).
+func (s *Server) handleSavedLoad(w http.ResponseWriter, r *http.Request) {
+	var req loadSelectionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "could not read the load request", http.StatusBadRequest)
+		return
+	}
+	if req.Side != "album" && req.Side != "pictures" {
+		http.Error(w, "side must be album or pictures", http.StatusBadRequest)
+		return
+	}
+	sel, found := s.savedStore.Get(req.ID)
+	if !found {
+		http.Error(w, "no saved selection with that id", http.StatusNotFound)
+		return
+	}
+	if !savedselections.MatchesKind(sel.Kind, savedselections.KindForSide(req.Side)) {
+		if req.Side == "album" {
+			http.Error(w, "that saved selection is a random selection, not an album pick", http.StatusBadRequest)
+		} else {
+			http.Error(w, "that saved selection is an album pick, not a random selection", http.StatusBadRequest)
+		}
+		return
+	}
+	items, stale, err := pickerpick.ResolveSaved(s.savedStore, sel, s.fetchSessionItems, true, nil)
+	if err != nil {
+		http.Error(w, "This saved selection can no longer be used — pick the photos again.", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if req.Side == "album" {
+		s.album.ApplySaved(sel, items, stale, false)
+	} else {
+		s.pictures.ApplySaved(sel, items, stale, true)
+	}
+	s.registerMediaLocked(items)
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+type deleteSelectionRequest struct {
+	ID string `json:"id"`
+}
+
+// handleSavedDelete removes a saved selection from the list, so old
+// ones can be cleaned up.
+func (s *Server) handleSavedDelete(w http.ResponseWriter, r *http.Request) {
+	var req deleteSelectionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "could not read the delete request", http.StatusBadRequest)
+		return
+	}
+	if s.savedStore.Corrupt() {
+		http.Error(w, "the saved selections file is unreadable — remove or fix "+s.savedStore.Path()+" to delete again", http.StatusInternalServerError)
+		return
+	}
+	if err := s.savedStore.Delete(req.ID); err != nil {
+		if errors.Is(err, savedselections.ErrNotFound) {
+			http.Error(w, "no saved selection with that id", http.StatusNotFound)
+			return
+		}
+		http.Error(w, fmt.Sprintf("could not delete the selection: %v", err), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}

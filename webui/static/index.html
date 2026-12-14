@@ -4,21 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Suggest folder names</title>
+<script src="/theme.js"></script>
+<link rel="stylesheet" href="/shared.css">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<div class="app-layout">
+<!--STEP_NAV-->
+<div class="app-main">
+<div class="pinned-header">
+<div data-quota-header></div>
 <header>
   <h1>Suggest folder names</h1>
   <div class="header-row">
     <p id="progress"></p>
-    <div id="usage" class="usage" aria-live="polite">
-      <span id="usage-text"></span>
-      <div class="usage-bar" aria-hidden="true"><div id="usage-fill"></div></div>
-      <span id="usage-since" class="usage-since"></span>
-    </div>
   </div>
   <button id="refresh" type="button" title="Re-read the folders from disk — picks up folders renamed by hand, new folders, and deleted ones">↻ Refresh folders</button>
 </header>
+</div>
 <div id="layout">
   <nav id="folders" aria-label="Folders"></nav>
   <main id="detail">
@@ -33,8 +36,12 @@
     <p id="summary"></p>
     <p class="done-note">Stop the server with Ctrl-C in the terminal when you're finished.</p>
     <button id="done-dismiss" class="primary" type="button">Back to folders</button>
+    <a id="done-continue" class="nav-link" href="/albumdiff/">Continue to album diff →</a>
   </div>
 </div>
+</div>
+</div>
 <script src="/app.js"></script>
+<script src="/quotas-header.js"></script>
 </body>
 </html>

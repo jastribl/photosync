@@ -1,34 +1,19 @@
 export MAKEFLAGS="-j 16"
 
-# The targets are phony: findmissing is also a package directory, and
-# without this make would see the directory and call the target done.
-.PHONY: build_all clean createalbum findmissing labelphotos sortlocal suggestnames check
+.PHONY: run build_all clean check
 
-build_all: \
-	createalbum \
-	findmissing \
-	labelphotos \
-	sortlocal \
-	suggestnames
+# Default target: bare `make` builds the app, then starts it. The
+# recipe only runs if the build succeeds, so a failed build never
+# launches a stale binary.
+run: build_all
+	./bin/photosync
+
+build_all:
+	go build -o bin/photosync cmd/photosync/main.go
 
 clean:
 	find bin/ -type f -not -name .keep -delete
 	rm -f out
-
-createalbum:
-	go build -o bin/$@ cmd/$@/main.go
-
-findmissing:
-	go build -o bin/$@ cmd/$@/main.go
-
-labelphotos:
-	go build -o bin/$@ cmd/$@/main.go
-
-sortlocal:
-	go build -o bin/$@ cmd/$@/main.go
-
-suggestnames:
-	go build -o bin/$@ cmd/$@/main.go
 
 check: build_all
 	go vet ./...

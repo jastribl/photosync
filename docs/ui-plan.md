@@ -1,8 +1,10 @@
 # Photosync UI plan — one app: sort, name, label
 
-Status: **plan, parked**. Build this after the uncovered flow Justin
-describes next (the flow he often does that no script covers yet).
-This doc is the record to come back to.
+Status: **done** (Dec 10–13, 2026). The app was built as planned —
+sort → name → album diff → label in one web app — and the old CLIs
+and standalone tools were removed Dec 13, 2026. This doc is kept as
+the historical record; README.md and AGENTS.md describe the current
+app.
 
 ## Where things stand
 

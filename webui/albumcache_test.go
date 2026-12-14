@@ -1,0 +1,372 @@
+package webui
+
+import (
+	"errors"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jastribl/photosync/albumcache"
+	"github.com/jastribl/photosync/photos"
+	"github.com/jastribl/photosync/savedselections"
+	"github.com/jastribl/photosync/suggest"
+)
+
+func hiddenAlbumsFromState(t *testing.T, s *Server) []any {
+	t.Helper()
+	hidden, _ := getLabelState(t, s)["hiddenAlbums"].([]any)
+	return hidden
+}
+
+func seedAlbumCache(t *testing.T, s *Server, entries []albumcache.Album) {
+	t.Helper()
+	if err := (albumcache.File{Albums: entries}).Save(s.label.store.Path()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func cachedEntry(t *testing.T, s *Server, id string) albumcache.Album {
+	t.Helper()
+	cache, exists, err := albumcache.Load(s.label.store.Path())
+	if err != nil || !exists {
+		t.Fatalf("load album cache: exists %v, err %v", exists, err)
+	}
+	for _, entry := range cache.Albums {
+		if entry.ID == id {
+			return entry
+		}
+	}
+	t.Fatalf("album %s not in cache %+v", id, cache.Albums)
+	return albumcache.Album{}
+}
+
+func TestHideAlbumExcludesAndUnhideRestoresPick(t *testing.T) {
+	s, stub := newLabelTestServer(t)
+	pickAlbum(t, s, "album-1", 3)
+	status, body := postJSON(t, s, "/api/label/albums/album-1/hidden", `{"hidden":true}`)
+	if status != http.StatusOK || !body["ok"].(bool) {
+		t.Fatalf("hide: status %d, body %v", status, body)
+	}
+	state := getLabelState(t, s)
+	albums := state["albums"].([]any)
+	if len(albums) != 1 || albums[0].(map[string]any)["id"] != "album-2" {
+		t.Fatalf("visible albums after hide = %v, want only album-2", albums)
+	}
+	hidden := hiddenAlbumsFromState(t, s)
+	if len(hidden) != 1 || hidden[0].(map[string]any)["id"] != "album-1" ||
+		hidden[0].(map[string]any)["title"] != "Trip A" {
+		t.Fatalf("hidden albums after hide = %v, want album-1", hidden)
+	}
+	// A hidden album cannot be planned or run.
+	if _, body := getJSON(t, s, "/api/label/plan/album-1"); body["ok"].(bool) {
+		t.Error("the plan for a hidden album should be refused")
+	}
+	if _, body := postJSON(t, s, "/api/label/run/album-1", "{}"); body["ok"].(bool) {
+		t.Error("running a hidden album should be refused")
+	}
+	if len(stub.enrichments) != 0 {
+		t.Errorf("no labels should have been added, got %d", len(stub.enrichments))
+	}
+	// The album cache holds the hidden flag.
+	if entry := cachedEntry(t, s, "album-1"); !entry.Hidden || entry.Title != "Trip A" {
+		t.Fatalf("cache entry after hide = %+v, want hidden Trip A", entry)
+	}
+
+	// Unhiding brings it back with its pick (and so its plan) intact.
+	status, body = postJSON(t, s, "/api/label/albums/album-1/hidden", `{"hidden":false}`)
+	if status != http.StatusOK || !body["ok"].(bool) {
+		t.Fatalf("unhide: status %d, body %v", status, body)
+	}
+	state = getLabelState(t, s)
+	albums = state["albums"].([]any)
+	if len(albums) != 2 {
+		t.Fatalf("visible albums after unhide = %v, want both", albums)
+	}
+	for _, a := range albums {
+		album := a.(map[string]any)
+		if album["id"] == "album-1" && album["pickedCount"].(float64) != 3 {
+			t.Errorf("the pick should survive hide/unhide, got %v", album["pickedCount"])
+		}
+	}
+	if _, body := getJSON(t, s, "/api/label/plan/album-1"); !body["ok"].(bool) || !body["picked"].(bool) {
+		t.Errorf("the plan should be back after unhide, body %v", body)
+	}
+	if len(hiddenAlbumsFromState(t, s)) != 0 {
+		t.Error("no albums should be hidden after unhide")
+	}
+
+	// Hide again: the choice survives the server stopping (a fresh
+	// server serves it from the album cache).
+	if _, body := postJSON(t, s, "/api/label/albums/album-1/hidden", `{"hidden":true}`); !body["ok"].(bool) {
+		t.Fatalf("hide again: body %v", body)
+	}
+	s2 := newTestServer(t, s.rootDir, suggest.NewStubClient())
+	s2.photos = &stubPhotosClient{
+		albums:         []*photos.Album{{ID: "album-1", Title: "Trip A"}, {ID: "album-2", Title: "Trip B"}},
+		missingAnchors: map[string]bool{},
+	}
+	s2.label = newLabelState(savedselections.NewStore(s.label.savedStore.Path()), albumcache.NewStore(s2.photos, s.label.store.Path()), s.label.usagePath)
+	if albums := labelAlbums(t, s2); len(albums) != 1 || albums[0].(map[string]any)["id"] != "album-2" {
+		t.Fatalf("visible albums on a fresh server = %v, want only album-2", albums)
+	}
+	waitAlbumsRefreshed(t, s2)
+	if _, body := postJSON(t, s2, "/api/label/albums/album-1/hidden", `{"hidden":false}`); !body["ok"].(bool) {
+		t.Fatalf("unhide on fresh server: body %v", body)
+	}
+	if entry := cachedEntry(t, s, "album-1"); entry.Hidden {
+		t.Fatalf("cache entry after final unhide = %+v, want shown", entry)
+	}
+
+	// Hiding an album that is not in the list is refused; unhiding
+	// one that is not hidden is a no-op.
+	if _, body := postJSON(t, s, "/api/label/albums/nope/hidden", `{"hidden":true}`); body["ok"].(bool) {
+		t.Error("hiding an unknown album should be refused")
+	}
+	if _, body := postJSON(t, s, "/api/label/albums/nope/hidden", `{"hidden":false}`); !body["ok"].(bool) {
+		t.Error("unhiding an album that is not hidden should be a no-op")
+	}
+}
+
+// The page serves the cached list immediately — hidden status and
+// API order included — while the refresh is still in flight, then
+// reconciles: gone albums drop out (with a note if one was in use),
+// new albums arrive shown, titles update, hidden flags survive.
+func TestAlbumCacheServesCacheAndRefreshReconciles(t *testing.T) {
+	s, stub := newLabelTestServer(t)
+	// The hidden album's cached title matches the API title below:
+	// hidden is the (ID, title) pair, so only an unchanged title
+	// stays hidden across the refresh.
+	seedAlbumCache(t, s, []albumcache.Album{
+		{ID: "album-2", Title: "Trip B", MediaItemsCount: "5", Hidden: true},
+		{ID: "album-1", Title: "Trip A (cached)", MediaItemsCount: "3"},
+		{ID: "album-9", Title: "Gone Trip", MediaItemsCount: "7"},
+	})
+	stub.albumsGate = make(chan struct{})
+
+	state := getLabelState(t, s)
+	if state["albumsRefreshing"] != true {
+		t.Fatalf("albumsRefreshing = %v, want true while the refresh is gated", state["albumsRefreshing"])
+	}
+	albums := state["albums"].([]any)
+	if len(albums) != 2 || albums[0].(map[string]any)["id"] != "album-1" ||
+		albums[0].(map[string]any)["title"] != "Trip A (cached)" ||
+		albums[1].(map[string]any)["id"] != "album-9" {
+		t.Fatalf("cached albums served = %v, want album-1 (cached title) then album-9, API order kept", albums)
+	}
+	hidden := hiddenAlbumsFromState(t, s)
+	if len(hidden) != 1 || hidden[0].(map[string]any)["id"] != "album-2" {
+		t.Fatalf("hidden from cache = %v, want album-2", hidden)
+	}
+
+	// Put the soon-to-be-gone album in use: picked.
+	pickAlbum(t, s, "album-9", 3)
+
+	// The API now returns album-2 (still hidden), album-1 renamed,
+	// and a brand-new album-3; album-9 is gone.
+	stub.setAlbums([]*photos.Album{
+		{ID: "album-2", Title: "Trip B", MediaItemsCount: "6"},
+		{ID: "album-1", Title: "Trip A renamed", MediaItemsCount: "4"},
+		{ID: "album-3", Title: "New Trip", MediaItemsCount: "1"},
+	})
+	close(stub.albumsGate)
+	state = waitAlbumsRefreshed(t, s)
+
+	albums = state["albums"].([]any)
+	if len(albums) != 2 || albums[0].(map[string]any)["id"] != "album-1" ||
+		albums[0].(map[string]any)["title"] != "Trip A renamed" ||
+		albums[1].(map[string]any)["id"] != "album-3" {
+		t.Fatalf("albums after refresh = %v, want renamed album-1 then new album-3 (shown by default)", albums)
+	}
+	hidden = hiddenAlbumsFromState(t, s)
+	if len(hidden) != 1 || hidden[0].(map[string]any)["id"] != "album-2" ||
+		hidden[0].(map[string]any)["title"] != "Trip B" {
+		t.Fatalf("hidden after refresh = %v, want album-2 still hidden under its unchanged title", hidden)
+	}
+	if notice, _ := state["albumsNotice"].(string); !strings.Contains(notice, "Gone Trip") ||
+		!strings.Contains(notice, "no longer in your album list") {
+		t.Errorf("albumsNotice = %q, want a note that Gone Trip was removed", notice)
+	}
+	// The cache file reconciled too: gone removed, counts updated,
+	// hidden preserved, API order kept.
+	cache, exists, err := albumcache.Load(s.label.store.Path())
+	if err != nil || !exists || len(cache.Albums) != 3 {
+		t.Fatalf("cache after refresh = %+v, exists %v, err %v", cache, exists, err)
+	}
+	if cache.Albums[0].ID != "album-2" || !cache.Albums[0].Hidden || cache.Albums[0].MediaItemsCount != "6" ||
+		cache.Albums[1].ID != "album-1" || cache.Albums[1].MediaItemsCount != "4" ||
+		cache.Albums[2].ID != "album-3" || cache.Albums[2].Hidden {
+		t.Errorf("cache entries after refresh = %+v, want API order with hidden/counts reconciled", cache.Albums)
+	}
+}
+
+// A corrupt album cache is rebuilt from the API, the page warns,
+// and the corrupt bytes are kept aside — never silently destroyed.
+func TestAlbumCacheCorruptIsRebuiltAndKeptAside(t *testing.T) {
+	s, _ := newLabelTestServer(t)
+	corrupt := []byte("{not json")
+	if err := os.WriteFile(s.label.store.Path(), corrupt, 0644); err != nil {
+		t.Fatal(err)
+	}
+	state := getLabelState(t, s)
+	if albums := state["albums"].([]any); len(albums) != 2 {
+		t.Fatalf("albums after corrupt rebuild = %v, want both from the API", albums)
+	}
+	if warning, _ := state["albumsWarning"].(string); !strings.Contains(warning, "corrupt") ||
+		!strings.Contains(warning, ".corrupt") {
+		t.Errorf("albumsWarning = %q, want the corrupt cache and its kept-aside name", warning)
+	}
+	data, err := os.ReadFile(s.label.store.Path() + ".corrupt")
+	if err != nil || string(data) != string(corrupt) {
+		t.Errorf("kept-aside corrupt file = %q, err %v, want the original bytes", data, err)
+	}
+	if entry := cachedEntry(t, s, "album-1"); entry.Title != "Trip A" {
+		t.Errorf("rebuilt cache entry = %+v, want Trip A", entry)
+	}
+}
+
+// A failed background refresh keeps serving the cached list and
+// warns; the cache file is untouched.
+func TestAlbumCacheRefreshFailureKeepsCachedList(t *testing.T) {
+	s, stub := newLabelTestServer(t)
+	seedAlbumCache(t, s, []albumcache.Album{
+		{ID: "album-1", Title: "Trip A (cached)", Hidden: true},
+		{ID: "album-2", Title: "Trip B (cached)"},
+	})
+	stub.setAlbumsErr(errors.New("api down"))
+	state := waitAlbumsRefreshed(t, s)
+	albums := state["albums"].([]any)
+	if len(albums) != 1 || albums[0].(map[string]any)["title"] != "Trip B (cached)" {
+		t.Fatalf("albums after failed refresh = %v, want the cached list", albums)
+	}
+	if hidden := hiddenAlbumsFromState(t, s); len(hidden) != 1 {
+		t.Fatalf("hidden after failed refresh = %v, want album-1 still hidden", hidden)
+	}
+	if warning, _ := state["albumsWarning"].(string); !strings.Contains(warning, "Could not refresh") ||
+		!strings.Contains(warning, "cached list") {
+		t.Errorf("albumsWarning = %q, want the refresh failure with the cached list noted", warning)
+	}
+	if entry := cachedEntry(t, s, "album-1"); !entry.Hidden || entry.Title != "Trip A (cached)" {
+		t.Errorf("cache after failed refresh = %+v, want untouched", entry)
+	}
+}
+
+// A state read long after the list was fetched kicks off another
+// background refresh (a page reload hours into a server run), while
+// the regular state poll inside the staleness window does not.
+func TestAlbumCacheStaleListRefreshesAgain(t *testing.T) {
+	s, stub := newLabelTestServer(t)
+	seedAlbumCache(t, s, []albumcache.Album{{ID: "album-1", Title: "Trip A (cached)"}})
+	waitAlbumsRefreshed(t, s)
+	calls := stub.getAlbumsCalls
+
+	// Inside the window: no new refresh.
+	getLabelState(t, s)
+	if stub.getAlbumsCalls != calls {
+		t.Fatalf("state poll inside the staleness window refreshed again (%d -> %d calls)", calls, stub.getAlbumsCalls)
+	}
+
+	// Past the window: the next state read refreshes in the
+	// background and picks up the API's current list.
+	// Age the store's clock past the staleness window.
+	base := time.Now()
+	s.label.store.SetNowFunc(func() time.Time { return base.Add(albumcache.RefreshStaleAfter + time.Minute) })
+	stub.setAlbums([]*photos.Album{{ID: "album-1", Title: "Trip A"}, {ID: "album-2", Title: "Trip B"}})
+	state := waitAlbumsRefreshed(t, s)
+	if stub.getAlbumsCalls <= calls {
+		t.Error("a stale list should refresh again on the next state read")
+	}
+	if albums := state["albums"].([]any); len(albums) != 2 {
+		t.Errorf("albums after stale refresh = %v, want both", albums)
+	}
+}
+
+// Hidden is keyed by the (album ID, title) pair, not the ID alone:
+// Justin pre-creates temp albums so they are app-owned and ready,
+// hides them under their temp titles, and renames one when he uses
+// it — the rename unhides it on the next refresh. An unchanged
+// title stays hidden, a shown album's rename is just a title
+// update, and renaming back to the temp title does not re-hide.
+func TestHiddenAlbumRenameUnhidesOnRefresh(t *testing.T) {
+	s, stub := newLabelTestServer(t)
+	seedAlbumCache(t, s, []albumcache.Album{
+		{ID: "album-1", Title: "NewScriptAlbumTest1", Hidden: true},
+		{ID: "album-2", Title: "NewScriptAlbumTest2", Hidden: true},
+		{ID: "album-3", Title: "Trip C"},
+	})
+	// album-1 renamed for use, album-2 still a temp album, album-3
+	// renamed while shown.
+	stub.setAlbums([]*photos.Album{
+		{ID: "album-1", Title: "Japan 2027"},
+		{ID: "album-2", Title: "NewScriptAlbumTest2"},
+		{ID: "album-3", Title: "Trip C renamed"},
+	})
+	state := waitAlbumsRefreshed(t, s)
+	albums := state["albums"].([]any)
+	if len(albums) != 2 ||
+		albums[0].(map[string]any)["id"] != "album-1" ||
+		albums[0].(map[string]any)["title"] != "Japan 2027" ||
+		albums[1].(map[string]any)["id"] != "album-3" ||
+		albums[1].(map[string]any)["title"] != "Trip C renamed" {
+		t.Fatalf("albums after refresh = %v, want renamed album-1 unhidden and album-3 renamed, both shown", albums)
+	}
+	hidden := hiddenAlbumsFromState(t, s)
+	if len(hidden) != 1 || hidden[0].(map[string]any)["id"] != "album-2" {
+		t.Fatalf("hidden after refresh = %v, want only the unrenamed temp album-2", hidden)
+	}
+	if entry := cachedEntry(t, s, "album-1"); entry.Hidden || entry.Title != "Japan 2027" {
+		t.Errorf("cache entry for renamed album = %+v, want shown as Japan 2027", entry)
+	}
+	if entry := cachedEntry(t, s, "album-2"); !entry.Hidden {
+		t.Errorf("cache entry for temp album = %+v, want still hidden", entry)
+	}
+
+	// Renaming back to the temp title does not re-hide it: the flag
+	// was cleared by the first rename, and only Hide sets it again.
+	stub.setAlbums([]*photos.Album{
+		{ID: "album-1", Title: "NewScriptAlbumTest1"},
+		{ID: "album-2", Title: "NewScriptAlbumTest2"},
+		{ID: "album-3", Title: "Trip C renamed"},
+	})
+	if _, body := postJSON(t, s, "/api/label/albums/refresh", "{}"); !body["ok"].(bool) {
+		t.Fatalf("refresh: body %v", body)
+	}
+	state = waitAlbumsRefreshed(t, s)
+	albums = state["albums"].([]any)
+	if len(albums) != 2 || albums[0].(map[string]any)["id"] != "album-1" ||
+		albums[0].(map[string]any)["title"] != "NewScriptAlbumTest1" {
+		t.Fatalf("albums after renaming back = %v, want album-1 still shown", albums)
+	}
+	if entry := cachedEntry(t, s, "album-1"); entry.Hidden {
+		t.Errorf("cache entry after renaming back = %+v, want still shown", entry)
+	}
+}
+
+// Every album in the labelling state carries its Google Photos
+// productUrl for the "Open in Google Photos" link — visible and
+// hidden alike; an album the API gave none for travels without
+// one and the page falls back to /lr/album/<id>.
+func TestLabelStateCarriesProductURL(t *testing.T) {
+	s, _ := newLabelTestServer(t)
+	state := waitAlbumsRefreshed(t, s)
+	albums := state["albums"].([]any)
+	if albums[0].(map[string]any)["productUrl"] != "https://photos.google.com/album/trip-a" {
+		t.Errorf("album-1 productUrl = %v, want the API value", albums[0].(map[string]any)["productUrl"])
+	}
+	if _, ok := albums[1].(map[string]any)["productUrl"]; ok {
+		t.Errorf("album-2 should travel without a productUrl, got %v", albums[1])
+	}
+	// Hidden albums carry it too.
+	if _, body := postJSON(t, s, "/api/label/albums/album-1/hidden", `{"hidden":true}`); !body["ok"].(bool) {
+		t.Fatalf("hide: %v", body)
+	}
+	hidden := hiddenAlbumsFromState(t, s)
+	if len(hidden) != 1 || hidden[0].(map[string]any)["productUrl"] != "https://photos.google.com/album/trip-a" {
+		t.Errorf("hidden albums = %v, want album-1 with its productUrl", hidden)
+	}
+	// And it persisted into the cache file.
+	if entry := cachedEntry(t, s, "album-1"); entry.ProductURL != "https://photos.google.com/album/trip-a" {
+		t.Errorf("cache entry productUrl = %q, want persisted", entry.ProductURL)
+	}
+}

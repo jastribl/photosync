@@ -1,0 +1,218 @@
+/* Findmissing web UI: plain CSS, no dependencies. Dark by default (light via the sidebar toggle), roomy,
+   one accent colour; the photos in the diff are the focus. */
+
+header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+
+
+main {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 16px 24px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+
+
+label { display: block; font-weight: 600; margin-bottom: 8px; }
+
+
+.status { min-height: 1.2em; }
+
+.actions { display: flex; align-items: center; gap: 10px; margin: 8px 0 12px; }
+
+.select-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 10px;
+  font-size: 14px;
+}
+.select-row label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.select-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
+
+.exclude {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0 12px;
+  font-size: 14px;
+}
+
+.exclude input[type="date"] {
+  padding: 6px 8px;
+  font: inherit;
+  color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+/* Save rows under each pick step (shared .save-row); the Load
+   saved dialog and its rows are the shared component in
+   shared.css, same as sort/labelling. */
+.save-row input { flex: 1; min-width: 160px; }
+
+/* Lightbox: dark overlay, photo centred, arrows on the sides. */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(15, 23, 42, 0.88);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: zoom-out;
+}
+.lightbox-content {
+  position: relative;
+  max-width: 92vw;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: default;
+}
+.lightbox-content img {
+  max-width: 92vw;
+  max-height: 84vh;
+  object-fit: contain;
+  border-radius: 8px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+  background: #111;
+}
+.lightbox-caption { color: #e5e7eb; font-size: 13px; margin: 10px 0 0; text-align: center; }
+.lightbox-close {
+  position: absolute;
+  top: -44px;
+  right: 0;
+  background: transparent;
+  border: none;
+  color: #fff;
+  font-size: 30px;
+  line-height: 1;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.lightbox-close:hover { background: transparent; color: #cbd5e1; }
+.lightbox-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 26px;
+  line-height: 1;
+  padding: 0 0 3px;
+  cursor: pointer;
+}
+.lightbox-nav:hover { background: rgba(255, 255, 255, 0.32); }
+.lightbox-nav.prev { left: -56px; }
+.lightbox-nav.next { right: -56px; }
+
+@media (max-width: 760px) {
+  .lightbox-nav.prev { left: 4px; }
+  .lightbox-nav.next { right: 4px; }
+}
+
+.row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.thumb {
+  flex: 0 0 72px;
+  width: 72px;
+  height: 72px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  cursor: pointer;
+}
+
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.thumb .video-badge {
+  position: absolute;
+  right: 5px;
+  bottom: 3px;
+  color: #fff;
+  font-size: 14px;
+  line-height: 1;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
+
+.row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  margin: 0;
+  cursor: pointer;
+}
+
+.meta { min-width: 0; }
+.meta-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.meta-top .filename { min-width: 0; }
+.filename { font-weight: 600; overflow-wrap: anywhere; }
+.taken { color: var(--muted); font-size: 13px; }
+
+.photos-link {
+  flex: 0 0 auto;
+  font-size: 13px;
+  color: var(--accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.photos-link:hover { text-decoration: underline; }
+
+.lightbox-photos-link {
+  display: block;
+  color: #e5e7eb;
+  font-size: 13px;
+  text-align: center;
+  margin-top: 8px;
+  text-decoration: none;
+}
+.lightbox-photos-link:hover { text-decoration: underline; }
+
+/* The diff-direction toggle: two buttons, the active one filled. */
+
+details { margin-top: 16px; }
+details summary { cursor: pointer; font-weight: 600; }
+
+/* Left rail: the same chrome as the photosync app pages — folder
+   block when mounted in the app, steps as a vertical tab list, the
+   Album diff tool below them, and the theme toggle at the bottom.
+   (Same rules in webui's style.css, sort.css, and label.css.) */
+.app-main { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; }
+
+/* Continue-to-labelling footer link (mounted step 3 only),
+   matching the sort step's continue link. */
+.continue-row { margin: 16px 0 4px; }
+.continue { font-size: 14px; font-weight: 600; color: var(--accent); text-decoration: none; }
+.continue:hover { text-decoration: underline; }

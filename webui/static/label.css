@@ -1,0 +1,183 @@
+/* Label albums web UI: shared palette and spacing with the naming UI
+   (style.css), so the two pages read as one app. */
+
+header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+
+.header-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-top: 2px; }
+
+.nav-link { display: inline-block; margin-top: 8px; font-size: 13px; color: var(--accent); text-decoration: none; }
+.nav-link:hover { text-decoration: underline; }
+
+.hint { margin: 12px 24px; max-width: 900px; }
+.error { margin: 12px 24px; }
+.albums-notice { margin-left: 0; margin-right: 0; }
+
+section { max-width: 1100px; margin: 0 auto; padding: 8px 24px; }
+section h2 { font-size: 16px; margin: 16px 0 6px; }
+section h3 { font-size: 14px; margin: 12px 0 4px; }
+
+/* Albums heading row: Refresh sits right-aligned on the same line
+   as the heading instead of crowding the line underneath it. */
+.albums-heading-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.albums-heading-row h2 { margin: 16px 0 6px; }
+.albums-refresh { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+
+/* Albums: one card per album, with its pick status and actions. */
+.album-list { list-style: none; margin: 0; padding: 0; }
+.album {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+/* Album heading line: title left, "Open in Google Photos" right. */
+.album-heading { display: flex; align-items: baseline; gap: 12px; }
+.album-title { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.album-status { margin: 6px 0 8px; font-size: 13px; color: var(--muted); }
+.album-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* Transient "✓ Saved!" beside the Save button after a save lands. */
+.album-actions .hide-album { margin-left: auto; color: var(--muted); }
+
+/* Saved-pick load in flight: a small spinner on that album's card
+   while the load runs in the background (the dialog closed at
+   once); a failed load's message lands on the card too. */
+.album-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.album-load-error { margin: 0 0 8px; }
+
+/* Hidden albums: collapsed under the album list, one Unhide per row. */
+.hidden-albums { margin-top: 14px; }
+.hidden-albums summary { cursor: pointer; font-weight: 600; color: var(--muted); font-size: 14px; }
+.hidden-albums summary:hover { color: var(--accent); }
+.hidden-albums .hint { margin: 8px 0; }
+.hidden-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.hidden-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.hidden-row:last-child { border-bottom: none; }
+.hidden-title { min-width: 0; overflow-wrap: anywhere; color: var(--muted); }
+.hidden-row button { flex-shrink: 0; }
+
+/* Plans: one card per selected album, every folder a row with a
+   checkbox. A folder with no photos in the album, or unchecked
+   for the run, greys out with its reason beside it. The exact
+   label text that will be written is an inline input per enabled
+   row, so one album's label for a folder can differ from another
+   album's (and from the folder name); edited items are marked,
+   with a per-item Reset. */
+.plan {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+.plan-list { list-style: none; margin: 0 0 10px; padding: 0; font-size: 13px; }
+.plan-list li { padding: 4px 0; border-bottom: 1px solid var(--border); }
+.plan-list li:last-child { border-bottom: none; }
+.plan-text { font-weight: 600; }
+.plan-hint { margin: 4px 0 8px; }
+.plan-text-input { width: min(340px, 60%); font-weight: 600; }
+.plan-edited { color: var(--warn-text); font-size: 12px; font-weight: 600; }
+.plan-reset { padding: 2px 8px; font-size: 12px; color: var(--muted); }
+.plan-note { color: var(--muted); }
+.plan-ambiguous { color: var(--danger); }
+.plan-row { display: flex; align-items: center; gap: 8px; }
+.plan-row input[type="checkbox"] { flex-shrink: 0; margin: 0; }
+.plan-disabled { color: var(--muted); }
+.plan-disabled .plan-text { color: var(--muted); font-weight: 400; }
+
+/* Run progress line in the walkthrough (counts, pending
+   included); per-label results are chips on the plan rows. */
+.run-status { font-weight: 600; }
+.run-chip { font-size: 12px; font-weight: 600; }
+.run-chip-added { color: var(--ok); }
+.run-chip-failed { color: var(--danger); }
+.run-chip-skipped, .run-chip-pending { color: var(--muted); }
+.run-chip-labelling { color: var(--accent); }
+.run-chip-labelling .spinner { margin: 0 0 0 2px; }
+
+/* Setup: compact plan summary on a picked album's card, and the
+   Start labelling block under the album list. */
+.album-plan-summary { margin: 2px 0 8px; font-size: 13px; color: var(--muted); }
+.album-plan-summary.album-done { color: var(--ok); font-weight: 600; }
+.start-labelling {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin: 14px 0 4px;
+}
+.start-labelling button { padding: 9px 18px; font-size: 14px; font-weight: 600; }
+
+/* Walkthrough header + navigation. */
+.walk-heading { display: flex; align-items: baseline; gap: 12px; margin-bottom: 6px; }
+.walk-heading h2 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+.walk-progress { color: var(--muted); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.walk-nav {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; margin-top: 14px; padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.walk-nav-right { display: flex; gap: 8px; }
+.walk-summary { list-style: none; margin: 0 0 10px; padding: 0; font-size: 14px; }
+.walk-summary li { padding: 5px 0; border-bottom: 1px solid var(--border); }
+.walk-summary li:last-child { border-bottom: none; }
+
+/* Left rail: the folder block on top (photosync app), then the
+   steps as a vertical tab list; main content sits to the right.
+   (Same rules in style.css, sort.css, and label.css.) */
+/* The shell fits the viewport exactly: the page itself never
+   scrolls, so nothing can slide under the title bar. Scrolling
+   happens inside the rail and each page's content region. */
+.app-main { flex: 1; min-width: 0; min-height: 0; }
+
+/* Anchor hover preview: the anchor filename in a plan row pops the
+   anchor photo up above itself, so he can see where the label
+   will land. The image loads on first hover (label.js); a stale
+   base URL degrades the popup to filename + "preview
+   unavailable". */
+.anchor-hover { position: relative; text-decoration: underline dotted; cursor: default; }
+.anchor-popup {
+  display: none;
+  position: absolute; left: 50%; bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  z-index: 30;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); box-shadow: var(--shadow);
+  padding: 6px; text-align: center;
+}
+.anchor-hover:hover .anchor-popup, .anchor-hover:focus .anchor-popup { display: block; }
+.anchor-popup img { display: block; max-width: 240px; max-height: 240px; border-radius: 6px; }
+.anchor-unavailable .anchor-popup img { display: none; }
+.anchor-popup-name { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+
+.plan-actions { display: flex; align-items: center; gap: 14px; }
+
+/* Labelling page: the main column scrolls inside the shell, with the
+   title bar sticky at its top; the page itself never scrolls. */
+.app-main { overflow-y: auto; }
+
+/* Album filter bar sits above the setup list, aligned with the
+   section column; hidden during the walkthrough. */
+#album-filter-bar { max-width: 1100px; margin: 0 auto; padding: 8px 24px 0; }
+#album-filter-bar .album-filter { margin-bottom: 0; }

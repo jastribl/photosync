@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sort photos</title>
+<script src="/theme.js"></script>
+<link rel="stylesheet" href="/shared.css">
+<link rel="stylesheet" href="/sort.css">
+</head>
+<body>
+<div class="app-layout">
+<!--STEP_NAV-->
+<div class="app-main">
+<div class="pinned-header">
+<div data-quota-header></div>
+<header>
+  <h1>Sort photos</h1>
+</header>
+</div>
+<p class="hint">Pictures sitting loose in the folder (not yet split into <code>YYYY-MM-DD</code> date folders) are listed below. Sort them with the Picker — pick the new photos in Google Photos, and each matching file moves into its date folder — by dates, using each file's own date with no picking, or with both dates: files whose file and Google dates agree sort as-is, and disagreements ask you to choose before anything moves. Anything left over can be sorted by hand; hit Refresh afterwards. Naming unlocks once no loose pictures remain.</p>
+<p id="error" class="error" hidden></p>
+<section id="folder-main" aria-label="Folder">
+  <h2>Folder</h2>
+  <p class="hint">Current folder: <code id="folder-root"></code></p>
+  <div class="folder-actions">
+    <button id="folder-choose-btn" type="button">Choose folder…</button>
+    <input id="folder-path-input" type="text" size="48" placeholder="path/to/photos" autocomplete="off" spellcheck="false" aria-label="Folder path">
+    <button id="folder-path-btn" type="button">Open this folder</button>
+  </div>
+  <p id="folder-error" class="error" hidden></p>
+</section>
+<section id="sort-main" aria-label="Sort"></section>
+<section id="sort-last" aria-label="Last sort"></section>
+<dialog id="saved-action-dialog" aria-labelledby="saved-action-title">
+  <h2 id="saved-action-title"></h2>
+  <p id="saved-action-message" class="dialog-hint"></p>
+  <div class="dialog-actions">
+    <button type="button" data-action="saved-action-cancel">Cancel</button>
+    <button type="button" data-action="saved-action-add-new">Add new</button>
+    <button type="button" class="primary" data-action="saved-action-overwrite">Overwrite</button>
+    <button type="button" class="danger" data-action="saved-action-delete">Delete</button>
+  </div>
+</dialog>
+<footer>
+  <a id="continue-naming" class="continue" href="/name">Continue to naming →</a> <span id="continue-note" class="hint"></span>
+</footer>
+</div>
+</div>
+<script src="/saved.js"></script>
+<script src="/picker.js"></script>
+<script src="/sort.js"></script>
+<script src="/quotas-header.js"></script>
+</body>
+</html>

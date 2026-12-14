@@ -1,0 +1,644 @@
+// Command albumdiff: which of a set of pictures are missing from an
+// album. It opens Picker sessions — first the album, then the pictures
+// to compare, as many picture picks as needed — and shows the diff in
+// a web page.
+//
+// The two sides are the point: a Picker session returns a flat list of
+// picked items with no record of where each came from, so one session
+// cannot separate "the album" from "my pictures". The album pick is
+// how the app learns exactly what is in an album at all — the Library
+// API cannot list it, since user-added photos in an album are invisible
+// to the app (verified Nov 2026), and the shared-album API is gone. In
+// the Picker, albums are not shown directly: the user searches for the
+// album title (or opens it under Collections) and selects its photos.
+//
+// The diff itself is by lowercase filename plus creation time (see
+// Diff): Picker IDs are session-scoped, so the same photo gets a
+// different ID in each session and cannot be matched on ID. The
+// pictures side accumulates across sessions (each pick is capped at
+// 2,000 items), merging by the same key so a photo picked twice is
+// counted once.
+//
+// Thumbnails are proxied through this server (/api/thumb): a Picker
+// base URL needs an Authorization header to download, which a plain
+// <img> cannot send, so handing the base URL to the page shows broken
+// images. The server fetches the sized JPEG (=w400 by default, which
+// also converts HEIC) with the user's token and streams it to the
+// page; the lightbox asks for a wider one (=w1600) through the same
+// endpoint. Videos show a thumbnail frame (with a ▶ badge); playback
+// is via the row's Google Photos link (the in-app video viewer was
+// cut Dec 13, 2026). The sessions are deliberately not deleted
+// after the fetch — deleting a session revokes access to its picked
+// items' base URLs, which the thumbnails need while the page is open.
+//
+// The Picker cannot pre-fill a selection: PickingConfig holds only
+// maxItemCount, so every pick starts empty. Editing a selection is
+// therefore done here, not in the Picker — more picks accumulate, and
+// a date-range exclusion drops a range from the comparison without
+// re-picking.
+//
+// The frontend uses relative paths throughout (assets, api/ calls,
+// thumbnail URLs), so the same server works standalone at /
+// (cmd/albumdiff, the manual backup) and mounted under a subpath
+// in the photosync app (/albumdiff/, via http.StripPrefix),
+// where it is step 3 of the flow (sort, name, album diff, label —
+// it helps add pictures to albums before labelling). It needs no
+// root folder and is never gated, so in the app it works before a
+// folder is chosen and before naming is complete; its state lives
+// in this server, so switching steps and back loses nothing. Saved
+// selections are the shared cache/saved-picker-sessions.json list,
+// same as the labelling page — one shared store in-process when
+// mounted; running standalone and in-app at once has the usual
+// cross-process load-once caveat.
+package albumdiff
+
+import (
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jastribl/photosync/photos"
+	"github.com/jastribl/photosync/pickerpick"
+	"github.com/jastribl/photosync/preferences"
+	"github.com/jastribl/photosync/quotas"
+	"github.com/jastribl/photosync/savedselections"
+	"github.com/jastribl/photosync/suggest"
+	"github.com/jastribl/photosync/webassets"
+)
+
+//go:embed static/index.html
+var indexHTML []byte
+
+//go:embed static/app.js
+var appJS []byte
+
+//go:embed static/style.css
+var styleCSS []byte
+
+// DefaultPort is the port the web UI listens on. suggestnames uses
+// 8765, so this one uses 8766 — the two can run at once.
+const DefaultPort = 8766
+
+// pickState is one side of the diff: the shared Picker lifecycle
+// state (session, fetched items, append/stale flags).
+type pickState = pickerpick.Pick
+
+// mediaRef is what the media proxy needs for one picked item: the
+// base URL to fetch, and the session it came from (kept for the day
+// the proxy needs it; the fetch itself only needs the base URL and
+// the user's token). It covers photos and videos alike.
+type mediaRef struct {
+	baseURL   string
+	sessionID string
+	// addedAt is when the base URL was registered. Base URLs live
+	// about 60 minutes; entries older than mediaRefTTL are pruned
+	// (on insert and on access) so the map stays bounded by live
+	// picks instead of growing until Start over. A zero addedAt
+	// (tests) is treated as unknown age and kept.
+	addedAt time.Time
+}
+
+// mediaRefTTL is how long a registered base URL is kept: Google's
+// base URLs expire after about 60 minutes, and an expired entry
+// only fails to load, so pruning it loses nothing.
+const mediaRefTTL = time.Hour
+
+// registerMediaLocked records picked items for the thumbnail
+// proxy, pruning expired entries first. Call with s.mu held.
+func (s *Server) registerMediaLocked(items []*photos.MediaItem) {
+	s.pruneMediaLocked(time.Now())
+	for _, item := range items {
+		if item.BaseURL != "" {
+			s.media[item.ID] = mediaRef{baseURL: item.BaseURL, addedAt: time.Now()}
+		}
+	}
+}
+
+func (s *Server) pruneMediaLocked(now time.Time) {
+	for id, ref := range s.media {
+		if !ref.addedAt.IsZero() && now.Sub(ref.addedAt) > mediaRefTTL {
+			delete(s.media, id)
+		}
+	}
+}
+
+// mediaRefLocked looks up one proxy entry, pruning it first if its
+// base URL has expired. Call with s.mu held.
+func (s *Server) mediaRefLocked(id string) (mediaRef, bool) {
+	ref, ok := s.media[id]
+	if ok && !ref.addedAt.IsZero() && time.Since(ref.addedAt) > mediaRefTTL {
+		delete(s.media, id)
+		return mediaRef{}, false
+	}
+	return ref, ok
+}
+
+// Server is the albumdiff web UI: the album pick, the accumulating
+// pictures picks, and the diff between them.
+type Server struct {
+	client *photos.Client
+	mux    *http.ServeMux
+	// fetchMedia fetches a media URL with the user's token. It is a
+	// field so tests can stub it; in production it is the client's
+	// authenticated request.
+	fetchMedia func(req *http.Request) (*http.Response, error)
+
+	mu       sync.Mutex
+	album    pickState
+	pictures pickState
+	media    map[string]mediaRef
+	// savedStore is the named Picker selections (see saved.go).
+	// Mounted in the app it is the app's shared store (SetSavedStore),
+	// so saves here are visible in labelling/sort immediately;
+	// standalone it is this process's own store over the same file.
+	savedStore *savedselections.Store
+	// fetchSessionItems re-lists a Picker session's items. It is a
+	// field so tests can stub it; in production it is the client's
+	// authenticated call.
+	fetchSessionItems func(sessionID string) ([]*photos.MediaItem, error)
+	// newPickerSession creates a Picker session. It is a field so
+	// tests can stub it; in production it is the client's call.
+	newPickerSession func() (*photos.PickerSession, error)
+	// railRenderer renders the left sidebar. Mounted in the
+	// photosync app, the app supplies its own rail (folder block,
+	// steps, theme toggle); standalone, a matching rail links back
+	// to the app's steps.
+	railRenderer func() string
+	// prefsPath is the shared website-preferences file
+	// (cache/preferences.json — theme today, extensible), the same
+	// one the app reads, so the theme is a single value across
+	// mounted and standalone. Tests point it at a temp file.
+	prefsPath string
+	// quotasURL is where the shared quota header's link opens
+	// the management page: the app's page standalone (default),
+	// "/quotas" when mounted in the app (SetQuotasURL).
+	quotasURL string
+	// stockProvider supplies the rail low-stock badge state for
+	// the header poll. Mounted in the app, the app passes its
+	// album-cache-backed provider; standalone this server has no
+	// album cache, so it stays nil and the count reports unknown
+	// — no badge, never a false warning.
+	stockProvider func() quotas.Stock
+}
+
+// NewServer builds the web UI around an already-authenticated Photos
+// client.
+func NewServer(client *photos.Client) *Server {
+	s := &Server{client: client, mux: http.NewServeMux(), media: map[string]mediaRef{}, savedStore: savedselections.NewStore(savedselections.DefaultPath), prefsPath: preferences.DefaultPath, quotasURL: "/quotas"}
+	s.fetchMedia = func(req *http.Request) (*http.Response, error) {
+		return client.DoWithAuth(req)
+	}
+	s.fetchSessionItems = func(sessionID string) ([]*photos.MediaItem, error) {
+		if s.client == nil {
+			return nil, fmt.Errorf("no Photos client")
+		}
+		return s.client.GetAllMediaItemsForSessionID(sessionID)
+	}
+	s.newPickerSession = func() (*photos.PickerSession, error) {
+		if s.client == nil {
+			return nil, fmt.Errorf("no Photos client")
+		}
+		return s.client.NewPickerSession()
+	}
+	s.routes()
+	return s
+}
+
+// pickerClient adapts the server's stubbable fields to the shared
+// Picker lifecycle client.
+type pickerClient struct{ s *Server }
+
+func (c pickerClient) NewPickerSession() (*photos.PickerSession, error) {
+	return c.s.newPickerSession()
+}
+func (c pickerClient) GetSessionInfo(sessionID string) (*photos.PickerSession, error) {
+	if c.s.client == nil {
+		return nil, fmt.Errorf("no Photos client")
+	}
+	return c.s.client.GetSessionInfo(sessionID)
+}
+func (c pickerClient) GetAllMediaItemsForSessionID(sessionID string) ([]*photos.MediaItem, error) {
+	return c.s.fetchSessionItems(sessionID)
+}
+
+// startPick opens a Picker session into one side and writes the
+// picker URI response. reset replaces the side wholesale first
+// (album pick, pictures reselect); otherwise the side's items stay
+// and the new batch appends (add-more).
+func (s *Server) startPick(w http.ResponseWriter, side *pickState, reset, appendMode bool) {
+	session, err := s.newPickerSession()
+	if err != nil {
+		http.Error(w, fmt.Sprintf("could not create a Picker session: %v", err), http.StatusInternalServerError)
+		return
+	}
+	s.mu.Lock()
+	if reset {
+		*side = pickState{}
+	}
+	uri := side.Begin(session, pickerpick.StartOptions{Append: appendMode, Clear: reset})
+	s.mu.Unlock()
+	writeJSON(w, map[string]string{"pickerUri": uri})
+}
+
+// Handler returns the server's HTTP handler.
+func (s *Server) Handler() http.Handler { return s.mux }
+
+// SetRailRenderer supplies the sidebar HTML for the page, replacing
+// the standalone rail. The photosync app uses it so the mounted
+// diff tool carries the app's rail (current folder, steps, theme
+// toggle) and looks like part of the app.
+func (s *Server) SetRailRenderer(render func() string) {
+	s.railRenderer = render
+}
+
+// SetPreferencesPath points the tool at a specific website-
+// preferences file. The photosync app passes its own path so the
+// mounted diff tool and the app share the one theme value.
+func (s *Server) SetPreferencesPath(path string) {
+	s.prefsPath = path
+}
+
+// SetStockProvider supplies the low-stock badge state for the
+// header poll. The photosync app passes its own provider when
+// mounting the tool, so the mounted diff page's badge matches
+// every other app page; standalone it is never set.
+func (s *Server) SetStockProvider(provider func() quotas.Stock) {
+	s.stockProvider = provider
+}
+
+// SetSavedStore supplies the shared saved-selections store. The
+// photosync app passes its own when mounting the tool, so the diff
+// page and labelling/sort share one list in-process; standalone the
+// server keeps its own store over the same file.
+func (s *Server) SetSavedStore(store *savedselections.Store) {
+	s.savedStore = store
+}
+
+// defaultRail is the sidebar when the tool runs on its own
+// port: the same shared rail as every other page (webassets.Rail)
+// with the steps and side tools linking to the photosync app and
+// the diff tool marked current. No folder block (this server has
+// no folder) and no low-stock badge (no album cache here; the
+// header poll reports the count unknown).
+func defaultRail(theme string) string {
+	return webassets.Rail{
+		Current: "diff",
+		Steps: []webassets.RailStep{
+			{ID: "sort", Label: "1 · Sort", Href: "/sort"},
+			{ID: "name", Label: "2 · Name folders", Href: "/name"},
+			{ID: "diff", Label: "3 · Album diff", Href: "/albumdiff/"},
+			{ID: "label", Label: "4 · Label albums", Href: "/label"},
+		},
+		ManageAlbumsHref: "/managealbums/",
+		Theme:            theme,
+	}.HTML()
+}
+
+func (s *Server) routes() {
+	s.mux.HandleFunc("GET /", s.handleIndex)
+	s.mux.HandleFunc("GET /app.js", webassets.JSHandler(appJS))
+	s.mux.HandleFunc("GET /style.css", webassets.CSSHandler(styleCSS))
+	s.mux.HandleFunc("GET /theme.js", webassets.ServeThemeJS)
+	s.mux.HandleFunc("POST /api/auth/reauth", photos.ReauthHandler(s.client))
+	s.mux.HandleFunc("GET /shared.css", webassets.ServeSharedCSS)
+	s.mux.HandleFunc("GET /saved.js", webassets.ServeSavedJS)
+	s.mux.HandleFunc("GET /picker.js", webassets.ServePickerJS)
+	s.mux.HandleFunc("GET /quotas-header.js", webassets.ServeQuotasHeaderJS)
+	s.mux.HandleFunc("GET /api/quotas/state", func(w http.ResponseWriter, r *http.Request) {
+		quotas.Handler(photos.DefaultUsagePath, suggest.DefaultUsagePath, s.quotasURL, s.stockProvider, s.client.AuthExpired)(w, r)
+	})
+	s.mux.HandleFunc("GET /api/preferences", s.handlePreferences)
+	s.mux.HandleFunc("POST /api/preferences", s.handlePreferences)
+	s.mux.HandleFunc("GET /api/state", s.handleState)
+	s.mux.HandleFunc("GET /api/thumb", s.handleThumb)
+	s.mux.HandleFunc("POST /api/album/start", s.handleAlbumStart)
+	s.mux.HandleFunc("POST /api/album/add", s.handleAlbumAdd)
+	s.mux.HandleFunc("GET /api/album/status", s.handleAlbumStatus)
+	s.mux.HandleFunc("POST /api/reset", s.handleReset)
+	s.mux.HandleFunc("POST /api/pictures/start", s.handlePicturesStart)
+	s.mux.HandleFunc("GET /api/pictures/status", s.handlePicturesStatus)
+	s.mux.HandleFunc("POST /api/pictures/reselect", s.handlePicturesReselect)
+	s.mux.HandleFunc("POST /api/saved", s.handleSavedSave)
+	s.mux.HandleFunc("POST /api/saved/load", s.handleSavedLoad)
+	s.mux.HandleFunc("POST /api/saved/delete", s.handleSavedDelete)
+}
+
+func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	rail := defaultRail(preferences.Theme(s.prefsPath))
+	if s.railRenderer != nil {
+		rail = s.railRenderer()
+	}
+	html := strings.Replace(string(indexHTML), "<!--STEP_NAV-->", rail, 1)
+	// Mounted in the app as step 3, the page ends with a continue
+	// link to labelling (step 4), completing the step chain.
+	// Standalone there is no next step on this server, so no link.
+	continueLink := ""
+	if s.railRenderer != nil {
+		continueLink = `<p class="continue-row"><a class="continue" href="/label">Continue to labelling →</a></p>`
+	}
+	html = strings.Replace(html, "<!--CONTINUE-->", continueLink, 1)
+	// Stamp the stored theme on <html> so the first paint is
+	// already right — no flash of the wrong theme.
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write(preferences.InjectTheme([]byte(html), s.prefsPath))
+}
+
+// handlePreferences serves the shared website preferences
+// (cache/preferences.json): GET the object, POST merges into it.
+// Same file the app uses, so the theme toggle here and there are
+// one value.
+func (s *Server) handlePreferences(w http.ResponseWriter, r *http.Request) {
+	preferences.Handler(s.prefsPath)(w, r)
+}
+
+// itemJSON is one photo in the diff, as the page shows it. Thumb is
+// the list thumbnail and Full the wider lightbox image (a frame for
+// videos); IsVideo drives the ▶ badge.
+type itemJSON struct {
+	ID       string `json:"id"`
+	Filename string `json:"filename"`
+	Taken    string `json:"taken"`
+	Thumb    string `json:"thumb"`
+	Full     string `json:"full"`
+	IsVideo  bool   `json:"isVideo"`
+}
+
+type stateJSON struct {
+	// Step is album (pick the album), pictures (pick the pictures to
+	// compare), or done (both picked, diff shown). It is derived from
+	// what has been picked, not stored, so it cannot go stale.
+	Step             string                 `json:"step"`
+	AlbumPicker      string                 `json:"albumPicker"`
+	AlbumDone        bool                   `json:"albumDone"`
+	AlbumCount       int                    `json:"albumCount"`
+	PicturesPicker   string                 `json:"picturesPicker"`
+	PicturesPickDone bool                   `json:"picturesPickDone"`
+	PicturesCount    int                    `json:"picturesCount"`
+	ExcludedCount    int                    `json:"excludedCount"`
+	Saved            []savedselections.Meta `json:"saved,omitempty"`
+	SavedCorrupt     bool                   `json:"savedCorrupt,omitempty"`
+	AlbumStale       string                 `json:"albumStale,omitempty"`
+	PicturesStale    string                 `json:"picturesStale,omitempty"`
+	Missing          []itemJSON             `json:"missing,omitempty"`
+	Present          []itemJSON             `json:"present,omitempty"`
+}
+
+// thumbURL is the thumbnail URL for a picked item: the same-origin
+// proxy, which fetches the sized JPEG with the user's token. A
+// video's base URL serves a thumbnail frame with the image
+// parameters; -no drops the play-button overlay Google bakes into
+// video thumbnails. An item with no base URL gets none.
+func thumbURL(item *photos.MediaItem) string {
+	if item.BaseURL == "" {
+		return ""
+	}
+	if strings.HasPrefix(item.MimeType, "video/") {
+		return "api/thumb?item=" + url.QueryEscape(item.ID) + "&w=400&h=300&no=1"
+	}
+	return "api/thumb?item=" + url.QueryEscape(item.ID)
+}
+
+// fullURL is the lightbox image for a picked item: the same proxy at
+// 1600px wide, which also converts HEIC to JPEG. A video gets a
+// larger frame; playback is via the Google Photos link.
+func fullURL(item *photos.MediaItem) string {
+	if item.BaseURL == "" {
+		return ""
+	}
+	if strings.HasPrefix(item.MimeType, "video/") {
+		return "api/thumb?item=" + url.QueryEscape(item.ID) + "&w=1600&h=1200&no=1"
+	}
+	return "api/thumb?item=" + url.QueryEscape(item.ID) + "&w=1600"
+}
+
+func toItemJSON(item *photos.MediaItem) itemJSON {
+	return itemJSON{
+		// The Picker ID is the Library media item ID, and it builds
+		// the direct Google Photos link (photos.google.com/lr/photo/<id>)
+		// the row shows. It is not displayed in the UI anymore.
+		ID:       item.ID,
+		Filename: item.Filename,
+		Taken:    item.MediaMetadata.CreationTime,
+		Thumb:    thumbURL(item),
+		Full:     fullURL(item),
+		IsVideo:  strings.HasPrefix(item.MimeType, "video/"),
+	}
+}
+
+// exclusionRange reads the date-range exclusion from the request's
+// from/to query parameters. The exclusion is URL state owned by the
+// page (?from=YYYY-MM-DD&to=YYYY-MM-DD), sent with every state
+// request; the server stores nothing. Either end may be empty.
+func exclusionRange(r *http.Request) (from, to string, err error) {
+	from, to = r.URL.Query().Get("from"), r.URL.Query().Get("to")
+	for _, d := range []string{from, to} {
+		if d == "" {
+			continue
+		}
+		if _, err := time.Parse("2006-01-02", d); err != nil {
+			return "", "", fmt.Errorf("not a date (YYYY-MM-DD): %q", d)
+		}
+	}
+	return from, to, nil
+}
+
+func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
+	excludeFrom, excludeTo, err := exclusionRange(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	savedMetas, savedCorrupt := s.savedStore.Metas()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := stateJSON{
+		AlbumPicker:      s.album.PickerURI,
+		AlbumDone:        s.album.Done,
+		AlbumCount:       len(s.album.Items),
+		PicturesPicker:   s.pictures.PickerURI,
+		PicturesPickDone: s.pictures.Done,
+		PicturesCount:    len(s.pictures.Items),
+		Saved:            savedMetas,
+		SavedCorrupt:     savedCorrupt,
+		AlbumStale:       s.album.Stale,
+		PicturesStale:    s.pictures.Stale,
+	}
+	compared := ApplyExclusion(s.pictures.Items, excludeFrom, excludeTo)
+	st.ExcludedCount = len(s.pictures.Items) - len(compared)
+	st.Step = "album"
+	if s.album.Done {
+		st.Step = "pictures"
+	}
+	// The diff shows as soon as there are pictures to compare — there
+	// is no "show the diff" step anymore. Adding more pictures just
+	// grows the set and the diff updates.
+	if s.album.Done && len(s.pictures.Items) > 0 {
+		st.Step = "done"
+		missing, present := Diff(s.album.Items, compared)
+		for _, item := range missing {
+			st.Missing = append(st.Missing, toItemJSON(item))
+		}
+		for _, item := range present {
+			st.Present = append(st.Present, toItemJSON(item))
+		}
+	}
+	writeJSON(w, st)
+}
+
+// thumbSuffix builds the size suffix for a base URL from the w, h
+// and no query parameters: "=w400" for a photo, "=w400-h300-no" for
+// a video thumbnail frame (the -no drops the play-button overlay).
+// Widths and heights are clamped to [100, 4000].
+func thumbSuffix(w, h, no string) string {
+	width := 400
+	if n, err := strconv.Atoi(w); err == nil {
+		width = min(max(n, 100), 4000)
+	}
+	suffix := fmt.Sprintf("=w%d", width)
+	if n, err := strconv.Atoi(h); err == nil && n >= 100 && n <= 4000 {
+		suffix += fmt.Sprintf("-h%d", n)
+	}
+	if no == "1" {
+		suffix += "-no"
+	}
+	return suffix
+}
+
+// handleThumb serves one thumbnail through the server: it fetches the
+// picked item's base URL (sized per the w/h/no parameters, 400px wide
+// by default, which also converts HEIC to JPEG) with the user's token
+// and streams it to the page. A plain <img> to the base URL cannot
+// send the Authorization header, so the browser gets a 403 and the
+// thumbnail breaks — that is why this proxy exists. Base URLs live
+// about 60 minutes, so a stale page's thumbnails fail here with a 502
+// and the page drops the image.
+func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("item")
+	if id == "" {
+		http.Error(w, "missing item", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	ref, ok := s.mediaRefLocked(id)
+	s.mu.Unlock()
+	if !ok {
+		http.Error(w, "unknown thumbnail", http.StatusNotFound)
+		return
+	}
+	q := r.URL.Query()
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, ref.baseURL+thumbSuffix(q.Get("w"), q.Get("h"), q.Get("no")), nil)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("could not build the thumbnail request: %v", err), http.StatusInternalServerError)
+		return
+	}
+	resp, err := s.fetchMedia(req)
+	if err != nil {
+		log.Printf("albumdiff: thumbnail %s: fetch failed: %v", id, err)
+		http.Error(w, fmt.Sprintf("could not fetch the thumbnail: %v", err), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("albumdiff: thumbnail %s: upstream %d", id, resp.StatusCode)
+		http.Error(w, "could not fetch the thumbnail", http.StatusBadGateway)
+		return
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	if _, err := io.Copy(w, resp.Body); err != nil {
+		log.Printf("could not stream thumbnail %s: %v", id, err)
+	}
+}
+
+// handleAlbumStart picks the album, swapping only the album side:
+// the pictures and the URL date exclusion stay exactly as they are,
+// so swapping albums never forces a re-pick of the pictures.
+func (s *Server) handleAlbumStart(w http.ResponseWriter, r *http.Request) {
+	s.startPick(w, &s.album, true, false)
+}
+
+// handleAlbumAdd picks another batch into the album on top of what
+// is already there — how an album bigger than the 2,000-item
+// per-session cap is built. The pictures and exclusion are untouched.
+func (s *Server) handleAlbumAdd(w http.ResponseWriter, r *http.Request) {
+	s.startPick(w, &s.album, false, true)
+}
+
+// handleReset clears the current comparison — the album, the
+// pictures and the thumbnail cache. The saved selections are
+// untouched: they are how he gets back to where he was.
+func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	s.album = pickState{}
+	s.pictures = pickState{}
+	s.media = map[string]mediaRef{}
+	s.mu.Unlock()
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// handlePicturesStart adds another pictures batch to the ones
+// already picked — it never clears them.
+func (s *Server) handlePicturesStart(w http.ResponseWriter, r *http.Request) {
+	s.startPick(w, &s.pictures, false, true)
+}
+
+// handlePicturesReselect drops the picked pictures and starts a
+// fresh pictures pick: the album stays, and the page clears the URL
+// date exclusion, which belonged to the old pictures.
+func (s *Server) handlePicturesReselect(w http.ResponseWriter, r *http.Request) {
+	s.startPick(w, &s.pictures, true, true)
+}
+
+// pollStep polls one side through the shared lifecycle, registering
+// fetched items for the thumbnail proxy and merging append batches
+// existing-first.
+func (s *Server) pollStep(st *pickState) (done bool, count int, phase string, err error) {
+	res, err := pickerpick.Poll(pickerClient{s}, st, pickerpick.Hooks{
+		Lock: s.mu.Lock, Unlock: s.mu.Unlock,
+		Merge: func(existing, fresh []*photos.MediaItem) []*photos.MediaItem {
+			return pickerpick.MergeItems(existing, fresh, false)
+		},
+		OnApplied: func(fresh []*photos.MediaItem) {
+			s.registerMediaLocked(fresh)
+		},
+	})
+	if err != nil {
+		return false, 0, "", pickerpick.Cause(err)
+	}
+	return res.Done, res.Count, res.Phase, nil
+}
+
+func (s *Server) handleAlbumStatus(w http.ResponseWriter, r *http.Request) {
+	done, count, phase, err := s.pollStep(&s.album)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("could not check the Picker session: %v", err), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{"done": done, "count": count, "phase": phase})
+}
+
+func (s *Server) handlePicturesStatus(w http.ResponseWriter, r *http.Request) {
+	done, count, phase, err := s.pollStep(&s.pictures)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("could not check the Picker session: %v", err), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{"done": done, "count": count, "phase": phase})
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("could not write JSON response: %v", err)
+	}
+}

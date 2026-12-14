@@ -5,8 +5,9 @@
 //
 // It is deliberately a thin layer over the suggest package: folders are
 // listed, photos loaded and clustered, and names composed with the
-// shared suggest functions. The server only adds HTTP, the pick state,
-// the rename, and thumbnails. See README.md for the user-facing
+// shared suggest functions. The server only adds HTTP, the rename,
+// and thumbnails; naming picks live in the browser (localStorage),
+// sent back only at confirm. See README.md for the user-facing
 // behavior (port, thumbnails, videos, refresh rules).
 package webui
 
@@ -31,8 +32,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jastribl/photosync/managealbums"
 	"github.com/jastribl/photosync/metadata"
+	"github.com/jastribl/photosync/preferences"
+	"github.com/jastribl/photosync/quotas"
 	"github.com/jastribl/photosync/suggest"
+	"github.com/jastribl/photosync/webassets"
 )
 
 //go:embed static/index.html
@@ -43,6 +48,39 @@ var appJS []byte
 
 //go:embed static/style.css
 var styleCSS []byte
+
+//go:embed static/label.html
+var labelHTML []byte
+
+//go:embed static/label.js
+var labelJS []byte
+
+//go:embed static/label.css
+var labelCSS []byte
+
+//go:embed static/sort.html
+var sortHTML []byte
+
+//go:embed static/sort.js
+var sortJS []byte
+
+//go:embed static/sort.css
+var sortCSS []byte
+
+//go:embed static/choose.html
+var chooseHTML []byte
+
+//go:embed static/choose.js
+var chooseJS []byte
+
+//go:embed static/quotas.html
+var quotasHTML []byte
+
+//go:embed static/quotas.js
+var quotasJS []byte
+
+//go:embed static/quotas.css
+var quotasCSS []byte
 
 const (
 	statusPending   = "pending"   // not looked at yet
@@ -88,6 +126,35 @@ type Server struct {
 	// replace them with stubs.
 	convertVideo  func(src, dst string) error
 	convertPoster func(src, dst string) error
+
+	// photos is the Photos client for the labelling UI (label.go).
+	// Nil on the naming server alone — the labelling handlers refuse
+	// then, and label is nil too.
+	photos PhotosClient
+	label  *labelState
+
+	sort         *sortState
+	chooseFolder func() (string, error)
+
+	// prefsPath is the shared website-preferences file
+	// (cache/preferences.json — theme and lastFolder today). One
+	// value for every tool and origin, not per-website browser
+	// storage. Tests point it at a temp file.
+	prefsPath string
+}
+
+// mountTool hosts a side tool (the album diff tool under
+// /albumdiff/, Manage Albums under /managealbums/) in
+// the photosync app, sharing the app's Photos client. The bare
+// path redirects to the trailing-slash form so the tool's
+// relative asset/API paths resolve inside the subpath.
+func (s *Server) mountTool(prefix string, handler http.Handler) {
+	stripped := http.StripPrefix(prefix, handler)
+	s.mux.Handle("GET "+prefix+"/", stripped)
+	s.mux.Handle("POST "+prefix+"/", stripped)
+	s.mux.HandleFunc("GET "+prefix, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, prefix+"/", http.StatusFound)
+	})
 }
 
 type folderState struct {
@@ -99,7 +166,6 @@ type folderState struct {
 	loaded   bool
 	loadErr  string
 	clusters []clusterView
-	picks    []pickState
 	// contentSig summarizes the folder's files (name, size, modtime)
 	// as of the last load or refresh, so a refresh can tell whether
 	// its photos changed: a photo moved between folders changes both
@@ -112,7 +178,11 @@ type folderState struct {
 // candidates the last search asked for, so the UI can offer to
 // re-search with more.
 type clusterView struct {
-	Index       int         `json:"index"`
+	Index int `json:"index"`
+	// Key is a stable identity for this cluster (hash of its photos'
+	// names/times, time range, and center): the browser keys stored
+	// naming picks by it, so a pick only restores onto the same stop.
+	Key         string      `json:"key"`
 	Start       time.Time   `json:"start"`
 	End         time.Time   `json:"end"`
 	Photos      []photoView `json:"photos"`
@@ -166,21 +236,30 @@ type pickState struct {
 
 // NewServer builds the web UI for the folders under cfg.RootDir. Only
 // directories whose name starts with a YYYY-MM-DD date are listed;
-// anything else is ignored.
+// anything else is ignored. An empty cfg.RootDir builds a server
+// with no folder chosen yet (the photosync app started without an
+// argument): the folder-choice screen sets the root later, via
+// setRoot.
 func NewServer(cfg suggest.Config) (*Server, error) {
-	rootDir, err := filepath.Abs(cfg.RootDir)
-	if err != nil {
-		return nil, err
-	}
-	entries, err := os.ReadDir(rootDir)
-	if err != nil {
-		return nil, err
+	rootDir := ""
+	var entries []os.DirEntry
+	if cfg.RootDir != "" {
+		abs, err := filepath.Abs(cfg.RootDir)
+		if err != nil {
+			return nil, err
+		}
+		rootDir = abs
+		entries, err = os.ReadDir(rootDir)
+		if err != nil {
+			return nil, err
+		}
 	}
 	s := &Server{
-		cfg:     cfg,
-		rootDir: rootDir,
-		mux:     http.NewServeMux(),
-		byID:    map[string]*folderState{},
+		cfg:       cfg,
+		rootDir:   rootDir,
+		mux:       http.NewServeMux(),
+		byID:      map[string]*folderState{},
+		prefsPath: preferences.DefaultPath,
 	}
 	s.usagePath = cfg.UsagePath
 	if s.usagePath == "" {
@@ -200,6 +279,7 @@ func NewServer(cfg suggest.Config) (*Server, error) {
 		return nil, err
 	}
 	s.thumbDir = thumbDir
+	s.chooseFolder = chooseFolderDialog
 	for _, entry := range entries {
 		if !entry.IsDir() || entry.Name() == ".DS_Store" {
 			continue
@@ -297,6 +377,15 @@ func (s *Server) refreshLocked() error {
 		}
 		claimed[renamed] = true
 		f.name = renamed
+		// The name on disk is the source of truth for todo-ness:
+		// renamed by hand to include places, the folder is done;
+		// renamed back to a bare date, it is todo again. Picks
+		// derived from the old name are stale either way, so the
+		// next open reloads and derives them from the new name.
+		f.status = initialStatus(renamed)
+		f.loaded = false
+		f.clusters = nil
+		f.loadErr = ""
 		kept = append(kept, f)
 	}
 	for _, entry := range entries {
@@ -341,7 +430,6 @@ func (s *Server) refreshLocked() error {
 		if f.loaded && sig != f.contentSig {
 			f.loaded = false
 			f.clusters = nil
-			f.picks = nil
 			f.loadErr = ""
 		}
 		f.contentSig = sig
@@ -381,37 +469,193 @@ func (s *Server) Cleanup() error {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /", s.handleIndex)
-	s.mux.HandleFunc("GET /app.js", s.handleJS)
-	s.mux.HandleFunc("GET /style.css", s.handleCSS)
+	s.mux.HandleFunc("GET /name", s.handleNameIndex)
+	s.mux.HandleFunc("GET /app.js", webassets.JSHandler(appJS))
+	s.mux.HandleFunc("GET /style.css", webassets.CSSHandler(styleCSS))
+	s.mux.HandleFunc("GET /theme.js", webassets.ServeThemeJS)
+	s.mux.HandleFunc("POST /api/auth/reauth", s.handleReauth)
+	s.mux.HandleFunc("GET /shared.css", webassets.ServeSharedCSS)
+	s.mux.HandleFunc("GET /saved.js", webassets.ServeSavedJS)
+	s.mux.HandleFunc("GET /picker.js", webassets.ServePickerJS)
+	s.mux.HandleFunc("GET /album-filter.js", webassets.ServeAlbumFilterJS)
+	s.mux.HandleFunc("GET /quotas-header.js", webassets.ServeQuotasHeaderJS)
+	s.mux.HandleFunc("GET /api/preferences", s.handlePreferences)
+	s.mux.HandleFunc("POST /api/preferences", s.handlePreferences)
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/refresh", s.handleRefresh)
-	s.mux.HandleFunc("GET /api/usage", s.handleUsage)
 	s.mux.HandleFunc("GET /api/folders/{id}", s.handleFolder)
-	s.mux.HandleFunc("POST /api/folders/{id}/pick", s.handlePick)
 	s.mux.HandleFunc("POST /api/folders/{id}/research", s.handleResearch)
 	s.mux.HandleFunc("POST /api/folders/{id}/confirm", s.handleConfirm)
 	s.mux.HandleFunc("POST /api/folders/{id}/skip", s.handleSkip)
 	s.mux.HandleFunc("GET /api/thumb/{id}/{file}", s.handleThumb)
 	s.mux.HandleFunc("GET /api/video/{id}/{file}", s.handleVideo)
+	s.labelRoutes()
+	s.sortRoutes()
+	s.quotasRoutes()
 }
 
+// handleIndex is the landing page. It routes by the landing rule
+// (see gating.go): no folder chosen yet -> the
+// folder-choice screen; loose pictures -> sort; otherwise naming,
+// even when every folder is already named. It never auto-jumps to
+// album diff or labelling.
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
 		return
 	}
+	if s.currentRoot() == "" {
+		s.servePage(w, chooseHTML, "")
+		return
+	}
+	http.Redirect(w, r, s.stepGate().Landing, http.StatusSeeOther)
+}
+
+func (s *Server) handleNameIndex(w http.ResponseWriter, r *http.Request) {
+	if gate := s.stepGate(); !gate.NameEnabled {
+		http.Redirect(w, r, gate.Earliest, http.StatusSeeOther)
+		return
+	}
+	s.servePage(w, indexHTML, "name")
+}
+
+// currentRoot is the root dir in use, or "" when no folder has been
+// chosen yet. Guarded by s.mu because setRoot can change it while
+// the server runs.
+func (s *Server) currentRoot() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rootDir
+}
+
+// servePage writes a page with its left-rail chrome filled in: the
+// static HTML carries a <!--STEP_NAV--> placeholder where the rail
+// goes (inside .app-layout, beside .app-main).
+func (s *Server) servePage(w http.ResponseWriter, page []byte, current string) {
+	html := strings.Replace(string(page), "<!--STEP_NAV-->", s.stepNav(current), 1)
+	// Stamp the stored theme on <html> so the first paint is
+	// already right — no flash of the wrong theme.
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write(indexHTML)
+	w.Write(preferences.InjectTheme([]byte(html), s.prefsPath))
 }
 
-func (s *Server) handleJS(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Write(appJS)
+// handlePreferences serves the shared website preferences
+// (cache/preferences.json): GET the object, POST merges into it.
+// The theme toggle posts here; every tool reads the same file, so
+// the choice is one value across app, diff tool, and backups.
+func (s *Server) handlePreferences(w http.ResponseWriter, r *http.Request) {
+	preferences.Handler(s.prefsPath)(w, r)
 }
 
-func (s *Server) handleCSS(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/css; charset=utf-8")
-	w.Write(styleCSS)
+// stockStatus is the pre-created album stock as the rail warning
+// needs it: how many of the NewScriptAlbum1–6 slots the album
+// cache fills, whether that count is known yet (cache loaded at
+// least once — before that, no warning), and whether it is at or
+// below the low-stock threshold. A refresh failure keeps the last known
+// count, since the cache keeps serving it. Pages that never read
+// albums still warm the cache in the background so the warning
+// can appear on a later render.
+func (s *Server) stockStatus() (ready int, known, low bool) {
+	if s.label == nil || s.label.store == nil {
+		return 0, false, false
+	}
+	if !s.label.store.Loaded() {
+		s.label.store.EnsureLoadedAsync()
+		return 0, false, false
+	}
+	ready = managealbums.ReadyCount(s.label.store.Albums())
+	return ready, true, managealbums.StockLow(ready, true)
+}
+
+// stockView is stockStatus in the shared header-state shape
+// (quotas.Stock), for the badge poll. Calling it warms the
+// album cache load in the background when unloaded (via
+// stockStatus), so a cold start's badge appears on a later
+// poll once the load lands; a failed load stays unknown and
+// silent until a refresh succeeds.
+func (s *Server) stockView() quotas.Stock {
+	ready, known, low := s.stockStatus()
+	manageURL := "/managealbums/"
+	return quotas.Stock{
+		Ready: ready, Known: known, Low: low,
+		Total: managealbums.StockSize, ManageAlbumsURL: manageURL,
+	}
+}
+
+// authClient is the Photos client viewed as the re-authentication
+// surface, when the real client is installed (tests pass stubs
+// without it, and the banner simply never shows there).
+func (s *Server) authClient() interface {
+	AuthExpired() bool
+	Reauthenticate(context.Context) error
+} {
+	client, _ := s.photos.(interface {
+		AuthExpired() bool
+		Reauthenticate(context.Context) error
+	})
+	return client
+}
+
+// authExpired feeds the shared header's sign-in-expired banner.
+func (s *Server) authExpired() bool {
+	client := s.authClient()
+	return client != nil && client.AuthExpired()
+}
+
+// handleReauth runs the browser sign-in flow for the banner's
+// Re-authenticate button and answers {ok} / {ok:false,error}.
+func (s *Server) handleReauth(w http.ResponseWriter, r *http.Request) {
+	client := s.authClient()
+	if client == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "no Google sign-in is configured in this tool"})
+		return
+	}
+	if err := client.Reauthenticate(r.Context()); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// stepNav renders the left rail — the one shared sidebar
+// (webassets.Rail) on every page: folder block, the four steps,
+// Manage Albums with the low-stock badge, API quotas, theme
+// toggle; only the current item differs per page (Dec 13, 2026,
+// Justin). In the app the steps are local and gated; the backup
+// tools (suggestnames/labelui) keep the same rail with the steps
+// they do not serve linking into the app, their own naming (and
+// labelling, for labelui) local and ungated, and their fixed
+// root shown without a change link. Rendering the rail warms
+// the album cache load (stockView), so the badge can appear via
+// the header poll on a cold start.
+func (s *Server) stepNav(current string) string {
+	stock := s.stockView()
+	rail := webassets.Rail{
+		Current:    current,
+		Folder:     s.currentRoot(),
+		StockLow:   stock.Low,
+		StockReady: stock.Ready,
+		StockTotal: stock.Total,
+		Theme:      preferences.Theme(s.prefsPath),
+	}
+	rail.ChangeFolderHref = "/choose"
+	rail.ManageAlbumsHref = "/managealbums/"
+	// The album diff tool is step 3, between naming and
+	// labelling — it helps add pictures to albums before
+	// labelling them (Justin's call). It is a helper step,
+	// never gated: usable before a folder is chosen and
+	// before naming is complete, and the landing route never
+	// auto-routes to it.
+	gate := s.stepGate()
+	rail.Steps = []webassets.RailStep{
+		{ID: "sort", Label: "1 · Sort", Href: "/sort"},
+		{ID: "name", Label: "2 · Name folders", Href: "/name",
+			Disabled: !gate.NameEnabled, DisabledReason: gate.NameReason},
+		{ID: "diff", Label: "3 · Album diff", Href: "/albumdiff/"},
+		{ID: "label", Label: "4 · Label albums", Href: "/label",
+			Disabled: !gate.LabelEnabled, DisabledReason: gate.LabelReason},
+	}
+	return rail.HTML()
 }
 
 type folderSummary struct {
@@ -419,42 +663,6 @@ type folderSummary struct {
 	Name   string `json:"name"`
 	Date   string `json:"date"`
 	Status string `json:"status"`
-}
-
-type usageView struct {
-	Month        int    `json:"month"`
-	Today        int    `json:"today"`
-	Since        string `json:"since"`
-	SinceDisplay string `json:"sinceDisplay"`
-	FreeTier     int    `json:"freeTier"`
-	Warning      bool   `json:"warning"`
-	Counted      bool   `json:"counted"`
-}
-
-// usageLocked reads the tally for the header. It always shows the
-// current month and day — a new month or day starts from a fresh key
-// in the tally, so the numbers roll over on their own. Warning turns
-// on at 80% of the free tier; Counted is false in --stub mode, where
-// no real calls happen and the total stays at zero.
-func (s *Server) usageLocked() usageView {
-	u := suggest.LoadUsage(s.usagePath)
-	now := time.Now()
-	month := u.MonthCount(now)
-	return usageView{
-		Month:        month,
-		Today:        u.DayCount(now),
-		Since:        u.SinceDate(),
-		SinceDisplay: u.SinceDisplay(),
-		FreeTier:     suggest.MonthlyFreeTierCalls,
-		Warning:      month >= suggest.MonthlyFreeTierCalls*4/5,
-		Counted:      !suggest.IsStubClient(s.cfg.Places),
-	}
-}
-
-func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	writeJSON(w, http.StatusOK, s.usageLocked())
 }
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
@@ -469,7 +677,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	for _, f := range s.folders {
 		folders = append(folders, folderSummary{ID: f.id, Name: f.name, Date: f.date, Status: f.status})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"folders": folders, "usage": s.usageLocked()})
+	writeJSON(w, http.StatusOK, map[string]any{"folders": folders, "gate": s.stepGateForRoot(s.rootDir)})
 }
 
 func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
@@ -483,12 +691,20 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	for _, f := range s.folders {
 		folders = append(folders, folderSummary{ID: f.id, Name: f.name, Date: f.date, Status: f.status})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"folders": folders, "usage": s.usageLocked()})
+	writeJSON(w, http.StatusOK, map[string]any{"folders": folders, "gate": s.stepGateForRoot(s.rootDir)})
 }
 
-// folderDetail is the full view of one folder. Usage rides along so
-// the header stays live as searches happen during the session.
+// folderDetail is the full view of one folder.
 type folderDetail struct {
+	// Root is the root dir path: the browser keys stored naming
+	// picks by root + folder id, so picks never leak between roots.
+	Root string `json:"root"`
+	// ContentSig summarizes the folder's files (name, size, modtime).
+	// The browser includes it in the stored-picks key: the working
+	// root is usually the same path ("to sort") with different
+	// pictures each batch, so same path + same folder name must not
+	// inherit a previous batch's picks.
+	ContentSig   string        `json:"contentSig"`
 	ID           string        `json:"id"`
 	Name         string        `json:"name"`
 	Date         string        `json:"date"`
@@ -497,15 +713,18 @@ type folderDetail struct {
 	Clusters     []clusterView `json:"clusters"`
 	Picks        []pickState   `json:"picks"`
 	ProposedName string        `json:"proposedName"`
-	Usage        usageView     `json:"usage"`
 }
 
 // editable reports whether a folder can still be worked on: pending
 // folders, skipped ones (skipping is a pause, not a finish — opening
 // one puts it back to pending), and renamed ones reopened for more
 // edits. No-GPS and empty folders are finished states.
+// editable reports whether the folder can be confirmed/skipped.
+// No-GPS and empty folders are editable too: gating requires every
+// date folder named before labelling, so they must be nameable by
+// hand (the name box) even though there is nothing to look up.
 func (f *folderState) editable() bool {
-	return f.status == statusPending || f.status == statusSkipped || f.status == statusRenamed || f.status == statusUnchanged
+	return f.status == statusPending || f.status == statusSkipped || f.status == statusRenamed || f.status == statusUnchanged || f.status == statusNoGPS || f.status == statusEmpty
 }
 
 func (s *Server) handleFolder(w http.ResponseWriter, r *http.Request) {
@@ -523,7 +742,6 @@ func (s *Server) handleFolder(w http.ResponseWriter, r *http.Request) {
 		// reopenable after every rename.
 		f.loaded = false
 		f.clusters = nil
-		f.picks = nil
 		f.loadErr = ""
 	}
 	if f.status == statusSkipped {
@@ -533,7 +751,10 @@ func (s *Server) handleFolder(w http.ResponseWriter, r *http.Request) {
 		// auto-advances into — only pending folders do. The
 		// cached clusters are still valid (the name never
 		// changed), so there is no need to reload or re-search.
-		f.status = statusPending
+		// A bare folder goes back to pending; a folder that
+		// already has places in its name goes back to renamed —
+		// it was never todo.
+		f.status = initialStatus(f.name)
 	}
 	s.loadFolderLocked(f)
 	writeJSON(w, http.StatusOK, s.detailLocked(f))
@@ -569,10 +790,6 @@ func (s *Server) loadFolderLocked(f *folderState) {
 		return
 	}
 	clusters := suggest.ClusterPhotos(photos, s.cfg.TimeGap, s.cfg.DistanceM)
-	f.picks = make([]pickState, len(clusters))
-	for i := range f.picks {
-		f.picks[i] = pickState{Mode: pickNone}
-	}
 	for i, cluster := range clusters {
 		view := clusterView{
 			Index: i,
@@ -607,21 +824,38 @@ func (s *Server) loadFolderLocked(f *folderState) {
 			}
 			view.Photos = append(view.Photos, pv)
 		}
+		view.Key = clusterKey(view)
 		s.searchClusterLocked(&view, suggest.DefaultMaxResults)
 		f.clusters = append(f.clusters, view)
 	}
 	// A folder that was empty or had no GPS can gain photos (or GPS
 	// photos) afterwards — a refresh invalidates it and it reloads
-	// here, so it goes back to pending instead of staying stuck in
-	// its finished state.
+	// here, so it goes back to its name-derived status (pending
+	// for a bare date, renamed when it already has places) instead
+	// of staying stuck in its finished state.
 	if f.status == statusEmpty || f.status == statusNoGPS {
-		f.status = statusPending
+		f.status = initialStatus(f.name)
 	}
-	s.derivePicksLocked(f)
 }
 
-// derivePicksLocked sets f.picks from the folder's current
-// description, positionally. The description was composed by joining
+// clusterKey is a cluster's stable identity: a hash of its time
+// range, center, and each photo's name and taken time. The same
+// stop loaded again (even after a server restart) gets the same
+// key; a stop whose photos changed gets a different one, so stored
+// browser picks never silently attach to a changed cluster.
+func clusterKey(view clusterView) string {
+	h := sha1.New()
+	fmt.Fprintf(h, "%d|%d|%.6f|%.6f\n", view.Start.UnixNano(), view.End.UnixNano(), view.CenterLat, view.CenterLong)
+	for _, photo := range view.Photos {
+		fmt.Fprintf(h, "%s|%d\n", photo.Name, photo.Taken.UnixNano())
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+// derivePicks returns the starting picks from the folder's current
+// description, positionally. These are only a starting point sent to
+// the browser; the user's picks live in localStorage there and come
+// back with the confirm request — the server stores no pick state. The description was composed by joining
 // the picks in cluster order with ", ", so splitting it back on ", "
 // maps segment i to cluster i. A segment that matches one of its
 // cluster's candidates becomes a place pick; anything else becomes a
@@ -630,14 +864,14 @@ func (s *Server) loadFolderLocked(f *folderState) {
 // to and are left out of the picks — the full name still shows in the
 // editable name box, so nothing is lost. A folder with no description
 // leaves every cluster unpicked.
-func (s *Server) derivePicksLocked(f *folderState) {
-	f.picks = make([]pickState, len(f.clusters))
-	for i := range f.picks {
-		f.picks[i] = pickState{Mode: pickNone}
+func derivePicks(f *folderState) []pickState {
+	picks := make([]pickState, len(f.clusters))
+	for i := range picks {
+		picks[i] = pickState{Mode: pickNone}
 	}
 	desc := folderDescription(f.name)
 	if desc == "" {
-		return
+		return picks
 	}
 	for i, seg := range strings.Split(desc, ", ") {
 		if i >= len(f.clusters) {
@@ -648,11 +882,12 @@ func (s *Server) derivePicksLocked(f *folderState) {
 			continue
 		}
 		if candidateNamed(f.clusters[i].Candidates, seg) {
-			f.picks[i] = pickState{Mode: pickPlace, Name: seg, Place: seg}
+			picks[i] = pickState{Mode: pickPlace, Name: seg, Place: seg}
 		} else {
-			f.picks[i] = pickState{Mode: pickCustom, Name: seg}
+			picks[i] = pickState{Mode: pickCustom, Name: seg}
 		}
 	}
+	return picks
 }
 
 func folderDescription(name string) string {
@@ -718,11 +953,10 @@ func (s *Server) detailLocked(f *folderState) folderDetail {
 			clusters[i].Candidates = []placeView{}
 		}
 	}
-	picks := f.picks
-	if picks == nil {
-		picks = []pickState{}
-	}
+	picks := derivePicks(f)
 	return folderDetail{
+		Root:         s.rootDir,
+		ContentSig:   f.contentSig,
 		ID:           f.id,
 		Name:         f.name,
 		Date:         f.date,
@@ -730,84 +964,68 @@ func (s *Server) detailLocked(f *folderState) folderDetail {
 		LoadErr:      f.loadErr,
 		Clusters:     clusters,
 		Picks:        picks,
-		ProposedName: s.proposedNameLocked(f),
-		Usage:        s.usageLocked(),
+		ProposedName: proposedName(f.date, picks),
 	}
 }
 
-func (s *Server) proposedNameLocked(f *folderState) string {
+func proposedName(date string, picks []pickState) string {
 	names := []string{}
-	for _, pick := range f.picks {
+	for _, pick := range picks {
 		if pick.Mode == pickPlace || pick.Mode == pickCustom || pick.Mode == pickEdited {
 			names = append(names, pick.Name)
 		}
 	}
-	return suggest.ComposeFolderName(f.date, names)
+	return suggest.ComposeFolderName(date, names)
 }
 
-type pickRequest struct {
-	Cluster int    `json:"cluster"`
-	Mode    string `json:"mode"`
-	// PlaceIndex selects a candidate for mode "place"; Place names the
-	// candidate an "edited" pick started from.
-	PlaceIndex int    `json:"placeIndex"`
-	Place      string `json:"place"`
+// confirmPick is one naming pick as the browser sends it back at
+// confirm time, keyed by the cluster's stable key. Picks whose key
+// matches no current cluster are ignored (the folder's stops changed
+// since the pick was made), never applied to a different stop.
+type confirmPick struct {
+	ClusterKey string `json:"clusterKey"`
+	Mode       string `json:"mode"`
 	Name       string `json:"name"`
+	Place      string `json:"place"`
 }
 
-func (s *Server) handlePick(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	f, ok := s.folderFromRequestLocked(w, r)
-	if !ok {
-		return
+// picksFromConfirm validates the picks sent with a confirm and
+// returns them aligned with f.clusters. A place/edited/custom pick's
+// name is validated and trimmed exactly as the old per-pick endpoint
+// did; a place pick's name need not still be among the candidates
+// (a re-search may have replaced them after the pick was made — the
+// name the user chose stands).
+func picksFromConfirm(f *folderState, sent []confirmPick) ([]pickState, error) {
+	picks := make([]pickState, len(f.clusters))
+	for i := range picks {
+		picks[i] = pickState{Mode: pickNone}
 	}
-	var req pickRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request: " + err.Error()})
-		return
+	byKey := map[string]int{}
+	for i, cluster := range f.clusters {
+		byKey[cluster.Key] = i
 	}
-	if !f.editable() {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "folder is already " + f.status})
-		return
-	}
-	s.loadFolderLocked(f)
-	if req.Cluster < 0 || req.Cluster >= len(f.clusters) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no such cluster"})
-		return
-	}
-	switch req.Mode {
-	case pickPlace:
-		candidates := f.clusters[req.Cluster].Candidates
-		if req.PlaceIndex < 0 || req.PlaceIndex >= len(candidates) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no such place"})
-			return
+	for _, sentPick := range sent {
+		i, ok := byKey[sentPick.ClusterKey]
+		if !ok {
+			continue
 		}
-		f.picks[req.Cluster] = pickState{Mode: pickPlace, Name: candidates[req.PlaceIndex].Name, Place: candidates[req.PlaceIndex].Name}
-	case pickEdited:
-		if name, err := validatePickName(req.Name); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		} else if !candidateNamed(f.clusters[req.Cluster].Candidates, req.Place) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no such place"})
-			return
-		} else {
-			f.picks[req.Cluster] = pickState{Mode: pickEdited, Name: name, Place: req.Place}
+		switch sentPick.Mode {
+		case pickPlace, pickEdited, pickCustom:
+			name, err := validatePickName(sentPick.Name)
+			if err != nil {
+				return nil, err
+			}
+			picks[i] = pickState{Mode: sentPick.Mode, Name: name, Place: sentPick.Place}
+			if sentPick.Mode == pickCustom {
+				picks[i].Place = ""
+			}
+		case pickSkip, pickNone:
+			picks[i] = pickState{Mode: sentPick.Mode}
+		default:
+			return nil, fmt.Errorf("unknown pick mode")
 		}
-	case pickCustom:
-		name, err := validatePickName(req.Name)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		f.picks[req.Cluster] = pickState{Mode: pickCustom, Name: name}
-	case pickSkip:
-		f.picks[req.Cluster] = pickState{Mode: pickSkip}
-	default:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown pick mode"})
-		return
 	}
-	writeJSON(w, http.StatusOK, s.detailLocked(f))
+	return picks, nil
 }
 
 // validatePickName trims a typed name and rejects the ones that are
@@ -877,6 +1095,9 @@ type confirmRequest struct {
 	// proposed name from the picks". A non-empty name must keep the
 	// folder's date prefix, and is capped at MaxFolderNameBytes.
 	Name string `json:"name"`
+	// Picks are the browser's naming picks, sent only here: the
+	// server stores no pick state between requests.
+	Picks []confirmPick `json:"picks"`
 }
 
 func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
@@ -910,7 +1131,12 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.loadFolderLocked(f)
-	proposed := s.proposedNameLocked(f)
+	picks, err := picksFromConfirm(f, req.Picks)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	proposed := proposedName(f.date, picks)
 	edited := strings.TrimSpace(req.Name)
 	truncated, sanitized := false, false
 	if edited != "" {
@@ -1109,6 +1335,14 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "file is outside the photo folders", http.StatusForbidden)
 		return
 	}
+	s.serveLocalThumb(w, r, path, name)
+}
+
+// serveLocalThumb serves a thumbnail (or poster/placeholder) for a
+// local file the caller has already validated as under the root —
+// the naming step's folder photos and the sort step's loose files
+// share it.
+func (s *Server) serveLocalThumb(w http.ResponseWriter, r *http.Request, path, name string) {
 	info, err := os.Stat(path)
 	if err != nil {
 		http.NotFound(w, r)

@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Label albums</title>
+<script src="/theme.js"></script>
+<link rel="stylesheet" href="/shared.css">
+<link rel="stylesheet" href="/label.css">
+</head>
+<body>
+<div class="app-layout">
+<!--STEP_NAV-->
+<div class="app-main">
+<div class="pinned-header">
+<div data-quota-header></div>
+<header>
+  <h1>Label albums</h1>
+  <div class="header-row">
+    <p id="progress"></p>
+  </div>
+</header>
+</div>
+<p id="error" class="error" hidden></p>
+<div id="album-filter-bar" data-album-filter></div>
+<section id="albums" aria-label="Albums"></section>
+<section id="walkthrough" aria-label="Labelling walkthrough"></section>
+<dialog id="saved-action-dialog" aria-labelledby="saved-action-title">
+  <h2 id="saved-action-title"></h2>
+  <p id="saved-action-message" class="dialog-hint"></p>
+  <div class="dialog-actions">
+    <button type="button" data-action="saved-action-cancel">Cancel</button>
+    <button type="button" data-action="saved-action-add-new">Add new</button>
+    <button type="button" class="primary" data-action="saved-action-overwrite">Overwrite</button>
+    <button type="button" class="danger" data-action="saved-action-delete">Delete</button>
+  </div>
+</dialog>
+</div>
+</div>
+<script src="/saved.js"></script>
+<script src="/picker.js"></script>
+<script src="/album-filter.js"></script>
+<script src="/label.js"></script>
+<script src="/quotas-header.js"></script>
+</body>
+</html>

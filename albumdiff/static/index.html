@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Album diff tool</title>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app-layout">
+<!--STEP_NAV-->
+<div class="app-main">
+<div class="pinned-header">
+<div data-quota-header></div>
+<header>
+  <div>
+    <h1>Album diff tool</h1>
+    <p>Find photos missing from an album</p>
+  </div>
+  <button id="start-over" type="button">Start over</button>
+</header>
+</div>
+<main>
+  <section id="step-album" class="card">
+    <h2>1. Pick the album</h2>
+    <button id="album-start" class="primary" type="button">Pick the album</button>
+    <button id="album-add" type="button" hidden>Add more to the album</button>
+    <button id="album-load-saved" type="button">Load saved</button>
+    <p id="album-status" class="status" aria-live="polite"></p>
+    <p id="album-stale" class="hint" hidden></p>
+    <p id="album-picker" hidden><a id="album-link" href="#" target="_blank">Open the Picker ↗</a></p>
+    <div class="save-row" id="album-save-row" hidden>
+      <span>Save album pick</span>
+      <input id="album-save-name" type="text" autocomplete="off" placeholder="Album · N photos">
+      <button id="album-save" type="button">Save</button>
+      <span id="album-save-confirmation" class="save-confirmation" role="status" hidden></span>
+    </div>
+    <p id="album-saved-error" class="error-inline" hidden></p>
+  </section>
+
+  <section id="step-pictures" class="card">
+    <h2>2. Pick the pictures to compare</h2>
+    <button id="pictures-start" class="primary" type="button">Pick the pictures</button>
+    <button id="pictures-reselect" type="button" hidden>Reselect the pictures</button>
+    <button id="pictures-add" type="button" hidden>Add more pictures</button>
+    <button id="pictures-load-saved" type="button">Load saved</button>
+    <p id="pictures-status" class="status" aria-live="polite"></p>
+    <p id="pictures-stale" class="hint" hidden></p>
+    <p id="pictures-picker" hidden><a id="pictures-link" href="#" target="_blank">Open the Picker ↗</a></p>
+    <div class="save-row" id="pictures-save-row" hidden>
+      <span>Save pictures pick</span>
+      <input id="pictures-save-name" type="text" autocomplete="off" placeholder="Pictures · N photos">
+      <button id="pictures-save" type="button">Save</button>
+      <span id="pictures-save-confirmation" class="save-confirmation" role="status" hidden></span>
+    </div>
+    <p id="pictures-saved-error" class="error-inline" hidden></p>
+  </section>
+
+  <section id="results" class="card" hidden>
+    <h2 id="results-heading"></h2>
+    <p id="summary" class="status"></p>
+    <div class="actions">
+      <button id="copy" type="button">Copy missing filenames</button>
+      <button id="copy-selected" type="button" disabled>Copy selected filenames</button>
+      <button id="open-selected" type="button" disabled>Open selected in new tabs</button>
+      <span id="copied" class="hint" hidden>Copied.</span>
+      <span id="tabs-blocked" class="hint" hidden></span>
+    </div>
+    <div class="exclude">
+      <span>Exclude taken dates</span>
+      <input id="exclude-from" type="date" aria-label="Exclude from date">
+      <span>to</span>
+      <input id="exclude-to" type="date" aria-label="Exclude to date">
+      <button id="exclude-clear" type="button">Clear</button>
+      <span id="excluded-note" class="hint"></span>
+    </div>
+    <div class="select-row">
+      <label><input id="select-all-check" type="checkbox"> Select all</label>
+    </div>
+    <div id="diff-list"></div>
+    <details id="present-wrap">
+      <summary id="present-summary"></summary>
+      <div id="present"></div>
+    </details>
+  </section>
+<!--CONTINUE-->
+</main>
+<dialog id="saved-action-dialog" aria-labelledby="saved-action-title">
+  <h2 id="saved-action-title"></h2>
+  <p id="saved-action-message" class="hint"></p>
+  <div class="dialog-actions">
+    <button id="saved-action-cancel" type="button">Cancel</button>
+    <button id="saved-action-add-new" type="button">Add new</button>
+    <button id="saved-action-overwrite" class="primary" type="button">Overwrite</button>
+    <button id="saved-action-delete" class="danger" type="button">Delete</button>
+  </div>
+</dialog>
+</div>
+</div>
+<script src="saved.js"></script>
+<script src="picker.js"></script>
+<script src="app.js"></script>
+<script src="quotas-header.js"></script>
+</body>
+</html>
