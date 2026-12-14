@@ -499,10 +499,51 @@
     div.appendChild(strip);
 
     var pick = currentPicks[cluster.index] || { mode: "none" };
+
+    // Embedded map preview beside the candidates: pinned at the
+    // stop by default (or at the picked candidate), hovering a
+    // candidate moves the pin to it so the spot can be verified
+    // visually. No URL from the server (no Maps key configured)
+    // means no map at all — naming is unchanged.
+    var mapFrame = null;
+    var defaultMapURL = cluster.mapEmbedUrl || "";
+    candidates.forEach(function (cand) {
+      var isPicked = (pick.mode === "place" && pick.name === cand.name) ||
+        (pick.mode === "edited" && pick.place === cand.name);
+      if (isPicked && cand.mapEmbedUrl) defaultMapURL = cand.mapEmbedUrl;
+    });
+    var mapTimer = null;
+    function showOnMap(url) {
+      if (!mapFrame || !url) return;
+      if (mapTimer) clearTimeout(mapTimer);
+      // Debounced: sweeping the mouse down the candidate list
+      // must not reload the iframe per row.
+      mapTimer = setTimeout(function () {
+        mapTimer = null;
+        if (mapFrame.src !== url) mapFrame.src = url;
+      }, 200);
+    }
+    function restoreMap() { showOnMap(defaultMapURL); }
+
+    var body = el("div", "cluster-body");
+    var main = el("div", "cluster-main");
+    body.appendChild(main);
+    if (defaultMapURL) {
+      var mapBox = el("div", "cluster-map");
+      mapFrame = document.createElement("iframe");
+      mapFrame.src = defaultMapURL;
+      mapFrame.title = "Map of stop " + (cluster.index + 1);
+      mapFrame.loading = "lazy";
+      mapFrame.setAttribute("allowfullscreen", "");
+      mapBox.appendChild(mapFrame);
+      body.appendChild(mapBox);
+    }
+
     if (cluster.lookupErr) {
-      div.appendChild(el("p", "error", "Places lookup failed: " + cluster.lookupErr));
-    } else if (candidates.length === 0) {
-      div.appendChild(el("p", null, "No places found nearby."));
+      main.appendChild(el("p", "error", "Places lookup failed: " + cluster.lookupErr));
+    }
+    if (candidates.length === 0) {
+      if (!cluster.lookupErr) main.appendChild(el("p", null, "No places found nearby."));
     } else {
       var ul = el("ul", "candidates");
       candidates.forEach(function (cand, i) {
@@ -516,6 +557,12 @@
         meta.appendChild(el("span", "type-badge", cand.type));
         meta.appendChild(document.createTextNode(cand.distanceM + " m"));
         b.appendChild(meta);
+        if (cand.mapEmbedUrl) {
+          b.addEventListener("mouseenter", function () { showOnMap(cand.mapEmbedUrl); });
+          b.addEventListener("mouseleave", restoreMap);
+          b.addEventListener("focus", function () { showOnMap(cand.mapEmbedUrl); });
+          b.addEventListener("blur", restoreMap);
+        }
         b.addEventListener("click", function () {
           cancelScheduledPick();
           if (isPicked) {
@@ -571,7 +618,7 @@
         }
         ul.appendChild(li);
       });
-      div.appendChild(ul);
+      main.appendChild(ul);
     }
 
     var countBox = el("div", "count-control");
@@ -585,7 +632,7 @@
       countBox.appendChild(b);
     });
     countBox.appendChild(el("span", "hint", " — re-searches this stop with more options."));
-    div.appendChild(countBox);
+    main.appendChild(countBox);
 
     var actions = el("div", "cluster-actions");
     var custom = el("input");
@@ -609,7 +656,8 @@
     });
     actions.appendChild(custom);
     actions.appendChild(el("span", "hint", "Click a place to select it — click again to undo. Or just type a name: typing sets the pick, clearing it removes it."));
-    div.appendChild(actions);
+    main.appendChild(actions);
+    div.appendChild(body);
     return div;
   }
 

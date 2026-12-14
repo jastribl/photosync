@@ -201,6 +201,10 @@ type clusterView struct {
 	// the spot can be looked at by hand.
 	CenterLat  float64 `json:"centerLat"`
 	CenterLong float64 `json:"centerLong"`
+	// MapEmbedURL is the embedded-map preview pinned at the
+	// center (mapsembed.go); empty when no Maps key is
+	// configured, and the page renders no map then.
+	MapEmbedURL string `json:"mapEmbedUrl,omitempty"`
 }
 
 type photoView struct {
@@ -228,6 +232,9 @@ type placeView struct {
 	Type      string `json:"type"`
 	DistanceM int    `json:"distanceM"`
 	Address   string `json:"address"`
+	// MapEmbedURL pins this candidate on the cluster's embedded
+	// map (hover preview); empty without a Maps key or place ID.
+	MapEmbedURL string `json:"mapEmbedUrl,omitempty"`
 }
 
 type pickState struct {
@@ -808,10 +815,11 @@ func (s *Server) loadFolderLocked(f *folderState) {
 			// and every cluster after it never rendered (Dec 2026:
 			// a 10-stop folder showed only its first 2 stops, the
 			// third having zero Nearby Search results).
-			Photos:     []photoView{},
-			Candidates: []placeView{},
-			CenterLat:  cluster.CenterLat,
-			CenterLong: cluster.CenterLong,
+			Photos:      []photoView{},
+			Candidates:  []placeView{},
+			CenterLat:   cluster.CenterLat,
+			CenterLong:  cluster.CenterLong,
+			MapEmbedURL: clusterMapEmbedURL(s.cfg.MapsAPIKey, cluster.CenterLat, cluster.CenterLong),
 		}
 		for _, p := range cluster.Photos {
 			pv := photoView{
@@ -934,11 +942,12 @@ func (s *Server) searchClusterLocked(view *clusterView, count int) {
 			kind = place.Types[0]
 		}
 		view.Candidates = append(view.Candidates, placeView{
-			ID:        place.ID,
-			Name:      place.Name,
-			Type:      kind,
-			DistanceM: int(suggest.HaversineM(view.CenterLat, view.CenterLong, place.Lat, place.Long) + 0.5),
-			Address:   place.Address,
+			ID:          place.ID,
+			Name:        place.Name,
+			Type:        kind,
+			DistanceM:   int(suggest.HaversineM(view.CenterLat, view.CenterLong, place.Lat, place.Long) + 0.5),
+			Address:     place.Address,
+			MapEmbedURL: candidateMapEmbedURL(s.cfg.MapsAPIKey, place.ID, view.CenterLat, view.CenterLong),
 		})
 	}
 	view.ResultCount = count

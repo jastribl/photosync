@@ -184,6 +184,17 @@ Startup flags (on `photosync` itself):
 - `--radius-m 200` — Places search radius in meters around each stop.
 - Places API key — set `"places-api-key"` in `config/config.json` (see `config/example-config.json`); the app errors out at startup if it is missing.
 
+The same key also powers the naming step's embedded map preview
+(Maps Embed API, unlimited free — no tally). One-time Google Cloud
+setup: enable **Maps Embed API** on the key's project and add it to
+the key's API restrictions. The key is visible in the page source
+(the Embed API puts it in the iframe URL), so restrict the key:
+HTTP-referrer restriction to `127.0.0.1/*` and `localhost/*`, plus
+an API restriction list naming only the APIs Photosync uses
+(Places API (New), Maps Embed API, Geocoding API). Without the
+Embed API enabled the map frame shows Google's "API not activated"
+message; naming itself is unaffected.
+
 Per folder it groups photos into clusters — photos near each other in
 space and time are one stop — then makes one Google Places Nearby Search per
 cluster (5 results, nearest first). The proposed name is
@@ -221,7 +232,9 @@ fallback is needed for them.
 
 The page lists the folders with progress;
 per folder it shows each cluster's photos as thumbnails next to the
-candidate shortlist (name, type, distance — the type is shown
+candidate shortlist beside a small embedded map of the stop
+(pinned at the stop, or at the picked candidate; hovering a
+candidate moves the pin to it — name, type, distance — the type is shown
 so a cafe, a restaurant, and a trailhead are easy to tell apart;
 the address is hidden, and a Maps link beside each candidate opens
 its Google listing in a new tab, built from the place ID the search

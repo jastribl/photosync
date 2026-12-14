@@ -8,6 +8,11 @@ type Config struct {
 	DistanceM float64
 	RadiusM   float64
 	Places    PlacesClient
+	// MapsAPIKey is the Google Maps API key used for the naming
+	// step's embedded cluster map preview (Maps Embed API). It
+	// is the same key as Places in the app. Empty hides the
+	// preview; naming works without it.
+	MapsAPIKey string
 	// UsagePath is where the Places usage tally lives (see
 	// DefaultUsagePath). Empty means DefaultUsagePath. The web UI
 	// reads the tally from here for its usage display.

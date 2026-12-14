@@ -125,12 +125,13 @@ func main() {
 	placesClient := suggest.CachingClient(suggest.CountingClient(suggest.NewRESTClient(key), suggest.DefaultUsagePath), suggest.DefaultLookupCachePath)
 
 	suggestCfg := suggest.Config{
-		RootDir:   opts.rootDir,
-		TimeGap:   opts.timeGap,
-		DistanceM: opts.distanceM,
-		RadiusM:   opts.radiusM,
-		Places:    placesClient,
-		UsagePath: suggest.DefaultUsagePath,
+		RootDir:    opts.rootDir,
+		TimeGap:    opts.timeGap,
+		DistanceM:  opts.distanceM,
+		RadiusM:    opts.radiusM,
+		Places:     placesClient,
+		MapsAPIKey: key,
+		UsagePath:  suggest.DefaultUsagePath,
 	}
 	if err := webui.ServePhotosync(suggestCfg, photosClient, opts.port, opts.noOpen); err != nil {
 		log.Fatal(err)

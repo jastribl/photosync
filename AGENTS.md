@@ -18,6 +18,20 @@ and album diff, Dec 13, 2026 consolidation; shared JS in
 `webassets/picker.js`), `quotas`, `preferences`, `sorting`,
 `labelling`, `matching`, `suggest`, `metadata`, `files`, `config`.
 
+## Naming maps (Dec 14, 2026)
+Maps Embed cluster preview: place-mode iframe per stop
+(`webui/mapsembed.go` builds URLs; pin = cluster center or picked
+candidate, hover/focus a candidate swaps the pin debounced 200ms,
+leave restores). Unlimited free, no tally. Key rides in the iframe
+URL (visible in page source — inherent to Embed; README setup
+recommends referrer restriction to 127.0.0.1/localhost + API
+restriction list). No key configured → no URLs → no map rendered.
+Embed API not enabled → Google's error inside the frame, layout
+holds; there is no reliable cross-origin way to detect it, so do
+not add probing. Justin ruled out location/map enrichments, album
+rename, Text Search/Autocomplete, Place Details, Cloud Vision
+(Dec 14, 2026 API research) — do not re-propose.
+
 ## Build / check
 - Requires Go 1.24 (`go.mod`).
 - Bare `make` builds everything, then starts the app (`./bin/photosync`);
