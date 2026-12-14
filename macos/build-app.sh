@@ -41,5 +41,5 @@ if command -v codesign >/dev/null 2>&1; then
 fi
 
 echo "Built $APP"
-echo "Install:  cp -R \"$APP\" /Applications/"
+echo "Install:  make deploy   (or cp -R \"$APP\" /Applications/)"
 echo "Then launch 'Photosync' from Spotlight; the icon stays resident with the server off — choose Start Photosync in its menu to start the server and open the browser."

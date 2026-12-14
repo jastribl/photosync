@@ -14,12 +14,19 @@ was removed.
 ## Build and install
 
 ```
-make app                # needs Xcode command-line tools (swiftc)
-cp -R macos/dist/Photosync.app /Applications/
+make deploy             # build server + launcher, install to /Applications
 ```
 
-Rebuild the server itself with `make build_all` as usual; the
-launcher runs `bin/photosync` (building it first if missing).
+`make deploy` depends on `make build_all` (the server) and
+`make app` (the launcher bundle, needs Xcode command-line
+tools for swiftc), then replaces `/Applications/Photosync.app`
+with the fresh build. It refuses to run while the menu bar
+app or the server is up — quit Photosync from its menu first,
+then re-run; deploying is idempotent, so re-running after any
+change is the normal update path. `make app` alone still
+builds the bundle into `macos/dist/` without installing.
+
+The launcher runs `bin/photosync` (building it first if missing).
 The repo path is stamped into the bundle at build time, so
 `config/` and `cache/` resolve wherever the app is installed —
 if the repo moves, rebuild the launcher. `PHOTOSYNC_HOME`

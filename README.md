@@ -38,8 +38,10 @@ make check       # build + vet
 ```
 
 On a Mac, a menu bar launcher avoids the terminal entirely:
-`make app` builds `Photosync.app` (Swift menu bar app) into
-`macos/dist/`; copy it to `/Applications` and launch "Photosync"
+`make deploy` builds the server and `Photosync.app` (Swift
+menu bar app) and installs the app into `/Applications`
+(re-running it is the update path; quit Photosync first, it
+refuses to deploy over a running copy). Launch "Photosync"
 from Spotlight. The icon stays resident with the server off —
 Start in its menu starts the server and opens the page, Stop
 shuts the server down, and the page's **Quit Photosync** rail

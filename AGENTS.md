@@ -23,6 +23,10 @@ and album diff, Dec 13, 2026 consolidation; shared JS in
 - Bare `make` builds everything, then starts the app (`./bin/photosync`);
   a failed build does not launch a stale binary.
 - Build only: `make build_all` — produces `bin/photosync`.
+- Redeploy on the Mac: `make deploy` — depends on `build_all` +
+  `app`, then `macos/deploy.sh` installs `Photosync.app` into
+  `/Applications` (staged swap, idempotent); refuses while the
+  menu bar app or server is running (quit first).
 - Vet everything: `go vet ./...`
 - `make clean` removes the binaries. `make check` just builds everything
   and vets it (it used to run the removed missing-file checks against
