@@ -70,8 +70,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.serverRunning = running
             self.updateIcon()
             self.rebuildMenu()
+            self.rescheduleHealthPoll()
         }
-        healthTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+        rescheduleHealthPoll()
+    }
+
+    // Health poll cadence: every 2s while the server is running
+    // or starting (child spawned, health not answering yet), so
+    // the icon/menu track Stop/Quit promptly; every 10s while
+    // stopped, so resident / launch-at-login mode is as light
+    // as possible — it only needs to notice a server started
+    // elsewhere. State changes reschedule immediately, so
+    // starting never waits out a slow interval.
+    private func rescheduleHealthPoll() {
+        healthTimer?.invalidate()
+        let interval: TimeInterval = (serverRunning || child != nil) ? 2 : 10
+        healthTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
             self?.pollHealth()
         }
     }
@@ -106,7 +120,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let process = Process()
         process.executableURL = binary
-        process.arguments = ["--port", port]
+        // --no-open: the server must not open the page itself;
+        // this app opens it once the health check passes.
+        // Without it both opened it and Start made two tabs.
+        process.arguments = ["--port", port, "--no-open"]
         process.currentDirectoryURL = repo
         process.standardOutput = logHandle
         process.standardError = logHandle
@@ -118,6 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.externalRunning = false
                 self.updateIcon()
                 self.rebuildMenu()
+                self.rescheduleHealthPoll()
             }
         }
         do {
@@ -127,6 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             serverRunning = true
             updateIcon()
             rebuildMenu()
+            rescheduleHealthPoll()
             if openBrowser { waitForHealthThenOpen(attempts: 50) }
         } catch {
             alert("Could not start Photosync: \(error.localizedDescription)")
@@ -201,6 +220,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.updateIcon()
                 self.rebuildMenu()
             }
+            self.rescheduleHealthPoll()
         }
     }
 

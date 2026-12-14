@@ -50,3 +50,12 @@ objects.
 - A server started elsewhere (e.g. terminal) is detected via
   `GET /api/health` and reflected in the icon/menu; Stop then
   goes through the same shutdown endpoint the web Quit uses.
+- The launcher spawns the server with `--no-open` and is the
+  only opener of the web page (after the health check passes);
+  the server's own startup browser-open is for terminal
+  launches. Both opening it made Start produce two tabs
+  (fixed Dec 14, 2026).
+- Health polling is adaptive: every 2s while the server is
+  running or starting, every 10s while stopped, so resident /
+  launch-at-login mode stays as light as possible (it only
+  needs to notice a server started elsewhere).

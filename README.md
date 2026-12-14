@@ -55,8 +55,10 @@ in one local web app.
 ```
 
 (or `go run cmd/photosync/main.go [/path/to/photos]`). Served at
-http://127.0.0.1:8768 by default (`--port` to change it). It needs
-a Photos client and a Places API key at startup.
+http://127.0.0.1:8768 by default (`--port` to change it), and the
+page opens in the browser on startup (`--no-open` suppresses
+that; the menu bar launcher passes it and opens the page itself).
+It needs a Photos client and a Places API key at startup.
 
 The folder argument is optional. With one, the app goes straight into
 the flow. Without one, it starts on a folder-choice screen: "Choose

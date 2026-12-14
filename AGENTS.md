@@ -106,6 +106,12 @@ enforcer. |
   `PHOTOSYNC_HOME`/`PHOTOSYNC_PORT` overrides. Swift cannot
   compile on the Linux VM — source is syntax-reviewed only,
   builds happen on Justin's Mac. See `macos/README.md`.
+  **Double-open fix (Dec 14, 2026):** the server also opened
+  the page on startup (`webui/serve.go`), so menu Start made
+  two tabs; the launcher now spawns it with `--no-open`
+  (`cmd/photosync` flag → `ServePhotosync`/`shouldOpenBrowser`)
+  and is the sole opener. Terminal/`make` launches keep the
+  auto-open.
 - `metadata/` holds the shared EXIF GPS + taken-time extraction (moved out
   of `sortlocal` in Nov 2026 so `suggestnames` could reuse it). The primary
   path is the `imagemeta` library, which also reads HEIC; on macOS there is
