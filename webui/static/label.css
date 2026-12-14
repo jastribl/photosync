@@ -116,6 +116,8 @@ section h3 { font-size: 14px; margin: 12px 0 4px; }
 .run-chip-added { color: var(--ok); }
 .run-chip-failed { color: var(--danger); }
 .run-chip-skipped, .run-chip-pending { color: var(--muted); }
+.run-chip-labelling { color: var(--accent); }
+.run-chip-labelling .spinner { margin: 0 0 0 2px; }
 
 /* Setup: compact plan summary on a picked album's card, and the
    Start labelling block under the album list. */

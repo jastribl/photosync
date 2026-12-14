@@ -122,11 +122,14 @@ type labelAlbumState struct {
 	pickVersion int
 }
 
-// labelRunResult is one label in a run, in plan order.
+// labelRunResult is one label in a run, in plan order. FolderID
+// ties the result to its plan row so the page can map results
+// after a reload mid-run, when its session run mapping is gone.
 type labelRunResult struct {
-	Text   string `json:"text"`
-	Status string `json:"status"` // pending, added, skipped, failed
-	Note   string `json:"note,omitempty"`
+	Text     string `json:"text"`
+	FolderID string `json:"folderId,omitempty"`
+	Status   string `json:"status"` // pending, added, skipped, failed
+	Note     string `json:"note,omitempty"`
 }
 
 // labelRunState is a label run in progress (or finished). The run
@@ -141,10 +144,14 @@ type labelRunState struct {
 	startedAt  time.Time
 	finishedAt time.Time
 	results    []labelRunResult
-	added      int
-	skipped    int
-	failed     int
-	err        string
+	// current is the index into results of the label being
+	// attempted right now (set before the attempt, so it covers
+	// anchor fallback and retry waits), or -1 when none is.
+	current int
+	added   int
+	skipped int
+	failed  int
+	err     string
 }
 
 // labelState is the labelling UI's state, guarded by its own mutex so
@@ -375,15 +382,17 @@ func (s *Server) labelFoldersSnapshot() ([]*folderState, []string) {
 // from later folders' album membership regardless of whether those
 // folders' own labels are enabled, so unchecking a folder removes
 // its label without shifting any other label's anchor.
-func (s *Server) labelPlanLocked(album *labelAlbumState, edits map[string]string, unchecked map[string]bool) (preview []labelPlanItem, placements []labelling.LabelPlacement, placementItems [][]*photos.MediaItem) {
-	preview, placements, placementItems, _, _ = s.labelPlanDataLocked(album, edits, unchecked)
-	return preview, placements, placementItems
+func (s *Server) labelPlanLocked(album *labelAlbumState, edits map[string]string, unchecked map[string]bool) (preview []labelPlanItem, placements []labelling.LabelPlacement, placementItems [][]*photos.MediaItem, placementFolderIDs []string) {
+	preview, placements, placementItems, placementFolderIDs, _, _ = s.labelPlanDataLocked(album, edits, unchecked)
+	return preview, placements, placementItems, placementFolderIDs
 }
 
 // labelPlanDataLocked is labelPlanLocked plus the folder snapshot
 // and per-folder membership the visualization needs to place each
 // picked photo in its folder (for the labelled-range filter).
-func (s *Server) labelPlanDataLocked(album *labelAlbumState, edits map[string]string, unchecked map[string]bool) (preview []labelPlanItem, placements []labelling.LabelPlacement, placementItems [][]*photos.MediaItem, folders []*folderState, infos []*labelling.FolderInfo) {
+// placementFolderIDs travels parallel to placements so run
+// results can name their plan row.
+func (s *Server) labelPlanDataLocked(album *labelAlbumState, edits map[string]string, unchecked map[string]bool) (preview []labelPlanItem, placements []labelling.LabelPlacement, placementItems [][]*photos.MediaItem, placementFolderIDs []string, folders []*folderState, infos []*labelling.FolderInfo) {
 	var dirs []string
 	folders, dirs = s.labelFoldersSnapshot()
 	infos = labelling.FolderInfosForDirs(dirs, album.items)
@@ -434,8 +443,9 @@ func (s *Server) labelPlanDataLocked(album *labelAlbumState, edits map[string]st
 		p.Text = text
 		placements = append(placements, p)
 		placementItems = append(placementItems, itemsByFolder[f.name])
+		placementFolderIDs = append(placementFolderIDs, f.id)
 	}
-	return preview, placements, placementItems, folders, infos
+	return preview, placements, placementItems, placementFolderIDs, folders, infos
 }
 
 // mergeLabelItems merges a fresh pick batch into an accumulated pick
@@ -703,7 +713,7 @@ func (s *Server) startLabelRun(albumID string, edits map[string]string, unchecke
 		s.label.mu.Unlock()
 		return errors.New("pick the album's photos first")
 	}
-	_, placements, placementItems := s.labelPlanLocked(album, edits, unchecked)
+	_, placements, placementItems, placementFolderIDs := s.labelPlanLocked(album, edits, unchecked)
 	if len(placements) == 0 {
 		s.label.mu.Unlock()
 		return errors.New("nothing to label: no enabled folder has photos in this album")
@@ -713,9 +723,10 @@ func (s *Server) startLabelRun(albumID string, edits map[string]string, unchecke
 		albumTitle: album.title,
 		running:    true,
 		startedAt:  time.Now(),
+		current:    -1,
 	}
-	for _, p := range placements {
-		run.results = append(run.results, labelRunResult{Text: p.Text, Status: "pending"})
+	for i, p := range placements {
+		run.results = append(run.results, labelRunResult{Text: p.Text, FolderID: placementFolderIDs[i], Status: "pending"})
 	}
 	s.label.run = run
 	photosClient := s.photos
@@ -735,6 +746,13 @@ func (s *Server) runLabels(run *labelRunState, albumID string, placements []labe
 	for i, placement := range placements {
 		s.label.mu.Lock()
 		stop := run.stop
+		if !stop {
+			// Mark the label being attempted before any API
+			// call, so the page's spinner covers anchor
+			// fallback and retry waits; Stop leaves it marked
+			// until this label lands.
+			run.current = i
+		}
 		s.label.mu.Unlock()
 		if stop {
 			s.label.mu.Lock()
@@ -765,6 +783,7 @@ func (s *Server) runLabels(run *labelRunState, albumID string, placements []labe
 		s.label.mu.Unlock()
 	}
 	s.label.mu.Lock()
+	run.current = -1
 	run.running = false
 	run.done = true
 	run.finishedAt = time.Now()
@@ -777,17 +796,20 @@ func (s *Server) runLabels(run *labelRunState, albumID string, placements []labe
 // server-side only — the page shows per-row status instead of a
 // log dump (Justin's call).
 type labelRunView struct {
-	AlbumID    string           `json:"albumId"`
-	AlbumTitle string           `json:"albumTitle"`
-	Running    bool             `json:"running"`
-	Done       bool             `json:"done"`
-	Stopped    bool             `json:"stopped,omitempty"`
-	Results    []labelRunResult `json:"results"`
-	Added      int              `json:"added"`
-	Skipped    int              `json:"skipped"`
-	Failed     int              `json:"failed"`
-	Pending    int              `json:"pending"`
-	Err        string           `json:"err,omitempty"`
+	AlbumID    string `json:"albumId"`
+	AlbumTitle string `json:"albumTitle"`
+	Running    bool   `json:"running"`
+	Done       bool   `json:"done"`
+	Stopped    bool   `json:"stopped,omitempty"`
+	// Current is the results index being attempted right now
+	// (the page shows its spinner), or -1 when none is.
+	Current int              `json:"current"`
+	Results []labelRunResult `json:"results"`
+	Added   int              `json:"added"`
+	Skipped int              `json:"skipped"`
+	Failed  int              `json:"failed"`
+	Pending int              `json:"pending"`
+	Err     string           `json:"err,omitempty"`
 }
 
 func (s *Server) labelRunViewLocked() *labelRunView {
@@ -795,12 +817,17 @@ func (s *Server) labelRunViewLocked() *labelRunView {
 		return nil
 	}
 	r := s.label.run
+	current := -1
+	if r.running {
+		current = r.current
+	}
 	view := &labelRunView{
 		AlbumID:    r.albumID,
 		AlbumTitle: r.albumTitle,
 		Running:    r.running,
 		Done:       r.done,
 		Stopped:    r.stop,
+		Current:    current,
 		Added:      r.added,
 		Skipped:    r.skipped,
 		Failed:     r.failed,
@@ -1262,7 +1289,7 @@ func (s *Server) handleLabelPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	// Membership defaults only: the page overlays its session
 	// checkbox choices and label edits on top.
-	preview, _, _ := s.labelPlanLocked(album, nil, nil)
+	preview, _, _, _ := s.labelPlanLocked(album, nil, nil)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "picked": true, "items": preview})
 }
 

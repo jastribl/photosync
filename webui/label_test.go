@@ -37,6 +37,13 @@ type stubPhotosClient struct {
 	sessionGate         chan struct{}
 	sessionFetchEntered chan string
 	enrichments         []enrichmentCall
+	// enrichGate, when set, blocks each AddTextEnrichmentToAlbum
+	// until a token is sent (one per call); enrichEntered
+	// (buffered) receives the label text as each attempt starts.
+	// Together they hold a label attempt in flight — the retry
+	// wait case — for the current-label spinner test.
+	enrichGate    chan struct{}
+	enrichEntered chan string
 	// createdAlbums records CreateAlbum titles (the create-album
 	// tool); created albums join the stub's list like the real API.
 	createdAlbums  []string
@@ -137,6 +144,15 @@ func (c *stubPhotosClient) GetAllMediaItemsForSessionID(sessionID string) ([]*ph
 }
 
 func (c *stubPhotosClient) AddTextEnrichmentToAlbum(albumID string, after *photos.MediaItem, text string) (*photos.AddEnrichmentResponse, error) {
+	c.mu.Lock()
+	gate, entered := c.enrichGate, c.enrichEntered
+	c.mu.Unlock()
+	if entered != nil {
+		entered <- text
+	}
+	if gate != nil {
+		<-gate
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	anchorID := ""
@@ -479,6 +495,63 @@ func TestLabelRunStopsBetweenLabels(t *testing.T) {
 	// POST lands; then there is nothing pending.)
 	if run["stopped"] == true && run["pending"].(float64) < 1 {
 		t.Errorf("stopped run pending = %v, want the unwritten label(s) counted", run["pending"])
+	}
+}
+
+// The run view names the label being attempted (current index)
+// while the attempt is in flight — anchor fallback and retry
+// waits included — so the page can spin that row. Stop pressed
+// mid-attempt keeps it current until the label lands, then the
+// run ends with current cleared and the rest still pending.
+func TestLabelRunCurrentLabel(t *testing.T) {
+	s, stub := newLabelTestServer(t)
+	stub.enrichGate = make(chan struct{})
+	stub.enrichEntered = make(chan string, 4)
+	pickAlbum(t, s, "album-1", 3)
+	status, body := postJSON(t, s, "/api/label/run/album-1", "{}")
+	if status != http.StatusOK || !body["ok"].(bool) {
+		t.Fatalf("run start: status %d, body %v", status, body)
+	}
+	// First attempt in flight (blocked in the stub, like a retry
+	// wait): current points at it, its result still pending and
+	// carrying its folder id for row mapping after a reload.
+	if text := <-stub.enrichEntered; text != "2026-11-20" {
+		t.Fatalf("first attempt = %q, want 2026-11-20", text)
+	}
+	_, body = getJSON(t, s, "/api/label/run/status")
+	run := body["run"].(map[string]any)
+	if run["current"].(float64) != 0 {
+		t.Errorf("current = %v, want 0 while the first label is attempted", run["current"])
+	}
+	first := run["results"].([]any)[0].(map[string]any)
+	if first["status"] != "pending" || first["folderId"] != "2026-11-20" {
+		t.Errorf("first result = %v, want pending with folderId 2026-11-20", first)
+	}
+	// Stop mid-attempt: the row stays current until it lands.
+	if status, body := postJSON(t, s, "/api/label/run/stop", "{}"); status != http.StatusOK || !body["ok"].(bool) {
+		t.Fatalf("run stop: status %d, body %v", status, body)
+	}
+	_, body = getJSON(t, s, "/api/label/run/status")
+	if run = body["run"].(map[string]any); run["current"].(float64) != 0 {
+		t.Errorf("current after stop = %v, want 0 until the label lands", run["current"])
+	}
+	stub.enrichGate <- struct{}{}
+	for i := 0; i < 50; i++ {
+		_, body = getJSON(t, s, "/api/label/run/status")
+		run = body["run"].(map[string]any)
+		if run["done"].(bool) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !run["done"].(bool) {
+		t.Fatal("the run did not finish after stop")
+	}
+	if run["current"].(float64) != -1 {
+		t.Errorf("current = %v, want -1 once the run is done", run["current"])
+	}
+	if run["added"].(float64) != 1 || run["pending"].(float64) != 1 {
+		t.Errorf("added/pending = %v/%v, want 1/1 after stopping mid-run", run["added"], run["pending"])
 	}
 }
 

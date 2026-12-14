@@ -775,12 +775,18 @@ function renderWalkthrough() {
   const run = runForAlbum(a.id);
   const runStarted = !!runFolderIds[a.id];
   const runFinished = !!(run && run.done);
-  // Results map back to rows through the enabled folders captured
-  // at run start, in plan order.
+  // Results map back to rows by the folder id each result
+  // carries (so a reload mid-run still lands them, spinner
+  // included), falling back to the enabled folders captured at
+  // run start. currentFolderId is the label being attempted
+  // right now, retries included.
   const resultByFolder = {};
-  if (run && runFolderIds[a.id]) {
-    runFolderIds[a.id].forEach((folderId, i) => {
-      if (run.results && run.results[i]) resultByFolder[folderId] = run.results[i];
+  let currentFolderId = null;
+  if (run && run.results) {
+    run.results.forEach((result, i) => {
+      const folderId = result.folderId || (runFolderIds[a.id] || [])[i];
+      if (folderId) resultByFolder[folderId] = result;
+      if (run.running && run.current === i) currentFolderId = folderId || null;
     });
   }
   let html = `<div class="plan" data-album="${esc(a.id)}">
@@ -797,7 +803,7 @@ function renderWalkthrough() {
     const enabled = items.filter((i) => i.labelable && !planUnchecked[`${a.id}|${i.folderId}`]);
     html += `<p class="hint plan-hint">Untick a folder to leave its label out of this album. Label text is editable per album — editing one album's label does not change another album's, or the local folder name. Empty text reverts to the folder name. Checkbox choices and edits last for this page session only; reloading forgets them.</p><ul class="plan-list">`;
     for (const item of items) {
-      html += planRow(a, item, resultByFolder[item.folderId], runStarted);
+      html += planRow(a, item, resultByFolder[item.folderId], runStarted, item.folderId === currentFolderId);
     }
     html += "</ul>";
     if (run) {
@@ -833,8 +839,9 @@ function renderWalkthrough() {
 // One plan row in the walkthrough. Once the album's run has
 // started the row locks (the run snapshotted the enabled set and
 // texts) and carries its result: added ✓, skipped, failed with
-// the error, or pending.
-function planRow(a, item, result, locked) {
+// the error, pending, or Labelling + spinner on the row being
+// attempted right now.
+function planRow(a, item, result, locked, isCurrent) {
   const key = `${a.id}|${item.folderId}`;
   const edit = labelTextEdits[key];
   const displayText = edit !== undefined ? edit : item.text;
@@ -844,9 +851,11 @@ function planRow(a, item, result, locked) {
   const ambiguousNote = item.ambiguous
     ? ` <span class="plan-note plan-ambiguous">${item.ambiguous} photo${item.ambiguous === 1 ? "" : "s"} couldn't be matched unambiguously (duplicate filename)</span>`
     : "";
-  const statusChip = result
-    ? ` <span class="run-chip run-chip-${esc(result.status)}">${result.status === "added" ? "✓ added" : esc(result.status)}${result.note ? " — " + esc(result.note) : ""}</span>`
-    : "";
+  const statusChip = result && isCurrent && result.status === "pending"
+    ? ` <span class="run-chip run-chip-labelling">Labelling <span class="spinner" aria-hidden="true"></span></span>`
+    : result
+      ? ` <span class="run-chip run-chip-${esc(result.status)}">${result.status === "added" ? "✓ added" : esc(result.status)}${result.note ? " — " + esc(result.note) : ""}</span>`
+      : "";
   if (!item.labelable) {
     return `<li class="plan-row plan-disabled"><input type="checkbox" disabled aria-label="Label ${esc(item.text)} into ${esc(a.title)} (no photos from this folder are in the album)"><span class="plan-text">${esc(item.text)}</span> <span class="plan-note">${esc(item.skipReason)}</span>${ambiguousNote}</li>`;
   }

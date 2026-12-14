@@ -180,7 +180,7 @@ func (s *Server) handleLabelVisualization(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) visualizeViewLocked(album *labelAlbumState, texts map[string]string, unchecked map[string]bool) visualizeView {
-	preview, _, _, folders, infos := s.labelPlanDataLocked(album, nil, nil)
+	preview, _, _, _, folders, infos := s.labelPlanDataLocked(album, nil, nil)
 	items := append([]*photos.MediaItem{}, album.items...)
 
 	// Folder membership by item ID. A duplicate filename can match
