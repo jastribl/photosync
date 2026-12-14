@@ -492,9 +492,8 @@ func (s *Server) routes() {
 	s.quotasRoutes()
 }
 
-// handleIndex is the landing page. For the backup tools it is the
-// naming page, as always. For the photosync app it routes by the
-// landing rule (see gating.go): no folder chosen yet -> the
+// handleIndex is the landing page. It routes by the landing rule
+// (see gating.go): no folder chosen yet -> the
 // folder-choice screen; loose pictures -> sort; otherwise naming,
 // even when every folder is already named. It never auto-jumps to
 // album diff or labelling.
@@ -529,9 +528,7 @@ func (s *Server) currentRoot() string {
 
 // servePage writes a page with its left-rail chrome filled in: the
 // static HTML carries a <!--STEP_NAV--> placeholder where the rail
-// goes (inside .app-layout, beside .app-main), so the same page
-// works in every mode (the backup tools get Name/Label; the
-// photosync app gets the folder block plus Sort/Name/Label).
+// goes (inside .app-layout, beside .app-main).
 func (s *Server) servePage(w http.ResponseWriter, page []byte, current string) {
 	html := strings.Replace(string(page), "<!--STEP_NAV-->", s.stepNav(current), 1)
 	// Stamp the stored theme on <html> so the first paint is

@@ -23,8 +23,7 @@ package webui
 // Sort while loose pictures remain and otherwise to Name — even
 // when every folder is already named. Landing never auto-jumps to
 // Album diff or Label; those are reached by their tabs and the
-// continue links. The backup tools (suggestnames/labelui) are not
-// gated.
+// continue links.
 
 import (
 	"fmt"

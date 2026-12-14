@@ -67,13 +67,13 @@ type sortState struct {
 
 func newSortState() *sortState { return &sortState{} }
 
-// sortEnabled is false outside the photosync app: the sort page is
-// part of the end-to-end flow, not of the backup tools.
+// sortEnabled reports whether the sort step is wired up (it is
+// not, in naming-only test servers).
 func (s *Server) sortEnabled() bool { return s.sort != nil && s.photos != nil }
 
 func (s *Server) requireSort(w http.ResponseWriter) bool {
 	if !s.sortEnabled() {
-		http.Error(w, "the sort step is part of the photosync app (cmd/photosync)", http.StatusServiceUnavailable)
+		http.Error(w, "the sort step is not available", http.StatusServiceUnavailable)
 		return false
 	}
 	return true

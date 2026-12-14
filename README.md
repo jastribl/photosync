@@ -1,15 +1,12 @@
 # photosync
 Util to do things with Google Photos
 
-`photosync` is the main end-to-end app: one local web app that walks a
-folder of pictures through sort → name → album diff → label. The older single-step
-tools remain as manual backups (see `AGENTS.md` for a tool-by-tool
-overview): `sortlocal` (sorts local photos into date folders),
-`suggestnames` (proposes names for those folders from the places near
-where each day's photos were taken), `labelui` (names folders, then
-labels albums, from the same page), `labelphotos` (adds folder-name
-labels inside an album), `createalbum`, `managealbums` (keeps a
-stock of empty albums ready to rename), and `albumdiff`.
+`photosync` is one local web app that walks a folder of pictures
+through sort → name → album diff → label, with Manage Albums
+(keeps a stock of empty albums ready to rename) and an API quotas
+page alongside. It is the single entry point — the older
+single-step CLIs and standalone tools were removed Dec 13, 2026
+once the app covered everything (see `AGENTS.md`).
 There is no database — local state is just
 `config/config.json` + `config/token.json` and the `cache/` folder.
 
@@ -29,51 +26,16 @@ sign-in and recovers without a restart.
 
 ## Build
 ```
-make             # builds all 8 tools into bin/, then starts the app (./bin/photosync)
-make build_all   # builds all 8 tools into bin/ without starting anything
+make             # builds the app into bin/, then starts it (./bin/photosync)
+make build_all   # builds bin/photosync without starting anything
 go vet ./...     # vet everything
 ```
 
-## Common commands
+## Run
 ```
-// General check of sanity
-make check
-
-// Label recent pictures:
-go run cmd/labelphotos/main.go /Users/justinstribling/Desktop/To\ sort/ Seattle\ 2021 [--create]
-
-// Sort local pictures into date folders:
-go run cmd/sortlocal/main.go /Users/justinstribling/Desktop/To\ sort/
-
-// Create an album:
-go run cmd/managealbums/main.go "Album name"
-
-// Top up the stock of empty albums (web UI):
-go run cmd/managealbums/main.go
-
-// Find which pictures are missing from an album:
-go run cmd/albumdiff/main.go
-
-// The end-to-end app (sort, name, label); folder arg optional:
-./bin/photosync [/path/to/photos]
-
-// Name folders, then label albums, in one web app (backup):
-go run cmd/labelui/main.go /path/to/date/folders
+make check       # build + vet
+./bin/photosync [/path/to/photos]   # folder arg optional
 ```
-
-`labelphotos` is a dry run unless `--create` is passed. It opens a Picker
-session for you to pick the period's photos — the Picker is required,
-because since the March 2025 Library API change the app can only list media
-items it created itself and cannot see phone-uploaded photos in the album.
-It builds the full label plan before writing anything; if a label's anchor
-photo turns out not to be in the album, it tries the later folders' photos
-oldest-first instead of aborting mid-run, so the
-label lands after the closest surviving photo to its correct spot, and if
-no anchor works the label is left out and reported rather than being put
-at the front of the album. On `--create` runs, failed anchors are tracked:
-a label whose folder's picked photos are all proven missing from the album
-is skipped instead of added. Dry runs show every label, since they make no
-API calls and nothing is probed.
 
 ## Photosync (the end-to-end app)
 `photosync` is the main entry point: sort → name → album diff →
@@ -85,10 +47,8 @@ in one local web app.
 ```
 
 (or `go run cmd/photosync/main.go [/path/to/photos]`). Served at
-http://127.0.0.1:8768 by default (`--port` to change it; 8765
-suggestnames, 8766 albumdiff, 8767 labelui, so it can run alongside
-the backup tools). It needs a Photos client and a Places API key at
-startup, like `labelui`.
+http://127.0.0.1:8768 by default (`--port` to change it). It needs
+a Photos client and a Places API key at startup.
 
 The folder argument is optional. With one, the app goes straight into
 the flow. Without one, it starts on a folder-choice screen: "Choose
@@ -110,19 +70,15 @@ calls today against the 10,000/day limit and Places calls this
 month against the 5,000/month free tier, with mini usage bars
 (warning styling past 80%) and a link to the quota page — one
 shared component (`webassets/quotas-header.js`, polling
-`/api/quotas/state`), also on Manage Albums, Album diff, the
-quota page itself, and the standalone/backup tools. Everything is dark by default; the
+`/api/quotas/state`), also on Manage Albums, Album diff, and the
+quota page itself. Everything is dark by default; the
 theme toggle at the bottom left of the sidebar switches to light.
 The choice is a single server-side value in the general website
 preferences file (`cache/preferences.json`, a JSON object —
 `theme` and `lastFolder` today, extensible with future keys preserved),
-shared by the app, the diff tool, and the backup tools, so it is
-the same on every page and port. (The
-standalone `albumdiff` on 8766 remains as a manual backup, with
-the same sidebar linking back to the app steps; running both at
-once has the usual cross-process load-once caveat for the shared
-saved list; inside the app, labelling, sort, and album diff share
-one in-process store, so saves show everywhere immediately.)
+shared by every page, so it is the same everywhere. Labelling,
+sort, and album diff share one in-process saved-selections store,
+so saves show everywhere immediately.
 
 Steps gate on the folder's state: **Name** stays disabled until a
 folder is chosen and no loose pictures remain in the root, and
@@ -148,7 +104,7 @@ The steps:
    Two buttons, both
    available: **Sort with Picker** picks the new photos in Google
    Photos and moves each matching file into its date folder (the
-   `sortlocal` logic), and **Sort by dates** uses each file's own
+   original sortlocal logic), and **Sort by dates** uses each file's own
    date with no picking. Whatever is left over stays listed with the
    reason (no match in the pick, ambiguous duplicate matches —
    duplicate names are disambiguated by capture time, like
@@ -156,8 +112,8 @@ The steps:
    name already in the target folder): sort those by hand and hit
    **Refresh** — naming unlocks once nothing loose remains. Moves
    never overwrite an existing file. A matching Apple `.AAE`
-   sidecar moves with its photo (in both sort methods and in
-   `sortlocal`); if the target folder already has that sidecar
+   sidecar moves with its photo (in both sort methods); if the
+   target folder already has that sidecar
    name, it stays in the root and the sort results say so. Orphan
    `.AAE` files are ignored and never count as loose pictures. If a named folder
    for the date already exists (`2026-11-01 - Souvla, Dim Sum
@@ -180,41 +136,29 @@ The steps:
    Picker ↗ fallback. Only picture/video
    files count as unsorted (`.jpg`, `.heic`, `.png`, `.mov`, …);
    `.DS_Store` and other files are ignored.
-2. **Name** (`/name`) — the suggestnames flow below, unchanged.
+2. **Name** (`/name`) — the naming flow below.
    Between naming and labelling, add the photos to their albums by
    hand in Google Photos (the API cannot do that step); the Album
    diff step helps find which ones are missing.
-3. **Album diff** (`/albumdiff/`) — the albumdiff diff tool
-   as a tab in the app: pick an album and a set of pictures, see
+3. **Album diff** (`/albumdiff/`) — pick an album and a set of
+   pictures, see
    which pictures are missing from the album, and open them in
    Google Photos to add them by hand before labelling. It shares
    the saved-selections list with labelling, and switching steps
    and back loses nothing (picks live server-side; the date-range
    exclusion lives in the page URL, `?from=…&to=…`).
-   The standalone `albumdiff` on 8766 remains as a manual
-   backup.
-4. **Label** (`/label`) — the labelling flow below, unchanged.
+4. **Label** (`/label`) — the labelling flow below.
 
-## Suggest folder names
-After `sortlocal` sorts photos into `YYYY-MM-DD` folders, `suggestnames`
-proposes a name for each folder from the places near where that day's
-photos were taken. It is a local web app — run it, open the page, and
-pick places next to the photos:
+## Name folders
+The Name step proposes a name for each `YYYY-MM-DD` folder from
+the places near where that day's photos were taken; pick places
+next to the photos.
 
-```
-./bin/suggestnames /path/to/date/folders
-```
+Startup flags (on `photosync` itself):
 
-(or `go run cmd/suggestnames/main.go /path/to/date/folders`).
-
-Options:
-
-- `--port 8765` — the page is served at http://127.0.0.1:8765 by default, so the URL is the same every run and can be bookmarked. Never 8080 — the Photos OAuth callback uses that.
-- `--stub` — canned places with no network, for offline testing.
-- Places API key — set `"places-api-key"` in `config/config.json` (see `config/example-config.json`); the tool errors out if it is missing.
 - `--time-gap 45m` / `--distance-m 100` — clustering knobs: a new stop starts when a photo is more than 45 minutes after the previous one or more than 100 m from the cluster center.
 - `--radius-m 200` — Places search radius in meters around each stop.
-- `--seed-usage N` — set this month's Places API call count to N and exit (see Cost below).
+- Places API key — set `"places-api-key"` in `config/config.json` (see `config/example-config.json`); the app errors out at startup if it is missing.
 
 Per folder it groups photos into clusters — photos near each other in
 space and time are one stop — then makes one Google Places Nearby Search per
@@ -231,11 +175,10 @@ Cost: a 2-month batch is roughly 30 days × ~5 clusters ≈ 150 calls,
 about 3% of the 5,000/month free Pro tier — effectively $0. Every real
 Nearby Search is counted in `cache/places-usage.json` (gitignored),
 keyed by month and day: the quota header shows the month's total
-against the 5,000-call tier (with a warning past 80%). `--stub`
-never counts. To start from the real total instead of zero, seed
-it on the app's **API quotas** page (or run once:
-`./bin/suggestnames --seed-usage N`) with N from the Cloud
-Console (154 for December 2026); seeding overwrites the
+against the 5,000-call tier (with a warning past 80%). To start
+from the real total instead of zero, seed it on the app's **API
+quotas** page with the number from the Cloud Console; seeding
+overwrites the
 month, never adds, and a new month starts a fresh key while older
 months stay stored. Run it again any time the tally needs correcting —
 for example if the tally file is ever deleted, or if calls were made
@@ -340,23 +283,8 @@ and plays in Safari and recent Chrome on Mac. An H.264 `.mp4` is
 served as-is. Converted files live in the same per-run temp dir as
 thumbnails and are cleaned up on exit.
 ## Label albums
-`labelui` is the web UI for the labelling step: one local web app
-that covers naming (`/`, the suggestnames flow) and then labelling
-(`/label`) for the same root dir of date folders. It is the same
-labelling as the `labelphotos` CLI, as a page instead of a command.
-(The `photosync` app above includes this same labelling page as its
-third step; `labelui` remains as a manual backup.)
-
-```
-./bin/labelui /path/to/date/folders
-```
-
-(or `go run cmd/labelui/main.go /path/to/date/folders`). The page is
-served at http://127.0.0.1:8767 by default (`--port` to change it;
-never 8080 — the Photos OAuth callback uses that). It needs a Photos
-client and a Places API key at startup (the naming page needs Places),
-so both are required — a missing Places key is a fatal error, like
-suggestnames.
+The Label step (`/label`) adds each date folder's name as a text
+label inside an album, placed after that day's photos.
 
 The flow, per album:
 
@@ -364,9 +292,9 @@ The flow, per album:
    saved pick) is what puts an album in the labelling set; there
    are no tick boxes, and **Clear** on a picked album's card
    removes the pick and its plan. Only albums created by this app
-   appear here — the Library API cannot list any others — so run
-   `createalbum` (or the Manage Albums stock) first for an
-   album made in the Photos UI. That
+   appear here — the Library API cannot list any others — so use
+   the Manage Albums stock first for an album made in the Photos
+   UI. That
    pick is the album's known contents: the plan is built from what
    is actually in the album, not from anchor probing. Once an
    album has picked photos, "Add more" accumulates another pick
@@ -374,23 +302,23 @@ The flow, per album:
    batches). A pick can be saved under a name (the suggested name
    is "<album title> - yyyy/mm/dd" with the current date) and
    loaded again later from the **Load saved** dialog on each
-   album, which lists the same saved selections albumdiff uses
+   album, which lists the same saved selections Album diff uses
    (`cache/saved-picker-sessions.json`) — so a batch labelled into
    several albums is not re-picked every time. Saved selections
    record whether they are an entire album or a random selection:
-   this dialog lists album picks only, albumdiff's Load as album /
+   this dialog lists album picks only, Album diff's Load as album /
    Load as pictures filter the same way, and every row carries a
    type badge. Saving over an existing name + type asks first —
-   overwrite, add new, or cancel — in both tools, and a successful
+   overwrite, add new, or cancel — everywhere, and a successful
    save shows a transient green "✓ Saved!" beside the Save button
-   (in albumdiff's save rows too; never on failure). Choosing one
+   (never on failure). Choosing one
    closes the dialog right away and loads in the background (a
    spinner on that album's card), so another album can be loaded
    in parallel meanwhile; a failed load's message lands on the
    card. Stale saves are renamed with the pencil control or
    removed with the trash control in that dialog (delete asks for
    confirmation first) — the same controls the sort step's dialog
-   and albumdiff's saved list have; there is no saved section on
+   and Album diff's saved list have; there is no saved section on
    the page itself. **Refresh albums** sits right-aligned on the
    Albums heading line, and each album card (hidden albums too)
    has an **Open in Google Photos ↗** link right-aligned on its
@@ -452,8 +380,8 @@ API with the corrupt file kept aside as `albums.json.corrupt`.
 Albums you don't label into can be hidden: **Hide** on an album keeps
 it out of the list and the plan, and the collapsed **Hidden albums
 (N)** section at the bottom of the list unhides it. The hidden flag
-lives in the album cache, globally, so it applies in both
-`photosync` and `labelui`, and a pick already made is kept —
+lives in the album cache, globally, and a pick already made is
+kept —
 unhiding restores the album with its plan. Hidden is keyed by the
 album ID + title pair: pre-created temp albums can be hidden under
 their temp titles, and renaming one (in Google Photos) unhides it
@@ -469,10 +397,9 @@ Anything genuinely ambiguous counts for no folder and is noted on
 its plan row ("N photos couldn't be matched unambiguously")
 instead of being guessed. Anchor lines show the anchor's date
 ("after 'IMG_0267.HEIC' (2026-07-13)") so same-name anchors are
-distinguishable. The CLI gets the same matching and reports
-ambiguous duplicates as a warning line.
+distinguishable.
 
-The placement rules are exactly the CLI's: a label goes after the
+The placement rules: a label goes after the
 next folder's photos (oldest first), the last folder's label goes at
 the front, a label with no working anchor is left out rather than
 put at the front, and a folder whose picked photos are all proven
@@ -486,9 +413,8 @@ against the 10,000/day limit, counted in
 `cache/photos-usage.json` (gitignored, a daily count — the
 Library quota resets daily). Only requests to
 `photoslibrary.googleapis.com` count; Picker calls and token
-refreshes go elsewhere and do not count. The `labelphotos` CLI
-counts into the same file, so today's total is honest across tools.
-A corrupt tally file restarts at zero. There is no local cap — the
+refreshes go elsewhere and do not count. A corrupt tally file
+restarts at zero. There is no local cap — the
 console quota is the hard stop — and a quota failure reads as
 "daily quota reached" instead of the raw error. Pacing (a minimum
 interval between Library calls) is still parked.
@@ -510,22 +436,14 @@ against the console numbers — the tallies are local counts, the
 console is authoritative. It changes only the local tally, never
 Google's count. The Picker API quota (100,000 requests/minute)
 is not tracked; it is effectively unlimited at this volume. The
-page is hosted by the photosync app only (no standalone tool);
-the standalone/backup tools show the same quota header and link
-to the app's page.
+page lives in the app at `/quotas`.
 
 ## Manage Albums
 Only albums created by this app can be labelled, so empty albums
-are pre-created as stock and renamed when needed. Manage Albums maintains a stock of six — `NewScriptAlbum1`
-through `NewScriptAlbum6`:
-
-```
-./bin/managealbums
-```
-
-(or **Manage Albums** in the `photosync` app's rail, hosted
-at `/managealbums/`; standalone it serves at http://127.0.0.1:8769,
-`--port` to change it). The page shows all six slots — present
+are pre-created as stock and renamed when needed. Manage Albums
+(**Manage Albums** in the rail, `/managealbums/`) maintains a
+stock of six — `NewScriptAlbum1` through `NewScriptAlbum6`. The
+page shows all six slots — present
 (with each album's photo count, so a stock album that was used
 without being renamed stands out, duplicates shown rather than
 hidden, and an **Open in Google Photos ↗** link per album) or
@@ -549,8 +467,8 @@ failure reports which albums were created and which failed, and
 the button remains for whatever is still missing; with full
 stock it reads "All 6 ready". Take a stock album at random,
 rename it in Google Photos, and top the stock back up here
-whenever. The `createalbum` CLI remains for one-off albums with
-any title.
+whenever. One-off albums with any title are created with the
+**Create album** box at the top of the same page.
 
 The rail warns when stock runs low: at 4 or fewer of 6
 ready, a **⚠ N/6** badge appears beside Manage Albums on every

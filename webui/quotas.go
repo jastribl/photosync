@@ -57,10 +57,8 @@ func (s *Server) handleQuotasCSS(w http.ResponseWriter, r *http.Request) {
 	w.Write(quotasCSS)
 }
 
-// handleQuotasState serves the shared header state. Unlike the
-// page and seeding, it also answers in the backup tools
-// (suggestnames/labelui carry the same header; their link opens
-// the management page in the app).
+// handleQuotasState serves the shared header state (quotas,
+// stock badge, auth-expired banner) the header poll reads.
 func (s *Server) handleQuotasState(w http.ResponseWriter, r *http.Request) {
 	quotasURL := "/quotas"
 	quotas.Handler(s.libraryUsagePath(), s.usagePath, quotasURL, s.stockView, s.authExpired)(w, r)

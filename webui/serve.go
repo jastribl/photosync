@@ -20,12 +20,10 @@ import (
 	"github.com/jastribl/photosync/suggest"
 )
 
-// ServePhotosync starts the end-to-end app (cmd/photosync): folder
-// choice, then sort -> name -> album diff -> label for one
-// root dir, on
-// 127.0.0.1:port — 8768 by default, next to the backup tools
-// (8765 suggestnames, 8766 albumdiff, 8767 labelui) so it can run
-// alongside them. cfg.RootDir may be empty: the app then starts on
+// ServePhotosync starts the app (cmd/photosync): folder choice,
+// then sort -> name -> album diff -> label for one root dir, on
+// 127.0.0.1:port — 8768 by default. cfg.RootDir may be empty: the
+// app then starts on
 // the folder-choice screen. The last-used folder is remembered in
 // cache/preferences.json and offered there. The side tools are hosted in the same
 // server — the album diff tool (albumdiff) under /albumdiff/

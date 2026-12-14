@@ -220,7 +220,7 @@ func (s *Server) labelEnabled() bool { return s.photos != nil && s.label != nil 
 // returns false; handlers call it first.
 func (s *Server) requireLabel(w http.ResponseWriter) bool {
 	if !s.labelEnabled() {
-		http.Error(w, "labelling is not available: start the server with a Photos client (labelui)", http.StatusServiceUnavailable)
+		http.Error(w, "labelling is not available: no Photos client", http.StatusServiceUnavailable)
 		return false
 	}
 	return true

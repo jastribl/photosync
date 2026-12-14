@@ -23,19 +23,16 @@
 // naming and labelling — the Library API cannot add phone-uploaded
 // photos to an album.
 //
-// The older single-step tools (sortlocal, suggestnames, labelui,
-// labelphotos, albumdiff, createalbum, managealbums) remain as
-// manual backups. Manage Albums is also hosted in this
-// app as a side tool (/managealbums/).
+// Manage Albums is hosted in this app as a side tool
+// (/managealbums/); the old single-step tools were removed
+// Dec 13, 2026.
 //
 // Usage:
 //
 //	photosync [flags] [root dir]
 //
-// The server listens on 127.0.0.1:8768 by default (8765
-// suggestnames, 8766 albumdiff, 8767 labelui, 8768 photosync,
-// 8769 managealbums), so
-// it can run alongside the backup tools. It needs a Photos client
+// The server listens on 127.0.0.1:8768 by default. It needs a
+// Photos client
 // (OAuth, from config/config.json + config/token.json) and a Places
 // API key (for the naming step), so both are required at startup.
 package main
@@ -85,9 +82,8 @@ func main() {
 	}
 	photosClient.CountUsage(photos.DefaultUsagePath)
 
-	// The naming step needs Places, so the key is required here too
-	// (the same rule as suggestnames and labelui: no key, no
-	// server).
+	// The naming step needs Places, so the key is required at
+	// startup: no key, no server.
 	key := resolveAPIKey()
 	if key == "" {
 		log.Fatal("no Places API key: put \"places-api-key\" in config/config.json")
@@ -109,10 +105,9 @@ func main() {
 
 // resolveAPIKey reads the Places API key from the "places-api-key"
 // field of config/config.json (the repo's gitignored config file, read
-// from the current directory like the other tools do). That file is
-// the only source: there is no flag or environment override. A failure
-// to read or parse it is logged rather than swallowed. (Same helper
-// as suggestnames/labelui.)
+// from the current directory). That file is the only source: there
+// is no flag or environment override. A failure to read or parse it
+// is logged rather than swallowed.
 func resolveAPIKey() string {
 	cwd, _ := os.Getwd()
 	data, err := os.ReadFile("config/config.json")
