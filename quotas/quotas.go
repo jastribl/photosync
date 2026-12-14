@@ -1,7 +1,12 @@
-// Package quotas is the shared view of the two tracked API
+// Package quotas is the shared view of the three tracked API
 // tallies — the Photos Library API daily count
-// (cache/photos-usage.json, photos.Usage) and the Places Nearby
-// Search monthly count (cache/places-usage.json, suggest.Usage).
+// (cache/photos-usage.json, photos.Usage), the Places Nearby
+// Search monthly count (cache/places-usage.json, suggest.Usage),
+// and the Geocoding reverse-lookup monthly count
+// (cache/geocoding-usage.json, also suggest.Usage). The pinned
+// header shows only the first two (View.Header); geocoding lives
+// on the quotas page — a third bar would clutter every page for
+// a 10,000/month Essentials quota naming barely dents.
 // One state shape feeds the quota header on every page and the
 // API quotas management page, served by the photosync app and by
 // the standalone tools alike so the numbers cannot drift between
@@ -26,12 +31,16 @@ import (
 // the console asks for (or remembers) the project, and the page
 // reminds the user to select the right one.
 const (
-	LibraryConsoleURL = "https://console.cloud.google.com/apis/api/photoslibrary.googleapis.com/quotas"
-	PlacesConsoleURL  = "https://console.cloud.google.com/apis/api/places.googleapis.com/quotas"
+	LibraryConsoleURL   = "https://console.cloud.google.com/apis/api/photoslibrary.googleapis.com/quotas"
+	PlacesConsoleURL    = "https://console.cloud.google.com/apis/api/places.googleapis.com/quotas"
+	GeocodingConsoleURL = "https://console.cloud.google.com/apis/api/geocoding-backend.googleapis.com/quotas"
 )
 
 type View struct {
-	ID            string `json:"id"` // "library" or "places"
+	ID string `json:"id"` // "library", "places", or "geocoding"
+	// Header marks the tallies the pinned header shows; the
+	// quotas page shows all of them.
+	Header        bool   `json:"header,omitempty"`
 	Name          string `json:"name"`
 	CountsAgainst string `json:"countsAgainst"`
 	PeriodLabel   string `json:"periodLabel"` // "today" / "this month"
@@ -44,18 +53,22 @@ type View struct {
 	SinceDisplay  string `json:"sinceDisplay,omitempty"`
 }
 
-// State reads both tallies fresh from disk, so every display shows
+// State reads the tallies fresh from disk, so every display shows
 // what is stored right now.
-func State(libraryPath, placesPath string, now time.Time) []View {
+func State(libraryPath, placesPath, geocodingPath string, now time.Time) []View {
 	library := photos.LoadUsage(libraryPath)
 	libraryToday := library.DayCount(now)
 
 	places := suggest.LoadUsage(placesPath)
 	placesMonth := places.MonthCount(now)
 
+	geocoding := suggest.LoadUsage(geocodingPath)
+	geocodingMonth := geocoding.MonthCount(now)
+
 	return []View{
 		{
 			ID:            "library",
+			Header:        true,
 			Name:          "Photos Library API",
 			CountsAgainst: "Every Library API request — listing albums, adding labels, creating albums. Picker calls and token refreshes do not count.",
 			PeriodLabel:   "today",
@@ -69,6 +82,7 @@ func State(libraryPath, placesPath string, now time.Time) []View {
 		},
 		{
 			ID:            "places",
+			Header:        true,
 			Name:          "Places API (New) — Nearby Search",
 			CountsAgainst: "Every real Nearby Search (Pro) from the Name step. Cached lookups and stub mode do not count.",
 			PeriodLabel:   "this month",
@@ -79,6 +93,19 @@ func State(libraryPath, placesPath string, now time.Time) []View {
 			CacheFile:     filepath.Base(placesPath),
 			ConsoleURL:    PlacesConsoleURL,
 			SinceDisplay:  places.SinceDisplay(),
+		},
+		{
+			ID:            "geocoding",
+			Name:          "Geocoding API — reverse lookups",
+			CountsAgainst: "Every real reverse-geocode lookup from the Name step (area label + fallback candidate). Cached lookups do not count. Shown here only, not in the header.",
+			PeriodLabel:   "this month",
+			PeriodDisplay: now.Format("Jan 2006"),
+			Count:         geocodingMonth,
+			Limit:         suggest.MonthlyGeocodingFreeTierCalls,
+			Warning:       geocodingMonth >= suggest.MonthlyGeocodingFreeTierCalls*4/5,
+			CacheFile:     filepath.Base(geocodingPath),
+			ConsoleURL:    GeocodingConsoleURL,
+			SinceDisplay:  geocoding.SinceDisplay(),
 		},
 	}
 }
@@ -109,7 +136,7 @@ type Stock struct {
 // badge appears on a later poll without navigation. authExpired
 // supplies the sign-in-expired banner state (photos.Client);
 // nil means never expired here.
-func Handler(libraryPath, placesPath, quotasURL string, stock func() Stock, authExpired func() bool) http.HandlerFunc {
+func Handler(libraryPath, placesPath, geocodingPath, quotasURL string, stock func() Stock, authExpired func() bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		st := Stock{}
 		if stock != nil {
@@ -118,7 +145,7 @@ func Handler(libraryPath, placesPath, quotasURL string, stock func() Stock, auth
 		expired := authExpired != nil && authExpired()
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
-			"ok": true, "quotas": State(libraryPath, placesPath, time.Now()), "quotasUrl": quotasURL,
+			"ok": true, "quotas": State(libraryPath, placesPath, geocodingPath, time.Now()), "quotasUrl": quotasURL,
 			"stock": st, "authExpired": expired,
 		})
 	}

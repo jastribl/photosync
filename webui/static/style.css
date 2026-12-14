@@ -131,6 +131,7 @@ header #refresh { margin-top: 8px; padding: 5px 11px; font-size: 13px; }
 }
 .cluster-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .cluster-head h3 { margin: 0; font-size: 15px; font-weight: 650; }
+.cluster-near { margin: -6px 0 10px; }
 
 .photos { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
 .photos figure { margin: 0; width: 160px; }

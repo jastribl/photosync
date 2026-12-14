@@ -479,6 +479,9 @@
       head.appendChild(mapLink);
     }
     div.appendChild(head);
+    if (cluster.nearLabel) {
+      div.appendChild(el("p", "hint cluster-near", cluster.nearLabel));
+    }
 
     var strip = el("div", "photos");
     photos.forEach(function (photo, i) {
@@ -555,7 +558,8 @@
         b.textContent = cand.name;
         var meta = el("span", "meta");
         meta.appendChild(el("span", "type-badge", cand.type));
-        meta.appendChild(document.createTextNode(cand.distanceM + " m"));
+        meta.appendChild(document.createTextNode(
+          cand.isArea ? "reverse-geocoded locality" : cand.distanceM + " m"));
         b.appendChild(meta);
         if (cand.mapEmbedUrl) {
           b.addEventListener("mouseenter", function () { showOnMap(cand.mapEmbedUrl); });

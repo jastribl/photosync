@@ -208,7 +208,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /quotas-header.js", webassets.ServeQuotasHeaderJS)
 	s.mux.HandleFunc("GET /album-filter.js", webassets.ServeAlbumFilterJS)
 	s.mux.HandleFunc("GET /api/quotas/state", func(w http.ResponseWriter, r *http.Request) {
-		quotas.Handler(photos.DefaultUsagePath, suggest.DefaultUsagePath, s.quotasURL, s.stockView, s.authExpired)(w, r)
+		quotas.Handler(photos.DefaultUsagePath, suggest.DefaultUsagePath, suggest.DefaultGeocodingUsagePath, s.quotasURL, s.stockView, s.authExpired)(w, r)
 	})
 	s.mux.HandleFunc("GET /theme.js", webassets.ServeThemeJS)
 	s.mux.HandleFunc("POST /api/auth/reauth", s.handleReauth)

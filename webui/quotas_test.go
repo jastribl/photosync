@@ -27,6 +27,7 @@ func quotasTestServer(t *testing.T) (*Server, string, string) {
 	placesPath := filepath.Join(dir, "places-usage.json")
 	s.label.usagePath = libraryPath
 	s.usagePath = placesPath
+	s.geocodingUsagePath = filepath.Join(dir, "geocoding-usage.json")
 
 	now := time.Now()
 	days := map[string]int{}
@@ -249,5 +250,30 @@ func TestQuotaHeaderOnEveryPage(t *testing.T) {
 		if status != http.StatusOK || body["quotasUrl"] != "/quotas" {
 			t.Errorf("GET %s = %d quotasUrl %v, want 200 /quotas", path, status, body["quotasUrl"])
 		}
+	}
+}
+
+// Geocoding tally: quotas-page card only (header flag off),
+// seedable like the others.
+func TestQuotaGeocodingCardAndSeed(t *testing.T) {
+	s, _, _ := quotasTestServer(t)
+	_, body := getJSON(t, s, "/api/quotas/state")
+	geocoding := quotaByID(t, body, "geocoding")
+	if geocoding["limit"] != float64(suggest.MonthlyGeocodingFreeTierCalls) {
+		t.Errorf("geocoding limit = %v, want %d", geocoding["limit"], suggest.MonthlyGeocodingFreeTierCalls)
+	}
+	if _, ok := geocoding["header"]; ok {
+		t.Error("geocoding must not be in the pinned header")
+	}
+	if quotaByID(t, body, "library")["header"] != true || quotaByID(t, body, "places")["header"] != true {
+		t.Error("library + places stay in the header")
+	}
+	seeded := postQuotasSeed(t, s, `{"quota":"geocoding","count":42}`)
+	if seeded["ok"] != true || seeded["new"] != float64(42) {
+		t.Fatalf("seed geocoding = %v", seeded)
+	}
+	_, body = getJSON(t, s, "/api/quotas/state")
+	if got := quotaByID(t, body, "geocoding")["count"]; got != float64(42) {
+		t.Errorf("geocoding count after seed = %v, want 42", got)
 	}
 }

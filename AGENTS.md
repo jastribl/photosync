@@ -19,6 +19,19 @@ and album diff, Dec 13, 2026 consolidation; shared JS in
 `labelling`, `matching`, `suggest`, `metadata`, `files`, `config`.
 
 ## Naming maps (Dec 14, 2026)
+Reverse geocoding fallback: one Geocoding API lookup per cluster
+center (`suggest/geocode.go`) — "near Neighborhood, City" sanity
+label on every stop, plus a pickable area candidate when the
+Places list is empty or weak (nearest candidate >150 m of the
+200 m radius) or Places failed. Cached in the shared lookup cache
+file (one `CachingClients` instance for Places+Geocoding so saves
+never clobber; geocode TTL 30 days per Google terms, errors never
+cached). Tally `cache/geocoding-usage.json` vs 10,000/month
+Essentials; quotas-page card + seed, deliberately NOT in the
+pinned header (`quotas.View.Header`). API not enabled →
+REQUEST_DENIED → `ErrGeocodingUnavailable` → silent, one log line
+per process, naming as before.
+
 Maps Embed cluster preview: place-mode iframe per stop
 (`webui/mapsembed.go` builds URLs; pin = cluster center or picked
 candidate, hover/focus a candidate swaps the pin debounced 200ms,

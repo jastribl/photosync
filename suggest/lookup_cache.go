@@ -17,13 +17,28 @@ const DefaultLookupCachePath = "cache/places-lookups.json"
 // reuses the shortlist instead of paying for the same search again.
 const LookupCacheTTL = 5 * 24 * time.Hour
 
+// GeocodeCacheTTL is how long a cached reverse-geocode result
+// stays fresh: 30 days, the maximum Google's terms allow caching
+// geocoding results. Localities barely change, so the full
+// allowance is worth taking — a re-run weeks later still costs
+// no call.
+const GeocodeCacheTTL = 30 * 24 * time.Hour
+
 type lookupEntry struct {
 	Places    []Place   `json:"places"`
 	FetchedAt time.Time `json:"fetchedAt"`
 }
 
+type geocodeEntry struct {
+	// Result is nil for a cached ZERO_RESULTS (open ocean): the
+	// absence is worth remembering too, for the same TTL.
+	Result    *GeocodeResult `json:"result,omitempty"`
+	FetchedAt time.Time      `json:"fetchedAt"`
+}
+
 type lookupCacheFile struct {
-	Entries map[string]lookupEntry `json:"entries"`
+	Entries  map[string]lookupEntry  `json:"entries"`
+	Geocodes map[string]geocodeEntry `json:"geocodes,omitempty"`
 }
 
 // lookupKey identifies a search: the cluster center rounded to 6
@@ -42,11 +57,13 @@ func lookupKey(lat, lng, radiusM float64) string {
 // first N of a longer cached list are the N a fresh search would
 // return.
 type cachingClient struct {
-	inner   PlacesClient
-	path    string
-	mu      sync.Mutex
-	loaded  bool
-	entries map[string]lookupEntry
+	inner    PlacesClient
+	geocoder Geocoder
+	path     string
+	mu       sync.Mutex
+	loaded   bool
+	entries  map[string]lookupEntry
+	geocodes map[string]geocodeEntry
 }
 
 // CachingClient returns a PlacesClient that caches SearchNearby results
@@ -54,7 +71,21 @@ type cachingClient struct {
 // reach the counter, because no API call happened — and never wrap
 // the stub: offline runs have nothing to save.
 func CachingClient(inner PlacesClient, cachePath string) PlacesClient {
-	return &cachingClient{inner: inner, path: cachePath, entries: map[string]lookupEntry{}}
+	places, _ := CachingClients(inner, nil, cachePath)
+	return places
+}
+
+// CachingClients returns Places and Geocoder clients sharing one
+// cache file and one in-process instance, so neither overwrites
+// the other's entries on save. Either inner may be nil when that
+// side is unused. Wrap the counting clients with these — cache
+// hits never reach the counters, because no API call happened.
+func CachingClients(places PlacesClient, geocoder Geocoder, cachePath string) (PlacesClient, Geocoder) {
+	c := &cachingClient{
+		inner: places, geocoder: geocoder, path: cachePath,
+		entries: map[string]lookupEntry{}, geocodes: map[string]geocodeEntry{},
+	}
+	return c, c
 }
 
 func (c *cachingClient) loadLocked() {
@@ -73,6 +104,9 @@ func (c *cachingClient) loadLocked() {
 	if f.Entries != nil {
 		c.entries = f.Entries
 	}
+	if f.Geocodes != nil {
+		c.geocodes = f.Geocodes
+	}
 }
 
 // saveLocked writes the entries atomically (see atomicWrite) and
@@ -87,7 +121,14 @@ func (c *cachingClient) saveLocked() error {
 		}
 	}
 	c.entries = kept
-	data, err := json.MarshalIndent(lookupCacheFile{Entries: c.entries}, "", "  ")
+	keptGeocodes := make(map[string]geocodeEntry, len(c.geocodes))
+	for k, e := range c.geocodes {
+		if now.Sub(e.FetchedAt) < GeocodeCacheTTL {
+			keptGeocodes[k] = e
+		}
+	}
+	c.geocodes = keptGeocodes
+	data, err := json.MarshalIndent(lookupCacheFile{Entries: c.entries, Geocodes: c.geocodes}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -122,4 +163,30 @@ func (c *cachingClient) SearchNearby(ctx context.Context, lat, lng, radiusM floa
 		_ = c.saveLocked()
 	}
 	return places, nil
+}
+
+// ReverseGeocode serves a fresh cached locality for the point
+// when one exists, else calls the inner geocoder and caches the
+// result (including a nil ZERO_RESULTS) for GeocodeCacheTTL.
+// Errors are never cached: an API-not-enabled refusal must not
+// stick for 30 days after the user enables it.
+func (c *cachingClient) ReverseGeocode(ctx context.Context, lat, lng float64) (*GeocodeResult, error) {
+	if c.geocoder == nil {
+		return nil, ErrGeocodingUnavailable
+	}
+	key := lookupKey(lat, lng, 0)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.loadLocked()
+	now := time.Now()
+	if entry, ok := c.geocodes[key]; ok && now.Sub(entry.FetchedAt) < GeocodeCacheTTL {
+		return entry.Result, nil
+	}
+	result, err := c.geocoder.ReverseGeocode(ctx, lat, lng)
+	if err != nil {
+		return nil, err
+	}
+	c.geocodes[key] = geocodeEntry{Result: result, FetchedAt: now}
+	_ = c.saveLocked()
+	return result, nil
 }

@@ -186,8 +186,17 @@ Startup flags (on `photosync` itself):
 
 The same key also powers the naming step's embedded map preview
 (Maps Embed API, unlimited free — no tally). One-time Google Cloud
-setup: enable **Maps Embed API** on the key's project and add it to
-the key's API restrictions. The key is visible in the page source
+setup: enable **Maps Embed API** and **Geocoding API** on the key's
+project and add both to the key's API restrictions. Geocoding
+powers the reverse-geocoded area label under each stop ("near
+Neighborhood, City") and, when Nearby Search finds nothing nearby
+(trailheads, viewpoints, rural stops), a pickable locality
+candidate. Reverse lookups are cached 30 days in
+`cache/places-lookups.json` and tallied in
+`cache/geocoding-usage.json` against the 10,000/month Essentials
+free tier (card on the API quotas page, not in the header). If
+the Geocoding API is not enabled, naming simply has no area
+label or fallback — nothing breaks. The key is visible in the page source
 (the Embed API puts it in the iframe URL), so restrict the key:
 HTTP-referrer restriction to `127.0.0.1/*` and `localhost/*`, plus
 an API restriction list naming only the APIs Photosync uses
@@ -463,11 +472,14 @@ interval between Library calls) is still parked.
 
 ## API quotas
 
-The **API quotas** link in the quota header opens `/quotas` (same-tab): both
+The **API quotas** link in the quota header opens `/quotas` (same-tab): all
 tracked tallies in one place — Photos Library API calls today
-against 10,000/day (`cache/photos-usage.json`) and Places Nearby
+against 10,000/day (`cache/photos-usage.json`), Places Nearby
 Search calls this month against the 5,000/month free tier
-(`cache/places-usage.json`) — with what counts against each,
+(`cache/places-usage.json`), and Geocoding reverse lookups this
+month against the 10,000/month Essentials tier
+(`cache/geocoding-usage.json`; quotas page only — the header
+shows the first two) — with what counts against each,
 counting-since, a link to each
 API's Google Cloud Console quotas page (select the right
 project there; no project is hardcoded), and a seed/edit control

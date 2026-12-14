@@ -116,6 +116,13 @@ type Server struct {
 	hasSips   bool
 	hasFFmpeg bool
 	usagePath string
+	// geocodingUsagePath is the reverse-geocoding tally file
+	// (quotas page card; not in the pinned header).
+	geocodingUsagePath string
+	// geocodeWarned keeps a geocoding failure (usually the API
+	// not enabled on the key) to one log line per process
+	// instead of one per cluster.
+	geocodeWarned bool
 	// convertImage turns src into a JPEG thumbnail at dst, at most
 	// sizePx on its longest side. It defaults to sips on macOS; tests
 	// replace it with a stub.
@@ -205,6 +212,16 @@ type clusterView struct {
 	// center (mapsembed.go); empty when no Maps key is
 	// configured, and the page renders no map then.
 	MapEmbedURL string `json:"mapEmbedUrl,omitempty"`
+	// NearLabel is the reverse-geocoded sanity line ("near
+	// Neighborhood, City"); empty when geocoding is off,
+	// unavailable, or found nothing.
+	NearLabel string `json:"nearLabel,omitempty"`
+
+	// geocodeName is the pickable locality name behind
+	// NearLabel, offered as an area candidate when the Places
+	// list is empty or weak. Server-side only; the candidate
+	// itself carries the name to the page.
+	geocodeName string
 }
 
 type photoView struct {
@@ -235,6 +252,10 @@ type placeView struct {
 	// MapEmbedURL pins this candidate on the cluster's embedded
 	// map (hover preview); empty without a Maps key or place ID.
 	MapEmbedURL string `json:"mapEmbedUrl,omitempty"`
+	// IsArea marks the reverse-geocoded locality fallback
+	// candidate (no place ID, no distance): pickable like any
+	// candidate, shown with an "area" badge.
+	IsArea bool `json:"isArea,omitempty"`
 }
 
 type pickState struct {
@@ -276,6 +297,10 @@ func NewServer(cfg suggest.Config) (*Server, error) {
 	s.usagePath = cfg.UsagePath
 	if s.usagePath == "" {
 		s.usagePath = suggest.DefaultUsagePath
+	}
+	s.geocodingUsagePath = cfg.GeocodingUsagePath
+	if s.geocodingUsagePath == "" {
+		s.geocodingUsagePath = suggest.DefaultGeocodingUsagePath
 	}
 	s.convertImage = convertWithSips
 	if _, err := exec.LookPath("sips"); err == nil {
@@ -840,6 +865,7 @@ func (s *Server) loadFolderLocked(f *folderState) {
 			view.Photos = append(view.Photos, pv)
 		}
 		view.Key = clusterKey(view)
+		s.geocodeClusterLocked(&view)
 		s.searchClusterLocked(&view, suggest.DefaultMaxResults)
 		f.clusters = append(f.clusters, view)
 	}
@@ -928,12 +954,15 @@ func (s *Server) searchClusterLocked(view *clusterView, count int) {
 	if err != nil {
 		// A quota failure is not a bug in the page: say plainly
 		// that the daily quota is reached and when it resets,
-		// instead of showing the raw API error.
+		// instead of showing the raw API error. The area
+		// fallback below still applies — a Places failure is
+		// exactly when a locality name beats nothing.
 		if errors.Is(err, suggest.ErrQuotaExceeded) {
 			view.LookupErr = "Daily Places quota reached — it resets at midnight Pacific. Try again tomorrow."
 		} else {
 			view.LookupErr = err.Error()
 		}
+		s.appendAreaCandidate(view)
 		return
 	}
 	for _, place := range places {
@@ -950,7 +979,60 @@ func (s *Server) searchClusterLocked(view *clusterView, count int) {
 			MapEmbedURL: candidateMapEmbedURL(s.cfg.MapsAPIKey, place.ID, view.CenterLat, view.CenterLong),
 		})
 	}
+	s.appendAreaCandidate(view)
 	view.ResultCount = count
+}
+
+// weakCandidateDistanceM: a candidate list whose nearest place is
+// farther than this (of the 200 m search radius) is weak — the
+// places found are at the edge of the stop, and the locality
+// name is at least as likely to be the right folder name.
+const weakCandidateDistanceM = 150
+
+// appendAreaCandidate adds the reverse-geocoded locality as a
+// pickable candidate when the Places list is empty or weak and
+// the locality is not already a candidate by name.
+func (s *Server) appendAreaCandidate(view *clusterView) {
+	if view.geocodeName == "" || candidateNamed(view.Candidates, view.geocodeName) {
+		return
+	}
+	weak := true
+	for _, c := range view.Candidates {
+		if c.DistanceM <= weakCandidateDistanceM {
+			weak = false
+			break
+		}
+	}
+	if !weak {
+		return
+	}
+	view.Candidates = append(view.Candidates, placeView{
+		Name:   view.geocodeName,
+		Type:   "area",
+		IsArea: true,
+	})
+}
+
+// geocodeClusterLocked reverse-geocodes the cluster center for
+// the sanity label and area fallback. Failure is silent in the
+// UI (naming as before) and logged once per process — the usual
+// cause is the Geocoding API not being enabled on the key.
+func (s *Server) geocodeClusterLocked(view *clusterView) {
+	if s.cfg.Geocoder == nil {
+		return
+	}
+	result, err := s.cfg.Geocoder.ReverseGeocode(context.Background(), view.CenterLat, view.CenterLong)
+	if err != nil {
+		if !s.geocodeWarned {
+			s.geocodeWarned = true
+			log.Printf("reverse geocoding unavailable (naming continues without area labels): %v", err)
+		}
+		return
+	}
+	if result != nil {
+		view.NearLabel = result.Label
+		view.geocodeName = result.Name
+	}
 }
 
 func (s *Server) detailLocked(f *folderState) folderDetail {

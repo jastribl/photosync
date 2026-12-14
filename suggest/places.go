@@ -89,15 +89,22 @@ type restClient struct {
 // HTTP/1.1-compatible, so this costs nothing anywhere.
 func NewRESTClient(apiKey string) PlacesClient {
 	return &restClient{
-		apiKey: apiKey,
-		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
-			Transport: &http.Transport{
-				Proxy:           http.ProxyFromEnvironment,
-				TLSClientConfig: &tls.Config{NextProtos: []string{"http/1.1"}},
-			},
+		apiKey:     apiKey,
+		httpClient: mapsHTTPClient(),
+		baseURL:    placesBaseURL,
+	}
+}
+
+// mapsHTTPClient is the shared transport for the Maps REST
+// clients (Places, Geocoding): HTTP/1.1 forced, for the reason
+// above.
+func mapsHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			Proxy:           http.ProxyFromEnvironment,
+			TLSClientConfig: &tls.Config{NextProtos: []string{"http/1.1"}},
 		},
-		baseURL: placesBaseURL,
 	}
 }
 

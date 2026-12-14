@@ -13,6 +13,13 @@ type Config struct {
 	// is the same key as Places in the app. Empty hides the
 	// preview; naming works without it.
 	MapsAPIKey string
+	// Geocoder reverse-geocodes cluster centers for the sanity
+	// label and area fallback candidate. Nil disables both;
+	// naming works without it.
+	Geocoder Geocoder
+	// GeocodingUsagePath is the reverse-geocoding tally file.
+	// Empty means DefaultGeocodingUsagePath.
+	GeocodingUsagePath string
 	// UsagePath is where the Places usage tally lives (see
 	// DefaultUsagePath). Empty means DefaultUsagePath. The web UI
 	// reads the tally from here for its usage display.
