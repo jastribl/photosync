@@ -152,7 +152,8 @@ async function loadState() {
       render();
       refreshPlans();
     }
-    renderStockWarning();
+    // The rail low-stock badge is kept live by the shared
+    // header poll (quotas-header.js) on every page.
     // A run already in flight (page reloaded mid-run) keeps its
     // progress polling; recordRunOutcome folds a finished run
     // into the session's done marks either way.
@@ -171,34 +172,6 @@ async function loadState() {
   }
 }
 
-
-// The rail's low-stock badge beside the Manage Albums link,
-// updated live from the state poll: a cache refresh that drops
-// the pre-created stock below the threshold warns here without a
-// page reload. Hidden at/above the threshold and while the count
-// is unknown. (Other steps render the badge server-side.)
-function renderStockWarning() {
-  const tools = document.querySelector(".rail-tools");
-  if (!tools) return;
-  let badge = tools.querySelector(".rail-stock-warning");
-  if (!state.stockLow || state.stockReady === undefined || state.stockReady === null) {
-    if (badge) badge.remove();
-    return;
-  }
-  if (!badge) {
-    badge = document.createElement("a");
-    badge.className = "rail-stock-warning";
-    badge.href = "/createalbum/";
-    badge.target = "_blank";
-    badge.rel = "noopener";
-    // Into the Manage Albums row, beside its link — the rail
-    // tools stack one per row, so appending to .rail-tools
-    // would drop the badge below the API quotas link.
-    (tools.querySelector(".rail-tool-row") || tools).appendChild(badge);
-  }
-  badge.textContent = `⚠ ${state.stockReady}/6`;
-  badge.title = `Only ${state.stockReady} of 6 pre-created albums left — create more`;
-}
 
 function render() {
   renderAlbums();

@@ -10,8 +10,8 @@ package webui
 // files, or correcting the tally against the console numbers: the
 // tallies are local counts, the console is authoritative.
 //
-// Mounted only in the photosync app (rail link "API quotas ↗"
-// below Manage Albums, new tab) — no standalone cmd, matching the
+// Mounted only in the photosync app (linked from the pinned
+// quota header, same-tab) — no standalone cmd, matching the
 // single-entry-point direction. The Picker API quota (100,000
 // requests/minute) is not tracked; it is effectively unlimited at
 // this app's volume.
@@ -85,7 +85,7 @@ func (s *Server) handleQuotasState(w http.ResponseWriter, r *http.Request) {
 	if s.endToEnd {
 		quotasURL = "/quotas"
 	}
-	quotas.Handler(s.libraryUsagePath(), s.usagePath, quotasURL)(w, r)
+	quotas.Handler(s.libraryUsagePath(), s.usagePath, quotasURL, s.stockView)(w, r)
 }
 
 // handleQuotasSeed sets one tally's current-period count to an

@@ -89,21 +89,21 @@ func TestQuotasPageAndRailLink(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("GET /quotas = %d, want 200", status)
 	}
-	if !strings.Contains(body, `<span class="rail-diff rail-quotas current" aria-current="page">API quotas</span>`) {
-		t.Error("quotas page rail should mark API quotas current")
+	// API quotas is not in the rail (Dec 13, 2026, Justin): it
+	// lives in the pinned title/quota header. Manage Albums
+	// stays in the rail, same-tab.
+	if strings.Contains(body, "rail-quotas") {
+		t.Error("quotas page rail should not carry an API quotas item")
 	}
 	if !strings.Contains(body, "Picker API quota") {
 		t.Error("quotas page should note the untracked Picker quota")
 	}
-	// The rail link stacks below Manage Albums on step pages:
-	// Manage Albums (with any low-stock badge) in its own row,
-	// API quotas on the next row (Dec 13, 2026, Justin).
 	_, _, sortBody := getPage(t, s, "/sort")
-	if !strings.Contains(sortBody, `<a class="rail-diff rail-quotas" href="/quotas" target="_blank" rel="noopener">API quotas ↗</a>`) {
-		t.Error("sort page rail should link API quotas in a new tab")
+	if strings.Contains(sortBody, "rail-quotas") {
+		t.Error("sort page rail should not link API quotas")
 	}
-	if !strings.Contains(sortBody, `<div class="rail-tools"><div class="rail-tool-row"><a class="rail-diff" href="/createalbum/"`) {
-		t.Error("sort page rail should wrap Manage Albums in its own row above API quotas")
+	if !strings.Contains(sortBody, `<div class="rail-tools"><div class="rail-tool-row"><a class="rail-diff" href="/createalbum/">Manage Albums</a>`) {
+		t.Error("sort page rail should carry Manage Albums same-tab in its own row")
 	}
 	for _, path := range []string{"/quotas.js", "/quotas.css"} {
 		if status, _, _ := getPage(t, s, path); status != http.StatusOK {

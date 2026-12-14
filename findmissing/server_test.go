@@ -308,11 +308,14 @@ func TestQuotaHeaderStandalone(t *testing.T) {
 		s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
 		return rec.Code, rec.Body.String()
 	}
+	// The header link is rendered by quotas-header.js from the
+	// state quotasUrl (same-tab); the rail carries no quotas
+	// item.
 	if code, body := get("/"); code != http.StatusOK ||
 		!strings.Contains(body, `<div data-quota-header></div>`) ||
 		!strings.Contains(body, `src="quotas-header.js"`) ||
-		!strings.Contains(body, `href="http://127.0.0.1:8768/quotas"`) {
-		t.Errorf("standalone page = %d, want quota header + app quotas link", code)
+		strings.Contains(body, "rail-quotas") {
+		t.Errorf("standalone page = %d, want quota header, no rail quotas item", code)
 	}
 	if code, body := get("/quotas-header.js"); code != http.StatusOK || !strings.Contains(body, "data-quota-header") {
 		t.Errorf("GET /quotas-header.js = %d, want the shared component", code)

@@ -33,6 +33,10 @@ const (
 // app's default port, like their rail links back to the steps).
 const AppURL = "http://127.0.0.1:8768/quotas"
 
+// ManageAlbumsAppURL is Manage Albums in the photosync app, for
+// the low-stock badge on standalone/backup tools.
+const ManageAlbumsAppURL = "http://127.0.0.1:8768/createalbum/"
+
 type HistoryEntry struct {
 	Period  string `json:"period"`  // "2026-12-12" or "2026-12"
 	Display string `json:"display"` // "Dec 12, 2026" or "Dec 2026"
@@ -128,15 +132,41 @@ func State(libraryPath, placesPath string, now time.Time) []View {
 	}
 }
 
+// Stock is the pre-created album stock as the rail's low-stock
+// badge needs it, riding along in the header state poll so the
+// badge stays live on every page (Dec 13, 2026: it was missing
+// at 4 of 6 on Manage Albums, and only the Label page updated it
+// live). Ready is meaningful only when Known; an unknown count
+// (album cache never loaded, or a standalone tool with no cache
+// access) never warns. Low is the caller's threshold verdict
+// (createalbumui.StockLow) so the threshold has one definition.
+type Stock struct {
+	Ready           int    `json:"ready"`
+	Known           bool   `json:"known"`
+	Low             bool   `json:"low"`
+	Total           int    `json:"total"`
+	ManageAlbumsURL string `json:"manageAlbumsUrl,omitempty"`
+}
+
 // Handler serves the shared quota state JSON the header polls:
-// {"ok":true,"quotas":[...],"quotasUrl":...}. quotasURL is where
-// the header's link opens the management page — "/quotas" in the
-// app, AppURL from standalone/backup tools.
-func Handler(libraryPath, placesPath, quotasURL string) http.HandlerFunc {
+// {"ok":true,"quotas":[...],"quotasUrl":...,"stock":{...}}.
+// quotasURL is where the header's link opens the management page
+// — "/quotas" in the app, AppURL from standalone/backup tools.
+// stock supplies the low-stock badge state; nil means the count
+// is unknown here and no badge ever shows. The provider is
+// expected to warm the album cache load in the background when
+// it is not loaded yet, so a cold start's badge appears on a
+// later poll without navigation.
+func Handler(libraryPath, placesPath, quotasURL string, stock func() Stock) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		st := Stock{}
+		if stock != nil {
+			st = stock()
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"ok": true, "quotas": State(libraryPath, placesPath, time.Now()), "quotasUrl": quotasURL,
+			"stock": st,
 		})
 	}
 }

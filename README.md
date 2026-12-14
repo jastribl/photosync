@@ -97,10 +97,10 @@ offered for one-click reopening. Every page has a left rail: the
 current folder and a Change folder link at the top (switching
 re-initializes every step for the new folder), then the steps as a
 vertical tab list, with the main content to the right. Below the
-steps, **Manage Albums ↗** opens the album-stock tool in a new
-tab at `/createalbum/` (see "Manage Albums" below) and **API
-quotas ↗** opens the quota management page at `/quotas`; neither
-is a step and both work before a folder is chosen. Every page
+steps, **Manage Albums** opens the album-stock tool at
+`/createalbum/` (see "Manage Albums" below), same-tab; it is not
+a step and works before a folder is chosen. The sidebar is the
+same on every page — only the current item differs. Every page
 also carries the same quota header at the top — Library API
 calls today against the 10,000/day limit and Places calls this
 month against the 5,000/month free tier, with mini usage bars
@@ -483,7 +483,7 @@ interval between Library calls) is still parked.
 
 ## API quotas
 
-The **API quotas ↗** rail link opens `/quotas` (new tab): both
+The **API quotas** link in the quota header opens `/quotas` (same-tab): both
 tracked tallies in one place — Photos Library API calls today
 against 10,000/day (`cache/photos-usage.json`) and Places Nearby
 Search calls this month against the 5,000/month free tier
@@ -511,7 +511,7 @@ through `NewScriptAlbum6`:
 ./bin/createalbumui
 ```
 
-(or **Manage Albums ↗** in the `photosync` app's rail, hosted
+(or **Manage Albums** in the `photosync` app's rail, hosted
 at `/createalbum/`; standalone it serves at http://127.0.0.1:8769,
 `--port` to change it). The page shows all six slots — present
 (with each album's photo count, so a stock album that was used
@@ -540,10 +540,14 @@ rename it in Google Photos, and top the stock back up here
 whenever. The `createalbum` CLI remains for one-off albums with
 any title.
 
-In the app, the rail warns when stock runs low: at 4 or fewer of 6
-ready, a **⚠ N/6** badge appears beside the Manage Albums link on every step, linking to the tool. The count is recomputed
-from the album cache, so every cache refresh re-checks it (the
-label page updates the badge live; a failed refresh keeps the
-last known count; no warning before the cache first loads). The
+The rail warns when stock runs low: at 4 or fewer of 6
+ready, a **⚠ N/6** badge appears beside Manage Albums on every
+page (Manage Albums itself included, where the "N of 6 ready"
+heading also turns warning-colored), linking to the tool. The
+count is recomputed from the album cache and kept live by the
+quota header's state poll, so it appears on a cold start as
+soon as the background cache load lands — no navigation needed
+(a failed refresh keeps the last known count; no warning while
+the count is unknown). The
 check is automated, creation is not — nothing is ever created
 without pressing the button.

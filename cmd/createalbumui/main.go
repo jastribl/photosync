@@ -10,7 +10,7 @@
 //	createalbumui [--port N]
 //
 // The same tool is hosted inside the photosync app at
-// /createalbum/ ("Manage Albums ↗" in the left rail); this
+// /createalbum/ ("Manage Albums" in the left rail); this
 // standalone binary is the manual backup, like findmissing. The
 // createalbum CLI remains for one-off albums with any title.
 package main

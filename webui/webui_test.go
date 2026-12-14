@@ -17,6 +17,7 @@ import (
 
 	"github.com/jastribl/photosync/suggest"
 	"github.com/jastribl/photosync/testutil"
+	"github.com/jastribl/photosync/webassets"
 )
 
 // countingClient wraps a PlacesClient and counts SearchNearby calls, so
@@ -1457,13 +1458,15 @@ func TestQuotaErrorShowsFriendlyMessage(t *testing.T) {
 // folder list's own scrollbar). These are CSS structure checks —
 // real rendering is verified in the browser.
 func TestShellScrollStructure(t *testing.T) {
+	// The shell/rail rules live once in shared.css (Dec 13,
+	// 2026); page stylesheets keep only their scrolling rule.
+	if !strings.Contains(string(webassets.SharedCSS), ".app-layout { display: flex; align-items: stretch; max-width: 1440px; margin: 0 auto; height: 100vh; height: 100dvh; }") {
+		t.Error("shared.css: app shell should be exactly viewport height")
+	}
 	for name, css := range map[string][]byte{
 		"style.css": styleCSS, "sort.css": sortCSS, "label.css": labelCSS,
 	} {
 		s := string(css)
-		if !strings.Contains(s, ".app-layout { display: flex; align-items: stretch; max-width: 1440px; margin: 0 auto; height: 100vh; height: 100dvh; }") {
-			t.Errorf("%s: app shell should be exactly viewport height", name)
-		}
 		if strings.Contains(s, "min-height: 100vh") {
 			t.Errorf("%s: min-height shell lets the page scroll past the viewport", name)
 		}

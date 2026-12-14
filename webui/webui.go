@@ -34,6 +34,7 @@ import (
 	"github.com/jastribl/photosync/createalbumui"
 	"github.com/jastribl/photosync/metadata"
 	"github.com/jastribl/photosync/preferences"
+	"github.com/jastribl/photosync/quotas"
 	"github.com/jastribl/photosync/suggest"
 	"github.com/jastribl/photosync/webassets"
 )
@@ -583,100 +584,77 @@ func (s *Server) stockStatus() (ready int, known, low bool) {
 	return ready, true, createalbumui.StockLow(ready, true)
 }
 
-// stepNav renders the left rail: in the photosync app the current
-// folder and a change-folder link at the top, then the steps as a
-// vertical tab list, the current one marked.
-func (s *Server) stepNav(current string) string {
-	steps := []struct{ id, label, href string }{}
+// stockView is stockStatus in the shared header-state shape
+// (quotas.Stock), for the badge poll. Calling it warms the
+// album cache load in the background when unloaded (via
+// stockStatus), so a cold start's badge appears on a later
+// poll once the load lands; a failed load stays unknown and
+// silent until a refresh succeeds.
+func (s *Server) stockView() quotas.Stock {
+	ready, known, low := s.stockStatus()
+	manageURL := quotas.ManageAlbumsAppURL
 	if s.endToEnd {
+		manageURL = "/createalbum/"
+	}
+	return quotas.Stock{
+		Ready: ready, Known: known, Low: low,
+		Total: createalbumui.StockSize, ManageAlbumsURL: manageURL,
+	}
+}
+
+// stepNav renders the left rail — the one shared sidebar
+// (webassets.Rail) on every page: folder block, the four steps,
+// Manage Albums with the low-stock badge, API quotas, theme
+// toggle; only the current item differs per page (Dec 13, 2026,
+// Justin). In the app the steps are local and gated; the backup
+// tools (suggestnames/labelui) keep the same rail with the steps
+// they do not serve linking into the app, their own naming (and
+// labelling, for labelui) local and ungated, and their fixed
+// root shown without a change link. Rendering the rail warms
+// the album cache load (stockView), so the badge can appear via
+// the header poll on a cold start.
+func (s *Server) stepNav(current string) string {
+	stock := s.stockView()
+	rail := webassets.Rail{
+		Current:    current,
+		Folder:     s.currentRoot(),
+		StockLow:   stock.Low,
+		StockReady: stock.Ready,
+		StockTotal: stock.Total,
+		Theme:      preferences.Theme(s.prefsPath),
+	}
+	if s.endToEnd {
+		rail.ChangeFolderHref = "/choose"
+		rail.ManageAlbumsHref = "/createalbum/"
 		// The album diff tool is step 3, between naming and
 		// labelling — it helps add pictures to albums before
 		// labelling them (Justin's call). It is a helper step,
 		// never gated: usable before a folder is chosen and
 		// before naming is complete, and the landing route never
 		// auto-routes to it.
-		steps = append(steps,
-			struct{ id, label, href string }{"sort", "1 · Sort", "/sort"},
-			struct{ id, label, href string }{"name", "2 · Name folders", "/name"},
-			struct{ id, label, href string }{"diff", "3 · Album diff", "/findmissing/"},
-			struct{ id, label, href string }{"label", "4 · Label albums", "/label"},
-		)
+		gate := s.stepGate()
+		rail.Steps = []webassets.RailStep{
+			{ID: "sort", Label: "1 · Sort", Href: "/sort"},
+			{ID: "name", Label: "2 · Name folders", Href: "/name",
+				Disabled: !gate.NameEnabled, DisabledReason: gate.NameReason},
+			{ID: "diff", Label: "3 · Album diff", Href: "/findmissing/"},
+			{ID: "label", Label: "4 · Label albums", Href: "/label",
+				Disabled: !gate.LabelEnabled, DisabledReason: gate.LabelReason},
+		}
 	} else {
-		// The backup tools keep their old numbering-free labels
-		// and have no diff step.
-		steps = append(steps,
-			struct{ id, label, href string }{"name", "Name folders", "/name"},
-			struct{ id, label, href string }{"label", "Label albums", "/label"},
-		)
-	}
-	var b strings.Builder
-	b.WriteString(`<div class="rail">`)
-	if s.endToEnd {
-		if root := s.currentRoot(); root != "" {
-			fmt.Fprintf(&b, `<div class="rail-folder"><div class="rail-folder-label">Folder</div><div class="rail-root" title="%s">%s</div><a class="rail-change" href="/choose">Change folder</a></div>`,
-				html.EscapeString(root), html.EscapeString(root))
+		rail.ManageAlbumsHref = quotas.ManageAlbumsAppURL
+		labelHref := "http://127.0.0.1:8768/label"
+		if s.label != nil {
+			labelHref = "/label"
+		}
+		rail.Steps = []webassets.RailStep{
+			{ID: "sort", Label: "1 · Sort", Href: "http://127.0.0.1:8768/sort"},
+			{ID: "name", Label: "2 · Name folders", Href: "/name"},
+			{ID: "diff", Label: "3 · Album diff", Href: "http://127.0.0.1:8768/findmissing/"},
+			{ID: "label", Label: "4 · Label albums", Href: labelHref},
 		}
 	}
-	gate := s.stepGate()
-	b.WriteString(`<nav class="step-nav" aria-label="Steps">`)
-	for _, step := range steps {
-		disabled, reason := false, ""
-		if s.endToEnd && step.id == "name" && !gate.NameEnabled {
-			disabled, reason = true, gate.NameReason
-		}
-		if s.endToEnd && step.id == "label" && !gate.LabelEnabled {
-			disabled, reason = true, gate.LabelReason
-		}
-		switch {
-		case step.id == current:
-			fmt.Fprintf(&b, `<span class="step current" data-step="%s" aria-current="step">%s</span>`, step.id, step.label)
-		case disabled:
-			fmt.Fprintf(&b, `<span class="step disabled" data-step="%s" aria-disabled="true" title="%s">%s</span>`, step.id, html.EscapeString(reason), step.label)
-		default:
-			fmt.Fprintf(&b, `<a class="step" data-step="%s" href="%s">%s</a>`, step.id, step.href, step.label)
-		}
-	}
-	b.WriteString(`</nav>`)
-	if s.endToEnd {
-		// Not a step: Manage Albums opens in a new tab and
-		// works regardless of folder/step state. On its own page
-		// it is the current item instead of a link.
-		b.WriteString(`<div class="rail-tools"><div class="rail-tool-row">`)
-		if current == "createalbum" {
-			b.WriteString(`<span class="rail-diff current" aria-current="page">Manage Albums</span>`)
-		} else {
-			b.WriteString(`<a class="rail-diff" href="/createalbum/" target="_blank" rel="noopener">Manage Albums ↗</a>`)
-			// Low-stock warning beside the link, visible from
-			// every step: the check is automated (recomputed
-			// from the album cache, so every refresh re-checks
-			// it), creation is not — Justin rejected
-			// auto-creation as risky. The label page also
-			// updates the badge live from its state poll; other
-			// steps pick it up on the next render. The
-			// create-album page itself shows the stock
-			// prominently, so no badge there.
-			if ready, _, low := s.stockStatus(); low {
-				fmt.Fprintf(&b, `<a class="rail-stock-warning" href="/createalbum/" target="_blank" rel="noopener" title="Only %d of %d pre-created albums left — create more">⚠ %d/%d</a>`,
-					ready, createalbumui.StockSize, ready, createalbumui.StockSize)
-			}
-		}
-		b.WriteString(`</div>`)
-		// API quotas, likewise not a step: both tracked tallies,
-		// console links, and seeding (quotas.go). Mounted only —
-		// no standalone tool.
-		if current == "quotas" {
-			b.WriteString(`<span class="rail-diff rail-quotas current" aria-current="page">API quotas</span>`)
-		} else {
-			b.WriteString(`<a class="rail-diff rail-quotas" href="/quotas" target="_blank" rel="noopener">API quotas ↗</a>`)
-		}
-		b.WriteString(`</div>`)
-	}
-	// Theme toggle at the bottom left of the sidebar: dark is the
-	// default; the choice is the shared preferences file's single
-	// theme value (theme.js posts the toggle there).
-	b.WriteString(preferences.ToggleButton(preferences.Theme(s.prefsPath)))
-	b.WriteString(`</div>`)
-	return b.String()
+	return rail.HTML()
 }
 
 func (s *Server) handleJS(w http.ResponseWriter, r *http.Request) {

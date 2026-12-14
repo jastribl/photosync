@@ -110,7 +110,12 @@ function albumRow(a) {
 
 function render() {
   if (!state) return;
-  $("summary").textContent = `${state.ready} of ${state.total} ready`;
+  // Low stock flags the heading itself (⚠ + warn color), the
+  // same threshold as the rail badge — state.low is the
+  // server's StockLow verdict.
+  const summary = $("summary");
+  summary.textContent = `${state.low ? "⚠ " : ""}${state.ready} of ${state.total} ready`;
+  summary.classList.toggle("stock-low", !!state.low);
   $("refreshing").hidden = !state.refreshing;
   $("refresh").disabled = !!state.refreshing || anyCreating();
   $("create-named").disabled = anyCreating();

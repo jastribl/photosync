@@ -140,24 +140,50 @@ func (s *Server) SetQuotasURL(url string) {
 	s.quotasURL = url
 }
 
+// stockView is the pre-created stock in the shared header-state
+// shape (quotas.Stock), for the rail badge poll. It warms the
+// album cache load in the background when unloaded, so a cold
+// start's badge appears on a later poll; unknown never warns.
+func (s *Server) stockView() quotas.Stock {
+	manageURL := quotas.ManageAlbumsAppURL
+	if s.quotasURL == "/quotas" {
+		manageURL = "/createalbum/"
+	}
+	st := quotas.Stock{Total: StockSize, ManageAlbumsURL: manageURL}
+	if s.store == nil {
+		return st
+	}
+	if !s.store.Loaded() {
+		s.store.EnsureLoadedAsync()
+		return st
+	}
+	st.Ready = ReadyCount(s.store.Albums())
+	st.Known = true
+	st.Low = StockLow(st.Ready, true)
+	return st
+}
+
 // standaloneRail is the sidebar when the tool runs on its own
-// port: the same rail shape as the app, with the steps and the
-// album diff tool linking to the photosync app and this tool
-// marked current.
-func standaloneRail(theme string) string {
-	return `<div class="rail">` +
-		`<nav class="step-nav" aria-label="Steps">` +
-		`<a class="step" data-step="sort" href="http://127.0.0.1:8768/sort">1 · Sort</a>` +
-		`<a class="step" data-step="name" href="http://127.0.0.1:8768/name">2 · Name folders</a>` +
-		`<a class="step" data-step="diff" href="http://127.0.0.1:8768/findmissing/">3 · Album diff</a>` +
-		`<a class="step" data-step="label" href="http://127.0.0.1:8768/label">4 · Label albums</a>` +
-		`</nav>` +
-		`<div class="rail-tools"><div class="rail-tool-row">` +
-		`<span class="rail-diff current" aria-current="page">Manage Albums</span></div>` +
-		`<a class="rail-diff rail-quotas" href="http://127.0.0.1:8768/quotas" target="_blank" rel="noopener">API quotas ↗</a>` +
-		`</div>` +
-		preferences.ToggleButton(theme) +
-		`</div>`
+// port: the same shared rail as every other page (webassets.Rail)
+// with the steps linking to the photosync app, this tool marked
+// current, and the low-stock badge from this server's own album
+// cache. Rendering it warms the cache load (stockView).
+func (s *Server) standaloneRail(theme string) string {
+	stock := s.stockView()
+	return webassets.Rail{
+		Current: "createalbum",
+		Steps: []webassets.RailStep{
+			{ID: "sort", Label: "1 · Sort", Href: "http://127.0.0.1:8768/sort"},
+			{ID: "name", Label: "2 · Name folders", Href: "http://127.0.0.1:8768/name"},
+			{ID: "diff", Label: "3 · Album diff", Href: "http://127.0.0.1:8768/findmissing/"},
+			{ID: "label", Label: "4 · Label albums", Href: "http://127.0.0.1:8768/label"},
+		},
+		ManageAlbumsHref: quotas.ManageAlbumsAppURL,
+		StockLow:         stock.Low,
+		StockReady:       stock.Ready,
+		StockTotal:       stock.Total,
+		Theme:            theme,
+	}.HTML()
 }
 
 func (s *Server) routes() {
@@ -167,7 +193,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /shared.css", webassets.ServeSharedCSS)
 	s.mux.HandleFunc("GET /quotas-header.js", webassets.ServeQuotasHeaderJS)
 	s.mux.HandleFunc("GET /api/quotas/state", func(w http.ResponseWriter, r *http.Request) {
-		quotas.Handler(photos.DefaultUsagePath, suggest.DefaultUsagePath, s.quotasURL)(w, r)
+		quotas.Handler(photos.DefaultUsagePath, suggest.DefaultUsagePath, s.quotasURL, s.stockView)(w, r)
 	})
 	s.mux.HandleFunc("GET /theme.js", s.handleThemeJS)
 	s.mux.HandleFunc("GET /api/preferences", s.handlePreferences)
@@ -180,7 +206,7 @@ func (s *Server) routes() {
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	rail := standaloneRail(preferences.Theme(s.prefsPath))
+	rail := s.standaloneRail(preferences.Theme(s.prefsPath))
 	if s.railRenderer != nil {
 		rail = s.railRenderer()
 	}
@@ -229,9 +255,13 @@ type albumRow struct {
 // are ready, every cached album for the all-albums list, and the
 // cache's refreshing/warning status.
 type stateJSON struct {
-	Slots      []slot     `json:"slots"`
-	Ready      int        `json:"ready"`
-	Total      int        `json:"total"`
+	Slots []slot `json:"slots"`
+	Ready int    `json:"ready"`
+	Total int    `json:"total"`
+	// Low is the low-stock verdict (StockLow) for the ready
+	// heading's warning styling — same threshold as the rail
+	// badge, one definition.
+	Low        bool       `json:"low,omitempty"`
 	Missing    []string   `json:"missing"`
 	Albums     []albumRow `json:"albums"`
 	Refreshing bool       `json:"refreshing,omitempty"`
@@ -255,9 +285,11 @@ func (s *Server) state() stateJSON {
 			ProductURL:      entry.ProductURL,
 		})
 	}
+	ready := readyCount(slots)
 	return stateJSON{
 		Slots:      slots,
-		Ready:      readyCount(slots),
+		Ready:      ready,
+		Low:        StockLow(ready, true),
 		Total:      StockSize,
 		Missing:    missing,
 		Albums:     albums,

@@ -178,6 +178,12 @@ type Server struct {
 	// the management page: the app's page standalone (default),
 	// "/quotas" when mounted in the app (SetQuotasURL).
 	quotasURL string
+	// stockProvider supplies the rail low-stock badge state for
+	// the header poll. Mounted in the app, the app passes its
+	// album-cache-backed provider; standalone this server has no
+	// album cache, so it stays nil and the count reports unknown
+	// — no badge, never a false warning.
+	stockProvider func() quotas.Stock
 }
 
 // NewServer builds the web UI around an already-authenticated Photos
@@ -228,21 +234,32 @@ func (s *Server) SetQuotasURL(url string) {
 	s.quotasURL = url
 }
 
-// standaloneRail is the sidebar when the tool runs on its own port:
-// the same rail shape as the app, with the steps linking to the
-// photosync app and the diff tool marked current.
+// SetStockProvider supplies the low-stock badge state for the
+// header poll. The photosync app passes its own provider when
+// mounting the tool, so the mounted diff page's badge matches
+// every other app page; standalone it is never set.
+func (s *Server) SetStockProvider(provider func() quotas.Stock) {
+	s.stockProvider = provider
+}
+
+// standaloneRail is the sidebar when the tool runs on its own
+// port: the same shared rail as every other page (webassets.Rail)
+// with the steps and side tools linking to the photosync app and
+// the diff tool marked current. No folder block (this server has
+// no folder) and no low-stock badge (no album cache here; the
+// header poll reports the count unknown).
 func standaloneRail(theme string) string {
-	return `<div class="rail">` +
-		`<nav class="step-nav" aria-label="Steps">` +
-		`<a class="step" data-step="sort" href="http://127.0.0.1:8768/sort">1 · Sort</a>` +
-		`<a class="step" data-step="name" href="http://127.0.0.1:8768/name">2 · Name folders</a>` +
-		`<span class="step current" data-step="diff" aria-current="step">3 · Album diff</span>` +
-		`<a class="step" data-step="label" href="http://127.0.0.1:8768/label">4 · Label albums</a>` +
-		`</nav>` +
-		`<div class="rail-tools"><div class="rail-tool-row"><a class="rail-diff" href="http://127.0.0.1:8768/createalbum/" target="_blank" rel="noopener">Manage Albums ↗</a></div>` +
-		`<a class="rail-diff rail-quotas" href="http://127.0.0.1:8768/quotas" target="_blank" rel="noopener">API quotas ↗</a></div>` +
-		preferences.ToggleButton(theme) +
-		`</div>`
+	return webassets.Rail{
+		Current: "diff",
+		Steps: []webassets.RailStep{
+			{ID: "sort", Label: "1 · Sort", Href: "http://127.0.0.1:8768/sort"},
+			{ID: "name", Label: "2 · Name folders", Href: "http://127.0.0.1:8768/name"},
+			{ID: "diff", Label: "3 · Album diff", Href: "http://127.0.0.1:8768/findmissing/"},
+			{ID: "label", Label: "4 · Label albums", Href: "http://127.0.0.1:8768/label"},
+		},
+		ManageAlbumsHref: quotas.ManageAlbumsAppURL,
+		Theme:            theme,
+	}.HTML()
 }
 
 func (s *Server) routes() {
@@ -254,7 +271,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /saved.js", webassets.ServeSavedJS)
 	s.mux.HandleFunc("GET /quotas-header.js", webassets.ServeQuotasHeaderJS)
 	s.mux.HandleFunc("GET /api/quotas/state", func(w http.ResponseWriter, r *http.Request) {
-		quotas.Handler(photos.DefaultUsagePath, suggest.DefaultUsagePath, s.quotasURL)(w, r)
+		quotas.Handler(photos.DefaultUsagePath, suggest.DefaultUsagePath, s.quotasURL, s.stockProvider)(w, r)
 	})
 	s.mux.HandleFunc("GET /api/preferences", s.handlePreferences)
 	s.mux.HandleFunc("POST /api/preferences", s.handlePreferences)

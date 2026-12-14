@@ -44,6 +44,7 @@ func newPhotosyncTestServer(t *testing.T, root string) (*Server, *stubPhotosClie
 	diff.SetPreferencesPath(s.prefsPath)
 	diff.SetRailRenderer(func() string { return s.stepNav("diff") })
 	diff.SetQuotasURL("/quotas")
+	diff.SetStockProvider(s.stockView)
 	s.mountTool("/findmissing", diff.Handler())
 	create := createalbumui.NewServer(stub, s.label.store)
 	create.SetPreferencesPath(s.prefsPath)
@@ -408,22 +409,37 @@ func TestStepNavOnPages(t *testing.T) {
 	if strings.Contains(body, `href="/findmissing/" target="_blank"`) {
 		t.Error("the album diff should no longer open in a new tab")
 	}
-	if !strings.Contains(body, `<a class="rail-diff" href="/createalbum/" target="_blank"`) {
-		t.Error("rail should link Manage Albums in a new tab")
+	if !strings.Contains(body, `<a class="rail-diff" href="/createalbum/">Manage Albums</a>`) {
+		t.Error("rail should link Manage Albums same-tab")
+	}
+	if strings.Contains(body, "rail-quotas") {
+		t.Error("rail should not carry API quotas (header link instead)")
 	}
 
-	// The backup tools keep their old chrome: no sort step, naming
-	// at /, no root display, no diff link.
+	// The backup tools carry the same rail (Dec 13, 2026,
+	// Justin: the sidebar is the same on all pages): four
+	// numbered steps (the ones this server does not serve link
+	// into the app), Manage Albums, theme toggle — only the
+	// current item differs. Ungated, fixed root shown.
 	backup := newTestServer(t, root, suggest.NewStubClient())
 	status, _, body := getPage(t, backup, "/")
-	if status != http.StatusOK || strings.Contains(body, "1 · Sort") {
-		t.Errorf("backup naming page changed: status %d", status)
+	if status != http.StatusOK {
+		t.Fatalf("backup naming page = %d, want 200", status)
 	}
-	if !strings.Contains(body, "Label albums") {
-		t.Error("backup naming page lost its label link")
+	for _, want := range []string{
+		`<a class="step" data-step="sort" href="http://127.0.0.1:8768/sort">1 · Sort</a>`,
+		`aria-current="step">2 · Name folders`,
+		`<a class="step" data-step="diff" href="http://127.0.0.1:8768/findmissing/">3 · Album diff</a>`,
+		"4 · Label albums",
+		`<a class="rail-diff" href="http://127.0.0.1:8768/createalbum/">Manage Albums</a>`,
+		"rail-folder", "theme-toggle",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("backup rail missing %q", want)
+		}
 	}
-	if strings.Contains(body, "rail-diff") {
-		t.Error("backup naming page should not link the diff tool")
+	if strings.Contains(body, "rail-quotas") || strings.Contains(body, "step disabled") {
+		t.Error("backup rail should have no quotas item and no disabled steps")
 	}
 	status, _, _ = getPage(t, backup, "/sort")
 	if status != http.StatusServiceUnavailable {
@@ -549,11 +565,12 @@ func TestCreateAlbumMountedInApp(t *testing.T) {
 	}
 }
 
-// The rail's low-stock warning: beside the Manage Albums link
-// on every step when the cached stock is at or below the
-// threshold, hidden above it and while the count is unknown. The
-// label
-// state carries the count so its page can update the badge live.
+// The rail's low-stock warning: beside Manage Albums on every
+// page (Manage Albums itself included) when the cached stock is
+// at or below the threshold, hidden above it and while the
+// count is unknown. The shared header state carries the count
+// so the badge appears live on a cold start once the cache load
+// lands, without navigation.
 func TestRailLowStockWarning(t *testing.T) {
 	root := sortRoot(t)
 	s, stub := newPhotosyncTestServer(t, root)
@@ -582,11 +599,22 @@ func TestRailLowStockWarning(t *testing.T) {
 		!strings.Contains(body, "Only 4 of 6 pre-created albums left") {
 		t.Error("4/6 stock should warn in the rail")
 	}
-	// The label state carries the count for the live badge update.
-	_, stateBody := getJSON(t, s, "/api/label/state")
-	state := stateBody["state"].(map[string]any)
-	if state["stockReady"].(float64) != 4 || state["stockLow"] != true {
-		t.Errorf("label state stock = %v/%v, want 4/true", state["stockReady"], state["stockLow"])
+	// The header state carries the count for the live badge
+	// update on every page, mounted tools included.
+	for _, path := range []string{"/api/quotas/state", "/findmissing/api/quotas/state", "/createalbum/api/quotas/state"} {
+		_, stateBody := getJSON(t, s, path)
+		stockState, ok := stateBody["stock"].(map[string]any)
+		if !ok || stockState["ready"].(float64) != 4 || stockState["known"] != true || stockState["low"] != true {
+			t.Errorf("GET %s stock = %v, want ready 4 known low", path, stateBody["stock"])
+		}
+	}
+	// The badge shows on Manage Albums itself and the quotas
+	// page too — the rail is the same on all pages.
+	for _, path := range []string{"/createalbum/", "/quotas", "/findmissing/"} {
+		_, _, pageBody := getPage(t, s, path)
+		if !strings.Contains(pageBody, "⚠ 4/6") {
+			t.Errorf("GET %s should carry the ⚠ 4/6 badge", path)
+		}
 	}
 	// 5 of 6: above the threshold, no warning.
 	stub.setAlbums(stock(5))
@@ -597,15 +625,24 @@ func TestRailLowStockWarning(t *testing.T) {
 	if strings.Contains(body, "rail-stock-warning") {
 		t.Error("5/6 stock should not warn")
 	}
-	// The create-album page itself shows the stock, so no badge
-	// there even when low.
-	stub.setAlbums(stock(3))
-	if err := s.label.store.RefreshSync(); err != nil {
+	// Cold start: a fresh server whose cache has not loaded
+	// reports the count unknown in the header state (no false
+	// warning) and warms the load; once it lands, the next poll
+	// reports low — the badge appears without navigation.
+	cold, coldStub := newPhotosyncTestServer(t, root)
+	coldStub.setAlbums(stock(4))
+	_, coldBody := getJSON(t, cold, "/api/quotas/state")
+	coldStock := coldBody["stock"].(map[string]any)
+	if coldStock["known"] != false || coldStock["low"] != false {
+		t.Errorf("cold stock = %v, want unknown/not low", coldStock)
+	}
+	if err := cold.label.store.EnsureLoaded(); err != nil {
 		t.Fatal(err)
 	}
-	_, _, body = getPage(t, s, "/createalbum/")
-	if strings.Contains(body, "rail-stock-warning") {
-		t.Error("create-album page should not carry the badge")
+	_, coldBody = getJSON(t, cold, "/api/quotas/state")
+	coldStock = coldBody["stock"].(map[string]any)
+	if coldStock["known"] != true || coldStock["low"] != true || coldStock["ready"].(float64) != 4 {
+		t.Errorf("warmed stock = %v, want ready 4 known low", coldStock)
 	}
 }
 

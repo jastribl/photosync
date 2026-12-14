@@ -79,6 +79,7 @@ func ServePhotosync(cfg suggest.Config, photosClient *photos.Client, port int) e
 	// per request so the folder shown is the current one.
 	diff.SetRailRenderer(func() string { return s.stepNav("diff") })
 	diff.SetQuotasURL("/quotas")
+	diff.SetStockProvider(s.stockView)
 	s.mountTool("/findmissing", diff.Handler())
 	s.label = newLabelState(savedselections.DefaultPath, albumcache.NewStore(photosClient, albumcache.DefaultPath), photos.DefaultUsagePath)
 	create := createalbumui.NewServer(photosClient, s.label.store)

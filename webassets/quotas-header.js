@@ -10,7 +10,15 @@
 // quotas-header.js + api/quotas/state), so counts stay live
 // without each page wiring its own display. The state response
 // carries quotasUrl — where the link opens the management page
-// ("/quotas" in the app, the app's URL from standalone tools).
+// ("/quotas" in the app, the app's URL from standalone tools) —
+// and stock, the pre-created album count behind the rail's
+// low-stock badge beside Manage Albums. The badge is kept live
+// here, on every page, from the same poll: server renders show
+// it when the album cache is already loaded, and on a cold
+// start the first polls report the count unknown (no badge,
+// never a false warning) until the background cache load lands
+// and a later poll inserts it — no navigation needed. The poll
+// runs immediately on page load, then every 10s.
 (function () {
   "use strict";
   var script = document.currentScript;
@@ -20,6 +28,7 @@
   }
   var quotas = null;
   var quotasURL = "/quotas";
+  var stock = null;
 
   function fmt(n) { return Number(n).toLocaleString(); }
   function esc(s) {
@@ -51,8 +60,31 @@
       });
       el.innerHTML = parts.join('<span class="quota-header-sep" aria-hidden="true">·</span>') +
         '<a class="quota-header-link" href="' + esc(quotasURL) +
-        '" target="_blank" rel="noopener">API quotas ↗</a>';
+        '">API quotas</a>';
     });
+  }
+
+  // The rail's low-stock badge beside Manage Albums, inserted /
+  // updated / removed from the poll state. Unknown or healthy
+  // stock removes it; low stock shows ⚠ ready/total linking to
+  // Manage Albums (same markup the server renders).
+  function renderStock() {
+    var row = document.querySelector(".rail-tools .rail-tool-row");
+    if (!row) return;
+    var badge = row.querySelector(".rail-stock-warning");
+    if (!stock || !stock.known || !stock.low) {
+      if (badge) badge.remove();
+      return;
+    }
+    if (!badge) {
+      badge = document.createElement("a");
+      badge.className = "rail-stock-warning";
+      row.appendChild(badge);
+    }
+    badge.href = stock.manageAlbumsUrl || "/createalbum/";
+    badge.textContent = "⚠ " + stock.ready + "/" + stock.total;
+    badge.title = "Only " + stock.ready + " of " + stock.total +
+      " pre-created albums left — create more";
   }
 
   function load() {
@@ -62,17 +94,21 @@
         if (!body.ok) return;
         quotas = body.quotas || [];
         if (body.quotasUrl) quotasURL = body.quotasUrl;
+        if (body.stock) stock = body.stock;
         render();
+        renderStock();
       })
       .catch(function () { /* keep the last render; next poll retries */ });
   }
 
   // Pages whose own state already carries quota data may push it
   // here instead of waiting for the poll.
-  window.photosyncUpdateQuotas = function (next, url) {
+  window.photosyncUpdateQuotas = function (next, url, nextStock) {
     if (next) quotas = next;
     if (url) quotasURL = url;
+    if (nextStock) stock = nextStock;
     render();
+    renderStock();
   };
 
   document.addEventListener("DOMContentLoaded", function () {
