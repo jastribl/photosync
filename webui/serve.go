@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net"
@@ -10,7 +11,9 @@ import (
 	"os/signal"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 
 	"github.com/jastribl/photosync/albumcache"
 	"github.com/jastribl/photosync/albumdiff"
@@ -71,7 +74,7 @@ func serve(s *Server, port int, name string) error {
 	if !s.hasFFmpeg {
 		log.Println("ffmpeg not found: video previews are disabled; install it with: brew install ffmpeg")
 	}
-	fmt.Println("Open that page in your browser, and press Ctrl-C here when done.")
+	fmt.Println("Open that page in your browser; press Ctrl-C here or use Quit in the page when done.")
 	if runtime.GOOS == "darwin" {
 		// Best-effort: the server works fine if the browser open
 		// fails and the user pastes the URL by hand.
@@ -84,9 +87,23 @@ func serve(s *Server, port int, name string) error {
 	}()
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	<-stop
+	// The rail Quit button (POST /api/shutdown) takes the same
+	// graceful path as Ctrl-C/SIGTERM, so closing from the page
+	// cleans up identically however the app was launched.
+	quit := make(chan struct{})
+	var quitOnce sync.Once
+	s.shutdown = func() { quitOnce.Do(func() { close(quit) }) }
+	select {
+	case <-stop:
+	case <-quit:
+	}
 	fmt.Println("\nStopping the web UI.")
-	return server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := server.Shutdown(ctx); err != nil {
+		return server.Close()
+	}
+	return nil
 }
 
 // mountTools hosts the album diff step and Manage Albums inside

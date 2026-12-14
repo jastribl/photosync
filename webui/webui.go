@@ -141,6 +141,11 @@ type Server struct {
 	// value for every tool and origin, not per-website browser
 	// storage. Tests point it at a temp file.
 	prefsPath string
+
+	// shutdown gracefully stops the HTTP server; serve() wires
+	// it to the same path Ctrl-C takes. Nil in tests that do not
+	// exercise the rail Quit button.
+	shutdown func()
 }
 
 // mountTool hosts a side tool (the album diff tool under
@@ -474,6 +479,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /style.css", webassets.CSSHandler(styleCSS))
 	s.mux.HandleFunc("GET /theme.js", webassets.ServeThemeJS)
 	s.mux.HandleFunc("POST /api/auth/reauth", s.handleReauth)
+	s.mux.HandleFunc("GET /api/health", s.handleHealth)
+	s.mux.HandleFunc("POST /api/shutdown", s.handleShutdown)
 	s.mux.HandleFunc("GET /shared.css", webassets.ServeSharedCSS)
 	s.mux.HandleFunc("GET /saved.js", webassets.ServeSavedJS)
 	s.mux.HandleFunc("GET /picker.js", webassets.ServePickerJS)
