@@ -11,7 +11,7 @@ package webui
 // tallies are local counts, the console is authoritative.
 //
 // Mounted only in the photosync app (rail link "API quotas ↗"
-// beside Manage Albums, new tab) — no standalone cmd, matching the
+// below Manage Albums, new tab) — no standalone cmd, matching the
 // single-entry-point direction. The Picker API quota (100,000
 // requests/minute) is not tracked; it is effectively unlimited at
 // this app's volume.

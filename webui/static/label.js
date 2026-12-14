@@ -191,7 +191,10 @@ function renderStockWarning() {
     badge.href = "/createalbum/";
     badge.target = "_blank";
     badge.rel = "noopener";
-    tools.appendChild(badge);
+    // Into the Manage Albums row, beside its link — the rail
+    // tools stack one per row, so appending to .rail-tools
+    // would drop the badge below the API quotas link.
+    (tools.querySelector(".rail-tool-row") || tools).appendChild(badge);
   }
   badge.textContent = `⚠ ${state.stockReady}/6`;
   badge.title = `Only ${state.stockReady} of 6 pre-created albums left — create more`;

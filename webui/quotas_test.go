@@ -95,10 +95,15 @@ func TestQuotasPageAndRailLink(t *testing.T) {
 	if !strings.Contains(body, "Picker API quota") {
 		t.Error("quotas page should note the untracked Picker quota")
 	}
-	// The rail link sits beside Manage Albums on step pages.
+	// The rail link stacks below Manage Albums on step pages:
+	// Manage Albums (with any low-stock badge) in its own row,
+	// API quotas on the next row (Dec 13, 2026, Justin).
 	_, _, sortBody := getPage(t, s, "/sort")
 	if !strings.Contains(sortBody, `<a class="rail-diff rail-quotas" href="/quotas" target="_blank" rel="noopener">API quotas ↗</a>`) {
 		t.Error("sort page rail should link API quotas in a new tab")
+	}
+	if !strings.Contains(sortBody, `<div class="rail-tools"><div class="rail-tool-row"><a class="rail-diff" href="/createalbum/"`) {
+		t.Error("sort page rail should wrap Manage Albums in its own row above API quotas")
 	}
 	for _, path := range []string{"/quotas.js", "/quotas.css"} {
 		if status, _, _ := getPage(t, s, path); status != http.StatusOK {

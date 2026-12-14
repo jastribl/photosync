@@ -641,7 +641,7 @@ func (s *Server) stepNav(current string) string {
 		// Not a step: Manage Albums opens in a new tab and
 		// works regardless of folder/step state. On its own page
 		// it is the current item instead of a link.
-		b.WriteString(`<div class="rail-tools">`)
+		b.WriteString(`<div class="rail-tools"><div class="rail-tool-row">`)
 		if current == "createalbum" {
 			b.WriteString(`<span class="rail-diff current" aria-current="page">Manage Albums</span>`)
 		} else {
@@ -660,6 +660,7 @@ func (s *Server) stepNav(current string) string {
 					ready, createalbumui.StockSize, ready, createalbumui.StockSize)
 			}
 		}
+		b.WriteString(`</div>`)
 		// API quotas, likewise not a step: both tracked tallies,
 		// console links, and seeding (quotas.go). Mounted only —
 		// no standalone tool.

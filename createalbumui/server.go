@@ -152,8 +152,8 @@ func standaloneRail(theme string) string {
 		`<a class="step" data-step="diff" href="http://127.0.0.1:8768/findmissing/">3 · Album diff</a>` +
 		`<a class="step" data-step="label" href="http://127.0.0.1:8768/label">4 · Label albums</a>` +
 		`</nav>` +
-		`<div class="rail-tools">` +
-		`<span class="rail-diff current" aria-current="page">Manage Albums</span>` +
+		`<div class="rail-tools"><div class="rail-tool-row">` +
+		`<span class="rail-diff current" aria-current="page">Manage Albums</span></div>` +
 		`<a class="rail-diff rail-quotas" href="http://127.0.0.1:8768/quotas" target="_blank" rel="noopener">API quotas ↗</a>` +
 		`</div>` +
 		preferences.ToggleButton(theme) +
