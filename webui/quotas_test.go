@@ -244,8 +244,10 @@ func TestQuotasMountedOnly(t *testing.T) {
 	}
 }
 
-// The shared quota header sits at the top of every app page, and
-// the old per-page usage displays are gone.
+// The shared quota header sits at the top of every app page,
+// pinned together with the page title in one sticky header
+// (Dec 13, 2026, Justin), and the old per-page usage displays
+// are gone.
 func TestQuotaHeaderOnEveryPage(t *testing.T) {
 	s, _, _ := quotasTestServer(t)
 	for _, path := range []string{"/sort", "/name", "/label", "/quotas", "/findmissing/", "/createalbum/"} {
@@ -256,6 +258,14 @@ func TestQuotaHeaderOnEveryPage(t *testing.T) {
 		}
 		if !strings.Contains(body, `<div data-quota-header></div>`) {
 			t.Errorf("GET %s missing the quota header placeholder", path)
+		}
+		// Quota strip and title header inside the one pinned
+		// wrapper, quota first, so both stay visible scrolling.
+		pinned := strings.Index(body, `<div class="pinned-header">`)
+		quota := strings.Index(body, `<div data-quota-header></div>`)
+		title := strings.Index(body, "<header>")
+		if pinned < 0 || quota < pinned || title < quota {
+			t.Errorf("GET %s quota/title not inside the pinned header (pinned %d, quota %d, title %d)", path, pinned, quota, title)
 		}
 		if !strings.Contains(body, "quotas-header.js") {
 			t.Errorf("GET %s missing the quota header script", path)

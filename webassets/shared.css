@@ -197,6 +197,25 @@ input[type="text"], select {
 .saved-kind { flex-shrink: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--badge-text); background: var(--badge-bg); border-radius: 999px; padding: 2px 7px; }
 .rename-input { flex: 1 1 auto; min-width: 0; }
 
+/* Pinned top header: the quota strip and the page title header
+   in one sticky block (Dec 13, 2026, Justin: pin the quotas at
+   the top like the page title), identical on every page. Sticky
+   within the main column's scroll region (sort/label/diff/etc.);
+   on the naming page, whose list/detail scroll internally, it
+   simply never shrinks. Opaque surface background so scrolled
+   content never shows through; z-index above page content,
+   below lightboxes/dialogs. The title header inside is static —
+   the wrapper does the pinning. */
+.pinned-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  flex-shrink: 0;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.pinned-header header { position: static; box-shadow: none; }
+
 /* Shared quota header (webassets/quotas-header.js): both tracked
    tallies with mini bars and the API quotas link, identical at
    the top of every page. Warn styling at 80% of either limit,
