@@ -130,6 +130,47 @@ type pickState struct {
 type mediaRef struct {
 	baseURL   string
 	sessionID string
+	// addedAt is when the base URL was registered. Base URLs live
+	// about 60 minutes; entries older than mediaRefTTL are pruned
+	// (on insert and on access) so the map stays bounded by live
+	// picks instead of growing until Start over. A zero addedAt
+	// (tests) is treated as unknown age and kept.
+	addedAt time.Time
+}
+
+// mediaRefTTL is how long a registered base URL is kept: Google's
+// base URLs expire after about 60 minutes, and an expired entry
+// only fails to load, so pruning it loses nothing.
+const mediaRefTTL = time.Hour
+
+// registerMediaLocked records picked items for the thumbnail/video
+// proxy, pruning expired entries first. Call with s.mu held.
+func (s *Server) registerMediaLocked(items []*photos.MediaItem, sessionID string) {
+	s.pruneMediaLocked(time.Now())
+	for _, item := range items {
+		if item.BaseURL != "" {
+			s.media[item.ID] = mediaRef{baseURL: item.BaseURL, sessionID: sessionID, addedAt: time.Now()}
+		}
+	}
+}
+
+func (s *Server) pruneMediaLocked(now time.Time) {
+	for id, ref := range s.media {
+		if !ref.addedAt.IsZero() && now.Sub(ref.addedAt) > mediaRefTTL {
+			delete(s.media, id)
+		}
+	}
+}
+
+// mediaRefLocked looks up one proxy entry, pruning it first if its
+// base URL has expired. Call with s.mu held.
+func (s *Server) mediaRefLocked(id string) (mediaRef, bool) {
+	ref, ok := s.media[id]
+	if ok && !ref.addedAt.IsZero() && time.Since(ref.addedAt) > mediaRefTTL {
+		delete(s.media, id)
+		return mediaRef{}, false
+	}
+	return ref, ok
 }
 
 // Server is the findmissing web UI: the album pick, the accumulating
@@ -511,7 +552,7 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	ref, ok := s.media[id]
+	ref, ok := s.mediaRefLocked(id)
 	s.mu.Unlock()
 	if !ok {
 		http.Error(w, "unknown thumbnail", http.StatusNotFound)
@@ -579,7 +620,7 @@ func (s *Server) handleVideo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	ref, ok := s.media[id]
+	ref, ok := s.mediaRefLocked(id)
 	s.mu.Unlock()
 	if !ok {
 		http.Error(w, "unknown video", http.StatusNotFound)
@@ -779,11 +820,7 @@ func (s *Server) pollStep(st *pickState) (done bool, count int, phase string, er
 	} else {
 		st.items = items
 	}
-	for _, item := range items {
-		if item.BaseURL != "" {
-			s.media[item.ID] = mediaRef{baseURL: item.BaseURL, sessionID: sessionID}
-		}
-	}
+	s.registerMediaLocked(items, sessionID)
 	st.done = true
 	return true, len(st.items), "done", nil
 }

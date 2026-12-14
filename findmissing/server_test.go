@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jastribl/photosync/photos"
 )
@@ -355,5 +356,35 @@ func TestQuotaHeaderStandalone(t *testing.T) {
 	code, body := get("/api/quotas/state")
 	if code != http.StatusOK || !strings.Contains(body, `"quotasUrl":"http://127.0.0.1:8768/quotas"`) {
 		t.Errorf("GET /api/quotas/state = %d %s, want app quotasUrl", code, body)
+	}
+}
+
+func TestMediaMapPrunesExpiredEntries(t *testing.T) {
+	s := NewServer(nil)
+	old := time.Now().Add(-2 * mediaRefTTL)
+	s.media["old"] = mediaRef{baseURL: "https://example.com/old", addedAt: old}
+	s.media["live"] = mediaRef{baseURL: "https://example.com/live", addedAt: time.Now()}
+	// Access prunes the expired entry and reports it gone.
+	s.mu.Lock()
+	if _, ok := s.mediaRefLocked("old"); ok {
+		t.Error("expired entry should not be returned")
+	}
+	if _, ok := s.mediaRefLocked("live"); !ok {
+		t.Error("live entry should be returned")
+	}
+	s.mu.Unlock()
+	if _, ok := s.media["old"]; ok {
+		t.Error("expired entry should be pruned on access")
+	}
+	// Insert prunes expired entries too, bounding the map by live picks.
+	s.media["stale"] = mediaRef{baseURL: "https://example.com/stale", addedAt: old}
+	s.mu.Lock()
+	s.registerMediaLocked(testSavedItems(1), "sess-1")
+	s.mu.Unlock()
+	if _, ok := s.media["stale"]; ok {
+		t.Error("expired entry should be pruned on insert")
+	}
+	if _, ok := s.media["picker-1"]; !ok {
+		t.Error("newly registered entry missing")
 	}
 }
