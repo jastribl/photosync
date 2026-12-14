@@ -32,8 +32,17 @@ let labelTextEdits = {}; // "albumID|folderID" -> edited label text
 // forgets it, back to the membership defaults.
 let planUnchecked = {}; // "albumID|folderID" -> true when unchecked
 let labelRoot = null; // root the session plan state belongs to
-let savedDialogAlbumId = null; // album the Load saved dialog loads into
-let savedDialogError = "";
+// The one shared Load saved dialog (webassets/saved.js), same as
+// sort and album diff; the open context is the album loading into.
+const savedDialog = window.PhotosyncSaved.createDialog({
+  onLoad: (savedId, savedName, albumId) => loadSavedIntoAlbum(savedId, savedName, albumId),
+  onRemove: (savedId, savedName) => openSavedActionDialog({
+    type: "delete",
+    savedId,
+    title: "Delete saved pick?",
+    message: `Delete the saved pick "${savedName}"? This cannot be undone.`,
+  }),
+});
 let pickNextCheckAt = {}; // album ID -> next poll check time (countdown)
 let pickCountdownTimer = null;
 let pendingSavedAction = null; // overwrite prompt or delete confirmation awaiting a choice
@@ -188,7 +197,7 @@ async function loadState() {
 function render() {
   renderAlbums();
   renderWalkthrough();
-  renderSavedDialog();
+  savedDialog.update({ saved: (state && state.saved) || [], corrupt: !!(state && state.savedCorrupt) });
 }
 
 // The suggested save name: "<album title> - yyyy/mm/dd" with today's
@@ -445,56 +454,19 @@ function renderAlbums() {
 // The Load saved dialog: one picker for the shared saved
 // selections, opened from an album's Load saved button, instead of
 // a dropdown on every album and a saved section far down the page.
-// Rows come from the shared PhotosyncSaved component (same
-// markup/info as sort; the diff tool's inline list reuses the same
-// pieces). Choosing a row closes the dialog right away and loads
-// in the background (spinner on that album's card), so another
-// album can be loaded in parallel;
-// the trash removes a stale save where it is seen.
-function renderSavedDialog(force) {
-  const dlg = $("saved-dialog");
-  if (!dlg || (!force && !dlg.open)) return;
-  const err = $("saved-dialog-error");
-  err.hidden = !savedDialogError;
-  err.textContent = savedDialogError;
-  const allSaved = (state && state.saved) || [];
-  // Album context: album selections only.
-  const saved = allSaved.filter((sel) => sel.kind === "album");
-  let html = "";
-  if (state && state.savedCorrupt) {
-    html = window.PhotosyncSaved.corruptHTML;
-  } else if (saved.length === 0) {
-    html = `<p class="hint dialog-hint">No saved album picks yet — pick an album's photos, then Save the pick to load it again later.</p>`;
-  } else {
-    html = `<ul class="saved-list">` + saved.map((sel) =>
-      window.PhotosyncSaved.rowHTML(sel, {
-      })).join("") + "</ul>";
-  }
-  $("saved-dialog-list").innerHTML = html;
-}
-
+// Album context: album selections only. Choosing a row closes the
+// dialog right away and loads in the background (spinner on that
+// album's card), so another album can be loaded in parallel; the
+// trash removes a stale save where it is seen.
 function openSavedDialog(albumId, title) {
-  savedDialogAlbumId = albumId;
-  savedDialogError = "";
-  const dlg = $("saved-dialog");
-  dlg.dataset.album = albumId;
-  $("saved-dialog-title").textContent = `Load a saved pick into ${title}`;
-  renderSavedDialog(true);
-  if (typeof dlg.showModal === "function") {
-    if (!dlg.open) dlg.showModal();
-  } else {
-    dlg.setAttribute("open", "");
-  }
-}
-
-function closeSavedDialog() {
-  const dlg = $("saved-dialog");
-  if (typeof dlg.close === "function" && dlg.open) {
-    dlg.close();
-  } else {
-    dlg.removeAttribute("open");
-  }
-  savedDialogAlbumId = null;
+  savedDialog.open({
+    title: `Load a saved pick into ${title}`,
+    kind: "album",
+    emptyText: "No saved album picks yet — pick an album's photos, then Save the pick to load it again later.",
+    context: albumId,
+    saved: (state && state.saved) || [],
+    corrupt: !!(state && state.savedCorrupt),
+  });
 }
 
 // Overwrite prompt and delete confirmation share one small dialog.
@@ -571,10 +543,9 @@ async function savePick(albumId, name, decision) {
 // runs in the background with a spinner on that album's card, so
 // another album can be loaded in parallel meanwhile. A failure
 // lands on the card (the dialog is already gone).
-async function loadSavedIntoAlbum(savedId, savedName) {
-  const albumId = savedDialogAlbumId;
+async function loadSavedIntoAlbum(savedId, savedName, albumId) {
   if (!albumId || loadingAlbums[albumId]) return;
-  closeSavedDialog();
+  // The dialog already closed itself on the choice.
   loadingAlbums[albumId] = true;
   delete loadErrors[albumId];
   renderAlbums();
@@ -594,11 +565,10 @@ async function loadSavedIntoAlbum(savedId, savedName) {
 async function removeSaved(savedId) {
   const data = await postJSON("/api/label/saved/delete", { savedId });
   if (!data.ok) {
-    savedDialogError = data.error || "Could not remove the saved pick.";
-    renderSavedDialog();
+    savedDialog.setError(data.error || "Could not remove the saved pick.");
     return;
   }
-  savedDialogError = "";
+  savedDialog.setError("");
   await loadState();
 }
 
@@ -961,25 +931,6 @@ document.addEventListener("click", async (e) => {
     advanceWalk();
     return;
   }
-  if (action === "close-saved-dialog") {
-    closeSavedDialog();
-    return;
-  }
-  if (action === "saved-load") {
-    // Not awaited: the dialog closes at once and the load runs in
-    // the background, so another album can be loaded in parallel.
-    loadSavedIntoAlbum(target.dataset.saved, target.dataset.name || "");
-    return;
-  }
-  if (action === "saved-remove") {
-    openSavedActionDialog({
-      type: "delete",
-      savedId: target.dataset.saved,
-      title: "Delete saved pick?",
-      message: `Delete the saved pick "${target.dataset.name || ""}"? This cannot be undone.`,
-    });
-    return;
-  }
   if (action === "saved-action-cancel") {
     closeSavedActionDialog();
     return;
@@ -1159,15 +1110,11 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-// Backdrop click closes the dialog (a click on the dialog element
-// itself, outside its content); Esc is native for showModal, and
-// handled here for the fallback path.
-$("saved-dialog").addEventListener("click", (e) => {
-  if (e.target === e.currentTarget) closeSavedDialog();
-});
-$("saved-dialog").addEventListener("close", () => {
-  savedDialogAlbumId = null;
-});
+// Backdrop click closes the confirmation dialog (a click on the
+// dialog element itself, outside its content); Esc is native for
+// showModal, and handled here for the fallback path. The Load
+// saved dialog handles its own backdrop/Esc in the shared
+// component.
 $("saved-action-dialog").addEventListener("click", (e) => {
   if (e.target === e.currentTarget) closeSavedActionDialog();
 });
@@ -1175,30 +1122,7 @@ $("saved-action-dialog").addEventListener("close", () => {
   pendingSavedAction = null;
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && e.target.closest && e.target.closest(".plan-text-input")) {
-    e.target.blur();
-  }
-});
-
-// Backdrop click closes the dialog (a click on the dialog element
-// itself, outside its content); Esc is native for showModal, and
-// handled here for the fallback path.
-$("saved-dialog").addEventListener("click", (e) => {
-  if (e.target === e.currentTarget) closeSavedDialog();
-});
-$("saved-dialog").addEventListener("close", () => {
-  savedDialogAlbumId = null;
-});
-$("saved-action-dialog").addEventListener("click", (e) => {
-  if (e.target === e.currentTarget) closeSavedActionDialog();
-});
-$("saved-action-dialog").addEventListener("close", () => {
-  pendingSavedAction = null;
-});
-document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape") return;
-  if ($("saved-action-dialog").open) closeSavedActionDialog();
-  else if ($("saved-dialog").open) closeSavedDialog();
+  if (e.key === "Escape" && $("saved-action-dialog").open) closeSavedActionDialog();
 });
 
 loadState();

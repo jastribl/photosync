@@ -145,19 +145,22 @@ function render() {
   // The album status is only written for a non-empty pick: an empty
   // pick gets a warning written over it by the poll, and a later
   // re-render must not write "Album picked: 0 photos." over that.
-  if (state.albumDone && state.albumCount > 0) {
+  if (savedLoading.album) {
+    setStatus($('album-status'), `Loading saved pick “${savedLoading.album.name}”…`);
+  } else if (state.albumDone && state.albumCount > 0) {
     $('album-status').textContent = `Album picked: ${state.albumCount} photo${state.albumCount === 1 ? '' : 's'}.`;
   }
   // Once an album is picked the button is for picking another one.
   $('album-start').textContent = state.albumDone ? 'Re-pick the album' : 'Pick the album';
-  $('album-start').disabled = !!state.albumPicker && !state.albumDone;
+  $('album-start').disabled = (!!state.albumPicker && !state.albumDone) || !!savedLoading.album;
+  $('album-load-saved').disabled = !!savedLoading.album;
   $('album-picker').hidden = !state.albumPicker || state.albumDone;
   if (state.albumPicker) $('album-link').href = state.albumPicker;
   // Add more to the album is how an album bigger than the 2,000-item
   // per-session cap is built: it is there whenever an album is
   // picked, and disabled while a pick is open.
   $('album-add').hidden = !state.albumDone;
-  $('album-add').disabled = !!state.albumPicker && !state.albumDone;
+  $('album-add').disabled = (!!state.albumPicker && !state.albumDone) || !!savedLoading.album;
 
   // The pictures step has three states: nothing picked yet (start
   // button), a pick in progress (polling owns the status line), and
@@ -166,21 +169,24 @@ function render() {
   // is hidden only while pictures exist, so it comes back if a pick
   // came back empty.
   $('pictures-start').hidden = state.picturesCount > 0;
-  $('pictures-start').disabled = !!state.picturesPicker && !state.picturesPickDone;
+  $('pictures-start').disabled = (!!state.picturesPicker && !state.picturesPickDone) || !!savedLoading.pictures;
+  $('pictures-load-saved').disabled = !!savedLoading.pictures;
   $('pictures-picker').hidden = !state.picturesPicker || state.picturesPickDone;
   if (state.picturesPicker) $('pictures-link').href = state.picturesPicker;
   // Add more and Reselect are how the pictures change without
   // starting over: they are there whenever pictures exist, and
   // disabled while a pick is open.
   $('pictures-reselect').hidden = state.picturesCount === 0;
-  $('pictures-reselect').disabled = !!state.picturesPicker && !state.picturesPickDone;
+  $('pictures-reselect').disabled = (!!state.picturesPicker && !state.picturesPickDone) || !!savedLoading.pictures;
   $('pictures-add').hidden = state.picturesCount === 0;
-  $('pictures-add').disabled = !!state.picturesPicker && !state.picturesPickDone;
+  $('pictures-add').disabled = (!!state.picturesPicker && !state.picturesPickDone) || !!savedLoading.pictures;
   // The pictures status line is the poll's while a pictures pick is
   // open; otherwise it says how many pictures are picked — whenever
   // they were picked, the album need not be done yet — or that an
   // empty pick needs another try.
-  if (!pollTimers.pictures) {
+  if (savedLoading.pictures) {
+    setStatus($('pictures-status'), `Loading saved pick “${savedLoading.pictures.name}”…`);
+  } else if (!pollTimers.pictures) {
     if (state.picturesCount > 0) {
       $('pictures-status').textContent = `Pictures picked: ${state.picturesCount} photo${state.picturesCount === 1 ? '' : 's'}.`;
     } else if (state.picturesPickDone) {
@@ -195,14 +201,21 @@ function render() {
   $('album-save-name').placeholder = `Album · ${state.albumCount} photo${state.albumCount === 1 ? '' : 's'}`;
   $('pictures-save-row').hidden = state.picturesCount === 0;
   $('pictures-save-name').placeholder = `Pictures · ${state.picturesCount} photo${state.picturesCount === 1 ? '' : 's'}`;
-  renderSaved();
+  // The Load saved dialog (shared component) re-renders from fresh
+  // state while open — a delete landing, a save from the other
+  // side — under its open side/kind filter.
+  savedDialog.update({ saved: state.saved || [], corrupt: !!state.savedCorrupt });
+  for (const side of ['album', 'pictures']) {
+    const errEl = $(side + '-saved-error');
+    errEl.hidden = !savedErrors[side];
+    errEl.textContent = savedErrors[side];
+  }
 
   // A side loaded from a saved selection whose session is gone keeps
-  // working, but its thumbnails may not load — say so under the step,
-  // and say so in the saved card when the list itself could not be read.
+  // working, but its thumbnails may not load — say so under the step.
+  // (A corrupt saved-selections file says so in the dialog.)
   setStaleNote($('album-stale'), state.albumStale);
   setStaleNote($('pictures-stale'), state.picturesStale);
-  $('saved-corrupt').hidden = !state.savedCorrupt;
 
   if (state.step === 'done') {
     $('results-heading').textContent = 'Missing from the album';
@@ -239,23 +252,51 @@ function setStaleNote(el, stale) {
     : 'Loaded from a saved selection — the Picker session could not be reached, so thumbnails may not show. The diff and Google Photos links still work.';
 }
 
-// Saved-row info (kind badge, meta text, icons) comes from the
-// shared PhotosyncSaved component, so this list shows the same
-// information the same way as the sort/labelling dialogs.
+// Saved picks load through the one shared Load saved dialog
+// (webassets/saved.js), the same dialog sort and labelling use —
+// no saved section on the page. Each side's Load saved button
+// opens it filtered to that side's kind (album selections for the
+// album, random for the pictures); choosing a row closes the
+// dialog right away and loads in the background, spinner on that
+// side, so the other side can load in parallel. The trash removes
+// behind the confirmation dialog, which stacks above it.
+const savedDialog = window.PhotosyncSaved.createDialog({
+  onLoad: (id, name, side) => loadSaved(id, side, name),
+  onRemove: (id, name) => openSavedActionDialog({
+    type: 'delete',
+    id,
+    title: 'Delete saved pick?',
+    message: `Delete the saved pick "${name}"? This cannot be undone.`,
+  }),
+});
+
+function openSavedDialog(side) {
+  savedDialog.open({
+    title: side === 'album' ? 'Load a saved album pick' : 'Load a saved pictures pick',
+    kind: side === 'album' ? 'album' : 'random',
+    emptyText: side === 'album'
+      ? 'No saved album picks yet — pick the album, then Save the pick to load it again later.'
+      : 'No saved pictures picks yet — pick the pictures, then Save the pick to load it again later.',
+    context: side,
+    saved: (state && state.saved) || [],
+    corrupt: !!(state && state.savedCorrupt),
+  });
+}
 
 // savedLoading is the selection being loaded into each side right
-// now (its id, or null). A load re-lists the Picker session, which
-// can take a while, so the row shows Loading… on that side's button
-// until it lands — and a second click for the same side while one is
-// in flight is ignored. The two sides load independently, so the
+// now ({id, name}, or null). A load re-lists the Picker session,
+// which can take a while, so that side shows a spinner until it
+// lands — and a second load for the same side while one is in
+// flight is ignored. The two sides load independently, so the
 // album and the pictures can be loaded at the same time.
 let savedLoading = { album: null, pictures: null };
 
-// savedError is the saved list's error, kept outside the DOM so it
-// survives re-renders (a poll completing would otherwise wipe it
-// before it is read). It is cleared by the next successful saved
-// action.
-let savedError = '';
+// savedErrors are each side's saved-action errors (a failed save
+// or load — the dialog is already closed when a load fails, so
+// the message lands on the side, like labelling's album card),
+// kept outside the DOM so they survive re-renders. Cleared by the
+// next successful saved action on that side.
+let savedErrors = { album: '', pictures: '' };
 
 let pendingSavedAction = null; // overwrite prompt or delete confirmation awaiting a choice
 
@@ -282,88 +323,6 @@ function closeSavedActionDialog() {
     dlg.removeAttribute('open');
   }
   pendingSavedAction = null;
-}
-
-// renderSaved rebuilds the saved-selections list: name, size and when
-// it was saved, with Load as album/pictures and Remove for each. Names are user-typed, so they go in as text, never
-// HTML.
-// Icons come from the shared PhotosyncSaved component.
-
-function renderSaved() {
-  // Newest first, so the selection just saved is at the top — the
-  // list is sorted here as well as on the server, so the order holds
-  // whatever order the state arrived in.
-  const saved = [...(state.saved || [])].sort((a, b) => new Date(b.savedAt) - new Date(a.savedAt));
-  $('saved-empty').hidden = saved.length > 0;
-  $('saved-error').textContent = savedError;
-  const list = $('saved-list');
-  list.textContent = '';
-  for (const s of saved) {
-    const row = document.createElement('div');
-    row.className = 'saved-row';
-    const meta = document.createElement('div');
-    meta.className = 'saved-meta';
-    const loadingAlbum = savedLoading.album === s.id;
-    const loadingPictures = savedLoading.pictures === s.id;
-    // The name truncates with … when it is too long (the full
-    // name shows on hover).
-    const nameRow = document.createElement('div');
-    nameRow.className = 'saved-name-row';
-    const name = document.createElement('span');
-    name.className = 'saved-name';
-    name.textContent = s.name;
-    name.title = s.name;
-    const kind = document.createElement('span');
-    kind.className = 'saved-kind';
-    kind.textContent = window.PhotosyncSaved.kindLabel(s.kind);
-    nameRow.append(name, kind);
-    const sub = document.createElement('span');
-    sub.className = 'saved-sub';
-    // Count, saved date, and the expired-session label — an
-    // expired session still loads from the stored items, so the
-    // entry stays usable, but say so before it is picked.
-    sub.textContent = window.PhotosyncSaved.metaText(s);
-    meta.append(nameRow, sub);
-    const actions = document.createElement('div');
-    actions.className = 'saved-actions';
-    // Only the side being loaded is disabled on this row — the
-    // other side can still load the same selection at the same
-    // time.
-    const loadButtons = [];
-    if (s.kind === 'album') loadButtons.push(['load-album', 'Load as album']);
-    if (s.kind === 'random') loadButtons.push(['load-pictures', 'Load as pictures']);
-    for (const [action, label] of loadButtons) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.dataset.action = action;
-      btn.dataset.id = s.id;
-      const isLoadingBtn = (action === 'load-album' && loadingAlbum) || (action === 'load-pictures' && loadingPictures);
-      btn.disabled = isLoadingBtn;
-      if (isLoadingBtn) {
-        const spin = document.createElement('span');
-        spin.className = 'spinner';
-        btn.append(spin, document.createTextNode('Loading…'));
-      } else {
-        btn.textContent = label;
-      }
-      actions.appendChild(btn);
-    }
-    // Remove is a trash icon in a button, not the word — it saves
-    // room and reads at a glance. It waits while either side loads.
-    const removeBtn = document.createElement('button');
-    removeBtn.type = 'button';
-    removeBtn.className = 'icon-only';
-    removeBtn.dataset.action = 'remove';
-    removeBtn.dataset.id = s.id;
-    removeBtn.dataset.name = s.name;
-    removeBtn.title = 'Remove';
-    removeBtn.setAttribute('aria-label', `Remove ${s.name}`);
-    removeBtn.innerHTML = window.PhotosyncSaved.ICON_TRASH;
-    removeBtn.disabled = loadingAlbum || loadingPictures;
-    actions.appendChild(removeBtn);
-    row.append(meta, actions);
-    list.appendChild(row);
-  }
 }
 
 // mainList is the missing list. The copy and select buttons act on it.
@@ -632,7 +591,7 @@ async function startAlbum(endpoint, buttonEl) {
 // startOver clears the current comparison — album, pictures, date
 // exclusion and ticked rows — and puts the page back at the start.
 // The saved selections stay: they are how he gets back to where he
-// was. No confirmation: the saved list is the safety net.
+// was. No confirmation: the saved picks are the safety net.
 async function startOver() {
   clearExclusion();
   stopPolling('album');
@@ -728,8 +687,8 @@ function showSaveConfirmation(side, text) {
 // saveSelection saves the side's current pick under the typed name
 // (or the suggested one when the field is blank). The name field is
 // cleared on success so the next save starts fresh. A failure shows
-// in the saved card, where the list is — not in the step's status
-// line, which the next render would overwrite.
+// on the side, under its save row — not in the step's status line,
+// which the next render would overwrite.
 async function saveSelection(side, decision, nameOverride) {
   const input = side === 'album' ? $('album-save-name') : $('pictures-save-name');
   const name = nameOverride !== undefined ? nameOverride : input.value.trim();
@@ -758,25 +717,27 @@ async function saveSelection(side, decision, nameOverride) {
     // still showing from an earlier save on this side.
     const confirmation = $(side + '-save-confirmation');
     if (confirmation) confirmation.hidden = true;
-    savedError = 'Could not save: ' + text;
-    renderSaved();
+    savedErrors[side] = 'Could not save: ' + text;
+    render();
     return;
   }
-  savedError = '';
+  savedErrors[side] = '';
   input.value = '';
   showSaveConfirmation(side, decision === 'overwrite' ? 'Saved! (overwrote the existing pick)' : 'Saved!');
   loadState();
 }
 
-// loadSaved loads a saved selection into a side: as the album, or as
-// the pictures to compare. The load re-lists the Picker session,
-// which can take a while, so the row shows Loading… on that side's
-// button until it lands. The sides load independently — loading the
-// album does not block loading the pictures, or the other way round.
-async function loadSaved(id, side) {
+// loadSaved loads a saved selection into a side: as the album, or
+// as the pictures to compare. The dialog has already closed; the
+// load re-lists the Picker session, which can take a while, so the
+// side shows a spinner until it lands. The sides load
+// independently — loading the album does not block loading the
+// pictures, or the other way round.
+async function loadSaved(id, side, name) {
   if (savedLoading[side]) return;
-  savedLoading[side] = id;
-  renderSaved();
+  savedLoading[side] = { id, name: name || '' };
+  savedErrors[side] = '';
+  render();
   let err = null;
   try {
     const res = await fetch('api/saved/load', {
@@ -790,16 +751,17 @@ async function loadSaved(id, side) {
   }
   savedLoading[side] = null;
   if (err) {
-    savedError = 'Could not load: ' + err;
-    renderSaved();
+    savedErrors[side] = 'Could not load: ' + err;
+    render();
     return;
   }
-  savedError = '';
   if (side === 'pictures') clearExclusion();
   loadState();
 }
 
-// deleteSaved removes a saved selection from the list.
+// deleteSaved removes a saved selection from the list. It runs
+// from the Load saved dialog (behind the confirmation), so a
+// failure lands in the dialog and success re-renders it.
 async function deleteSaved(id) {
   const res = await fetch('api/saved/delete', {
     method: 'POST',
@@ -807,11 +769,10 @@ async function deleteSaved(id) {
     body: JSON.stringify({ id }),
   });
   if (!res.ok) {
-    savedError = 'Could not remove: ' + (await res.text());
-    renderSaved();
+    savedDialog.setError('Could not remove: ' + (await res.text()));
     return;
   }
-  savedError = '';
+  savedDialog.setError('');
   loadState();
 }
 
@@ -924,22 +885,8 @@ $('pictures-save').addEventListener('click', () => saveSelection('pictures'));
 for (const [input, side] of [[$('album-save-name'), 'album'], [$('pictures-save-name'), 'pictures']]) {
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveSelection(side); });
 }
-// The saved list is rebuilt on every render, so its buttons are
-// handled by delegation on the list itself.
-$('saved-list').addEventListener('click', (e) => {
-  const btn = e.target.closest('button');
-  if (!btn) return;
-  if (btn.dataset.action === 'load-album') loadSaved(btn.dataset.id, 'album');
-  else if (btn.dataset.action === 'load-pictures') loadSaved(btn.dataset.id, 'pictures');
-  else if (btn.dataset.action === 'remove') {
-    openSavedActionDialog({
-      type: 'delete',
-      id: btn.dataset.id,
-      title: 'Delete saved pick?',
-      message: `Delete the saved pick "${btn.dataset.name || ''}"? This cannot be undone.`,
-    });
-  }
-});
+$('album-load-saved').addEventListener('click', () => openSavedDialog('album'));
+$('pictures-load-saved').addEventListener('click', () => openSavedDialog('pictures'));
 $('exclude-from').addEventListener('change', onExcludeChange);
 $('exclude-to').addEventListener('change', onExcludeChange);
 $('exclude-clear').addEventListener('click', clearExclude);

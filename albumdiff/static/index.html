@@ -27,6 +27,7 @@
     <h2>1. Pick the album</h2>
     <button id="album-start" class="primary" type="button">Pick the album</button>
     <button id="album-add" type="button" hidden>Add more to the album</button>
+    <button id="album-load-saved" type="button">Load saved</button>
     <p id="album-status" class="status" aria-live="polite"></p>
     <p id="album-stale" class="hint" hidden></p>
     <p id="album-picker" hidden><a id="album-link" href="#" target="_blank">Open the Picker ↗</a></p>
@@ -36,6 +37,7 @@
       <button id="album-save" type="button">Save</button>
       <span id="album-save-confirmation" class="save-confirmation" role="status" hidden></span>
     </div>
+    <p id="album-saved-error" class="error-inline" hidden></p>
   </section>
 
   <section id="step-pictures" class="card">
@@ -43,6 +45,7 @@
     <button id="pictures-start" class="primary" type="button">Pick the pictures</button>
     <button id="pictures-reselect" type="button" hidden>Reselect the pictures</button>
     <button id="pictures-add" type="button" hidden>Add more pictures</button>
+    <button id="pictures-load-saved" type="button">Load saved</button>
     <p id="pictures-status" class="status" aria-live="polite"></p>
     <p id="pictures-stale" class="hint" hidden></p>
     <p id="pictures-picker" hidden><a id="pictures-link" href="#" target="_blank">Open the Picker ↗</a></p>
@@ -52,14 +55,7 @@
       <button id="pictures-save" type="button">Save</button>
       <span id="pictures-save-confirmation" class="save-confirmation" role="status" hidden></span>
     </div>
-  </section>
-
-  <section id="saved" class="card">
-    <h2>Saved selections</h2>
-    <p id="saved-empty" class="hint">No saved picks yet — pick the album or the pictures, then Save the pick to load it again later.</p>
-    <p id="saved-corrupt" class="error-inline" hidden>The saved selections file is corrupt — the list is empty and saves are refused, so nothing is overwritten. Fix or delete <code>cache/saved-picker-sessions.json</code> to save again.</p>
-    <div id="saved-list"></div>
-    <span id="saved-error" class="error-inline"></span>
+    <p id="pictures-saved-error" class="error-inline" hidden></p>
   </section>
 
   <section id="results" class="card" hidden>

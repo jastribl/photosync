@@ -13,12 +13,22 @@ let saveNameDraft = null; // typed save name, kept across re-renders
 let saveDraftVersion = -1; // pickVersion the draft belongs to
 let saveConfirmation = "";
 let saveConfirmationTimer = null;
-let savedDialogError = "";
 let pendingSavedAction = null;
 let loadingSavedName = ""; // saved pick loading right now (spinner line)
 let pickNextCheckAt = 0; // when the pick poll next checks (countdown)
 let pickCountdownTimer = null;
 let loadBothMode = false; // Load saved dialog: combined sort on load
+// The one shared Load saved dialog (webassets/saved.js), same as
+// labelling and album diff.
+const savedDialog = window.PhotosyncSaved.createDialog({
+  onLoad: (savedId, savedName) => loadSavedPick(savedId, savedName),
+  onRemove: (savedId, savedName) => openSavedActionDialog({
+    type: "delete",
+    savedId,
+    title: "Delete saved pick?",
+    message: `Delete the saved pick "${savedName}"? This cannot be undone.`,
+  }),
+});
 let planChoices = {}; // combined plan: filename -> "file"|"google"|"skip"
 let planChoicesVersion = -1; // planVersion the choices belong to
 
@@ -130,7 +140,7 @@ function render() {
   html += planHTML(waiting);
   main.innerHTML = html;
   if (waiting && state.pickPhase === "waiting") showPickCountdown();
-  renderSavedDialog();
+  savedDialog.update(savedDialogConfig());
 
   const last = $("sort-last");
   if (state.last && state.last.length > 0) {
@@ -277,51 +287,23 @@ async function cancelPlan() {
 }
 
 // The Load saved dialog: the shared saved selections, filtered
-// server-side to ad-hoc (random) picks — album picks are not
-// loadable in the sort step. Rows come from the shared
-// PhotosyncSaved component (same markup/info as labelling; the
-// diff tool's inline list reuses the same pieces). Choosing a row
-// closes the dialog and loads (and sorts) right away; the pencil
-// the trash removes behind a confirmation.
-function renderSavedDialog(force) {
-  const dlg = $("saved-dialog");
-  if (!dlg || (!force && !dlg.open)) return;
-  const err = $("saved-dialog-error");
-  err.hidden = !savedDialogError;
-  err.textContent = savedDialogError;
-  const saved = (state && state.saved) || [];
-  let html = "";
-  if (state && state.savedCorrupt) {
-    html = window.PhotosyncSaved.corruptHTML;
-  } else if (saved.length === 0) {
-    html = `<p class="hint dialog-hint">No saved ad-hoc picks yet — Sort with Picker, then Save the pick to load it again later.</p>`;
-  } else {
-    html = `<ul class="saved-list">` + saved.map((sel) =>
-      window.PhotosyncSaved.rowHTML(sel, {
-      })).join("") + "</ul>";
-  }
-  $("saved-dialog-list").innerHTML =
-    `<label class="saved-both"><input type="checkbox" id="saved-both-mode" ${loadBothMode ? "checked" : ""}> Sort with both dates (ask when file and Google dates disagree)</label>` + html;
+// to ad-hoc (random) picks — album picks are not loadable in the
+// sort step (the server filters too). Choosing a row closes the
+// dialog and loads (and sorts) right away; the trash removes
+// behind a confirmation.
+function savedDialogConfig() {
+  return {
+    title: "Load a saved pick",
+    kind: "random",
+    emptyText: "No saved ad-hoc picks yet — Sort with Picker, then Save the pick to load it again later.",
+    saved: (state && state.saved) || [],
+    corrupt: !!(state && state.savedCorrupt),
+    headerHTML: `<label class="saved-both"><input type="checkbox" id="saved-both-mode" ${loadBothMode ? "checked" : ""}> Sort with both dates (ask when file and Google dates disagree)</label>`,
+  };
 }
 
 function openSavedDialog() {
-  savedDialogError = "";
-  renderSavedDialog(true);
-  const dlg = $("saved-dialog");
-  if (typeof dlg.showModal === "function") {
-    if (!dlg.open) dlg.showModal();
-  } else {
-    dlg.setAttribute("open", "");
-  }
-}
-
-function closeSavedDialog() {
-  const dlg = $("saved-dialog");
-  if (typeof dlg.close === "function" && dlg.open) {
-    dlg.close();
-  } else {
-    dlg.removeAttribute("open");
-  }
+  savedDialog.open(savedDialogConfig());
 }
 
 // Overwrite prompt and delete confirmation share one small dialog,
@@ -395,7 +377,7 @@ async function savePick(name, decision) {
 // Choosing a saved pick closes the dialog immediately; the load
 // sorts the loose files with it, like a fresh pick completing.
 async function loadSavedPick(savedId, savedName) {
-  closeSavedDialog();
+  // The dialog already closed itself on the choice.
   loadingSavedName = savedName || "";
   busy = true;
   render();
@@ -420,11 +402,10 @@ async function loadSavedPick(savedId, savedName) {
 async function removeSaved(savedId) {
   const data = await postJSON("/api/sort/saved/delete", { savedId });
   if (!data.ok) {
-    savedDialogError = data.error || "Could not remove the saved pick.";
-    renderSavedDialog();
+    savedDialog.setError(data.error || "Could not remove the saved pick.");
     return;
   }
-  savedDialogError = "";
+  savedDialog.setError("");
   await loadState();
 }
 
@@ -663,16 +644,6 @@ document.addEventListener("click", (e) => {
     savePick(input ? input.value : "", "");
   }
   if (action === "open-saved-dialog") openSavedDialog();
-  if (action === "close-saved-dialog") closeSavedDialog();
-  if (action === "saved-load") loadSavedPick(btn.dataset.saved, btn.dataset.name);
-  if (action === "saved-remove") {
-    openSavedActionDialog({
-      type: "delete",
-      savedId: btn.dataset.saved,
-      title: "Delete saved pick?",
-      message: `Delete the saved pick "${btn.dataset.name}"? This cannot be undone.`,
-    });
-  }
   if (action === "saved-action-cancel") closeSavedActionDialog();
   if (action === "saved-action-overwrite" && pendingSavedAction) {
     const name = pendingSavedAction.name;

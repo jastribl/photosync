@@ -169,10 +169,10 @@ input[type="text"], select {
 #saved-dialog .dialog-hint, #saved-action-dialog .dialog-hint { margin: 8px 0; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 
-/* Saved-selection rows: name (truncates, full name on hover), type
-   badge, count/date/expired meta, load + remove controls.
-   The diff tool's inline list reuses the same pieces in its
-   two-line layout (page CSS adjusts the row only). */
+/* Saved-selection rows in the shared Load saved dialog (the one
+   dialog sort, album diff, and labelling all open): name
+   (truncates, full name on hover), type badge, count/date/expired
+   meta, load + remove controls. */
 .saved-list {
   list-style: none;
   margin: 0;

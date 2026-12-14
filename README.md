@@ -153,9 +153,12 @@ The steps:
    pictures, see
    which pictures are missing from the album, and open them in
    Google Photos to add them by hand before labelling. It shares
-   the saved-selections list with labelling, and switching steps
-   and back loses nothing (picks live server-side; the date-range
-   exclusion lives in the page URL, `?from=…&to=…`).
+   the saved-selections list with labelling — each side has a
+   **Load saved** button opening the same dialog sort and
+   labelling use, filtered to that side's pick type — and
+   switching steps and back loses nothing (picks live
+   server-side; the date-range exclusion lives in the page URL,
+   `?from=…&to=…`).
 4. **Label** (`/label`) — the labelling flow below.
 
 ## Name folders
@@ -323,8 +326,8 @@ The flow, per album:
    (`cache/saved-picker-sessions.json`) — so a batch labelled into
    several albums is not re-picked every time. Saved selections
    record whether they are an entire album or a random selection:
-   this dialog lists album picks only, Album diff's Load as album /
-   Load as pictures filter the same way, and every row carries a
+   this dialog lists album picks only, Album diff's per-side Load saved dialogs filter the same
+   way, and every row carries a
    type badge. Saving over an existing name + type asks first —
    overwrite, add new, or cancel — everywhere, and a successful
    save shows a transient green "✓ Saved!" beside the Save button
@@ -335,7 +338,7 @@ The flow, per album:
    card. Stale saves are removed with the trash control in that
    dialog (delete asks for
    confirmation first) — the same controls the sort step's dialog
-   and Album diff's saved list have; there is no saved section on
+   and Album diff's dialog have; there is no saved section on
    the page itself. **Refresh albums** sits right-aligned on the
    Albums heading line, and each album card (hidden albums too)
    has an **Open in Google Photos ↗** link right-aligned on its
