@@ -1,7 +1,11 @@
 // Suggestnames web UI: plain JS, no build step. The server holds the
-// clusters; naming picks live here, in localStorage keyed by root +
-// folder, so they survive a server restart. They are sent back only
-// with the confirm request, and cleared after a successful confirm.
+// clusters; naming picks live here. For a todo (bare-date) folder
+// they persist in localStorage keyed by root + folder, so they
+// survive a server restart mid-naming. For an already-named folder
+// edits are session-only: refresh/navigation re-derives picks from
+// the folder name, discarding unconfirmed edits (Dec 13, 2026).
+// Picks are sent back only with the confirm request, and stored
+// picks are cleared once a folder becomes named/confirmed.
 (function () {
   "use strict";
 
@@ -65,15 +69,37 @@
     } catch (e) {}
   }
 
+  // isNamedFolder: the folder already carries a description after
+  // its date, so its picks derive from the name and edits to them
+  // are session-only (never persisted).
+  function isNamedFolder(d) {
+    return d.name !== d.date;
+  }
+
   // overlayStoredPicks sets currentPicks for a freshly loaded detail:
-  // stored picks win per cluster, but only when the folder name is
-  // unchanged since they were stored (a hand rename invalidates them,
-  // as it did server-side) and the cluster key still matches (the
-  // stop's photos are the same). Anything else falls back to the
-  // server's derived starting pick for that cluster.
-  function overlayStoredPicks(d) {
+  // stored picks win per cluster, but only for a todo folder, only
+  // when the folder name is unchanged since they were stored (a hand
+  // rename invalidates them, as it did server-side) and the cluster
+  // key still matches (the stop's photos are the same). Anything
+  // else falls back to the server's derived starting pick for that
+  // cluster. A named folder's stored picks (from before it was
+  // named, or an older build) are cleared, never overlaid.
+  // sessionPicks (re-search) overlays the in-session picks by
+  // cluster key instead, so session-only edits survive a re-search.
+  function overlayStoredPicks(d, sessionPicks) {
     currentPicks = (d.picks || []).slice();
     pruneOrphanedPicks(d);
+    if (sessionPicks) {
+      (d.clusters || []).forEach(function (cluster, i) {
+        var pick = sessionPicks[cluster.key];
+        if (pick && pick.mode) currentPicks[i] = pick;
+      });
+      return;
+    }
+    if (isNamedFolder(d)) {
+      clearStoredPicks(d);
+      return;
+    }
     if (!d.contentSig) return;
     var raw = null;
     try { raw = window.localStorage.getItem(picksStorageKey(d)); } catch (e) {}
@@ -91,6 +117,12 @@
   }
 
   function storePicks(d) {
+    if (isNamedFolder(d)) {
+      // Session-only edits: nothing persists, and any stored picks
+      // from before the folder was named are dropped.
+      clearStoredPicks(d);
+      return;
+    }
     if (!d.contentSig) return;
     var byKey = {};
     (d.clusters || []).forEach(function (cluster, i) {
@@ -770,8 +802,12 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ cluster: clusterIndex, count: count })
     }).then(function (detail) {
+      var sessionPicks = {};
+      (currentDetail.clusters || []).forEach(function (cluster, i) {
+        sessionPicks[cluster.key] = currentPicks[i];
+      });
       currentDetail = detail;
-      overlayStoredPicks(detail);
+      overlayStoredPicks(detail, sessionPicks);
       renderDetail(detail);
     }).catch(function (err) {
       showError(err.message);

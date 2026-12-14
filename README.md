@@ -254,10 +254,14 @@ name: a folder that already has places after its date
 todo — including after a hand rename in either direction. Photos moved between
 folders show up in their new place too: a folder whose photos
 changed reloads fresh on refresh, while a folder whose photos did
-not change keeps its picks. Picks live in the browser's localStorage
-(keyed by root + folder + content signature, per stop by a stable cluster key), so they
-survive a server restart and are sent to the server only when you
-confirm the rename, then cleared; a stop whose photos changed, or a
+not change keeps its picks. For a todo (bare-date) folder, picks
+live in the browser's localStorage (keyed by root + folder +
+content signature, per stop by a stable cluster key), so they
+survive a server restart mid-naming; they are sent to the server
+only when you confirm the rename, then cleared. On an
+already-named folder, edits are session-only — refreshing or
+navigating away re-derives the picks from the folder name and
+discards unconfirmed changes. A stop whose photos changed, or a
 folder renamed by hand, drops its stored picks instead of applying
 them to the wrong stop. A renamed folder stays in
 the list and stays clickable: opening it reloads its stops fresh and
