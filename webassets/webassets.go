@@ -21,6 +21,9 @@ var SavedJS []byte
 //go:embed quotas-header.js
 var QuotasHeaderJS []byte
 
+//go:embed theme.js
+var ThemeJS []byte
+
 // ServeSharedCSS serves the shared stylesheet.
 func ServeSharedCSS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/css; charset=utf-8")
@@ -37,4 +40,26 @@ func ServeSavedJS(w http.ResponseWriter, r *http.Request) {
 func ServeQuotasHeaderJS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	w.Write(QuotasHeaderJS)
+}
+
+// ServeThemeJS serves the shared theme toggle script.
+func ServeThemeJS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Write(ThemeJS)
+}
+
+// JSHandler returns a handler serving one embedded script.
+func JSHandler(script []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Write(script)
+	}
+}
+
+// CSSHandler returns a handler serving one embedded stylesheet.
+func CSSHandler(sheet []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.Write(sheet)
+	}
 }

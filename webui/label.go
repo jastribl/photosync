@@ -74,6 +74,7 @@ import (
 	"github.com/jastribl/photosync/labelling"
 	"github.com/jastribl/photosync/photos"
 	"github.com/jastribl/photosync/savedselections"
+	"github.com/jastribl/photosync/webassets"
 )
 
 // PhotosClient is the Photos calls the labelling UI needs. The real
@@ -140,7 +141,6 @@ type labelRunState struct {
 	startedAt  time.Time
 	finishedAt time.Time
 	results    []labelRunResult
-	log        []string
 	added      int
 	skipped    int
 	failed     int
@@ -668,15 +668,6 @@ func (s *Server) labelPickLoad(albumID, savedID string) (stale string, count int
 	return stale, len(items), nil
 }
 
-// labelLogfLocked appends one line to a run's log, keeping the last
-// 1,000 lines so a long run cannot grow the log without bound.
-func (s *Server) labelLogfLocked(run *labelRunState, format string, args ...any) {
-	run.log = append(run.log, fmt.Sprintf(format, args...))
-	if len(run.log) > 1000 {
-		run.log = run.log[len(run.log)-1000:]
-	}
-}
-
 // labelSetResultLocked records one label's outcome in the run.
 func (s *Server) labelSetResultLocked(run *labelRunState, i int, status, note string) {
 	run.results[i].Status = status
@@ -747,7 +738,7 @@ func (s *Server) runLabels(run *labelRunState, albumID string, placements []labe
 		s.label.mu.Unlock()
 		if stop {
 			s.label.mu.Lock()
-			s.labelLogfLocked(run, "Stopped — %d label(s) left unwritten", len(placements)-i)
+			log.Printf("Stopped — %d label(s) left unwritten", len(placements)-i)
 			s.label.mu.Unlock()
 			break
 		}
@@ -757,19 +748,17 @@ func (s *Server) runLabels(run *labelRunState, albumID string, placements []labe
 		if labelling.FolderProvenEmpty(placementItems[i], knownMissing) {
 			s.label.mu.Lock()
 			s.labelSetResultLocked(run, i, "skipped", "no photos from this folder are in the album")
-			s.labelLogfLocked(run, "Skipping label '%s': no photos from this folder are in the album", placement.Text)
+			log.Printf("Skipping label '%s': no photos from this folder are in the album", placement.Text)
 			s.label.mu.Unlock()
 			continue
 		}
-		err := labelling.AddLabelWithFallback(photosClient, albumID, placement, knownMissing, func(format string, args ...any) {
-			s.label.mu.Lock()
-			s.labelLogfLocked(run, format, args...)
-			s.label.mu.Unlock()
-		})
+		// Run log lines go to the server terminal; the page
+		// shows per-label results, not a log dump.
+		err := labelling.AddLabelWithFallback(photosClient, albumID, placement, knownMissing, log.Printf)
 		s.label.mu.Lock()
 		if err != nil {
 			s.labelSetResultLocked(run, i, "failed", err.Error())
-			s.labelLogfLocked(run, "unable to add label '%s': %v", placement.Text, err)
+			log.Printf("unable to add label '%s': %v", placement.Text, err)
 		} else {
 			s.labelSetResultLocked(run, i, "added", "")
 		}
@@ -948,16 +937,6 @@ func (s *Server) handleLabelIndex(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.servePage(w, labelHTML, "label")
-}
-
-func (s *Server) handleLabelJS(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Write(labelJS)
-}
-
-func (s *Server) handleLabelCSS(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/css; charset=utf-8")
-	w.Write(labelCSS)
 }
 
 func (s *Server) handleLabelState(w http.ResponseWriter, r *http.Request) {
@@ -1223,41 +1202,49 @@ func (s *Server) renameSavedSelection(savedID, name string) error {
 	return nil
 }
 
-func (s *Server) handleLabelSavedDelete(w http.ResponseWriter, r *http.Request) {
-	if !s.requireLabel(w) {
-		return
+// savedDeleteHandler serves the saved-selection delete for both the
+// label and sort steps; only the step gate differs.
+func (s *Server) savedDeleteHandler(require func(http.ResponseWriter) bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !require(w) {
+			return
+		}
+		var req struct {
+			SavedID string `json:"savedId"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "bad request"})
+			return
+		}
+		if err := s.deleteSavedSelection(req.SavedID); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	}
-	var req struct {
-		SavedID string `json:"savedId"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "bad request"})
-		return
-	}
-	if err := s.deleteSavedSelection(req.SavedID); err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (s *Server) handleLabelSavedRename(w http.ResponseWriter, r *http.Request) {
-	if !s.requireLabel(w) {
-		return
+// savedRenameHandler serves the saved-selection rename for both the
+// label and sort steps; only the step gate differs.
+func (s *Server) savedRenameHandler(require func(http.ResponseWriter) bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !require(w) {
+			return
+		}
+		var req struct {
+			SavedID string `json:"savedId"`
+			Name    string `json:"name"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "bad request"})
+			return
+		}
+		if err := s.renameSavedSelection(req.SavedID, req.Name); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	}
-	var req struct {
-		SavedID string `json:"savedId"`
-		Name    string `json:"name"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "bad request"})
-		return
-	}
-	if err := s.renameSavedSelection(req.SavedID, req.Name); err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) handleLabelPlan(w http.ResponseWriter, r *http.Request) {
@@ -1333,8 +1320,8 @@ func (s *Server) handleLabelRunStop(w http.ResponseWriter, r *http.Request) {
 // routes() alongside the naming routes.
 func (s *Server) labelRoutes() {
 	s.mux.HandleFunc("GET /label", s.handleLabelIndex)
-	s.mux.HandleFunc("GET /label.js", s.handleLabelJS)
-	s.mux.HandleFunc("GET /label.css", s.handleLabelCSS)
+	s.mux.HandleFunc("GET /label.js", webassets.JSHandler(labelJS))
+	s.mux.HandleFunc("GET /label.css", webassets.CSSHandler(labelCSS))
 	s.mux.HandleFunc("GET /api/label/state", s.handleLabelState)
 	s.mux.HandleFunc("POST /api/label/albums/refresh", s.handleLabelAlbumsRefresh)
 	s.mux.HandleFunc("POST /api/label/albums/{id}/pick/clear", s.handleLabelPickClear)
@@ -1344,8 +1331,8 @@ func (s *Server) labelRoutes() {
 	s.mux.HandleFunc("GET /api/label/albums/{id}/pick/status", s.handleLabelPickStatus)
 	s.mux.HandleFunc("POST /api/label/albums/{id}/pick/save", s.handleLabelPickSave)
 	s.mux.HandleFunc("POST /api/label/albums/{id}/pick/load", s.handleLabelPickLoad)
-	s.mux.HandleFunc("POST /api/label/saved/delete", s.handleLabelSavedDelete)
-	s.mux.HandleFunc("POST /api/label/saved/rename", s.handleLabelSavedRename)
+	s.mux.HandleFunc("POST /api/label/saved/delete", s.savedDeleteHandler(s.requireLabel))
+	s.mux.HandleFunc("POST /api/label/saved/rename", s.savedRenameHandler(s.requireLabel))
 	s.mux.HandleFunc("GET /api/label/plan/{id}", s.handleLabelPlan)
 	s.mux.HandleFunc("GET /api/label/albums/{id}/thumb/{itemId}", s.handleLabelThumb)
 	s.mux.HandleFunc("POST /api/label/albums/{id}/visualization", s.handleLabelVisualization)

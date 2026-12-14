@@ -88,9 +88,6 @@ var appJS []byte
 //go:embed static/style.css
 var styleCSS []byte
 
-//go:embed static/theme.js
-var themeJS []byte
-
 // DefaultPort is the port the web UI listens on. suggestnames uses
 // 8765, so this one uses 8766 — the two can run at once.
 const DefaultPort = 8766
@@ -145,11 +142,11 @@ const mediaRefTTL = time.Hour
 
 // registerMediaLocked records picked items for the thumbnail/video
 // proxy, pruning expired entries first. Call with s.mu held.
-func (s *Server) registerMediaLocked(items []*photos.MediaItem, sessionID string) {
+func (s *Server) registerMediaLocked(items []*photos.MediaItem) {
 	s.pruneMediaLocked(time.Now())
 	for _, item := range items {
 		if item.BaseURL != "" {
-			s.media[item.ID] = mediaRef{baseURL: item.BaseURL, sessionID: sessionID, addedAt: time.Now()}
+			s.media[item.ID] = mediaRef{baseURL: item.BaseURL, addedAt: time.Now()}
 		}
 	}
 }
@@ -307,9 +304,9 @@ func standaloneRail(theme string) string {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /", s.handleIndex)
-	s.mux.HandleFunc("GET /app.js", s.handleJS)
-	s.mux.HandleFunc("GET /style.css", s.handleCSS)
-	s.mux.HandleFunc("GET /theme.js", s.handleThemeJS)
+	s.mux.HandleFunc("GET /app.js", webassets.JSHandler(appJS))
+	s.mux.HandleFunc("GET /style.css", webassets.CSSHandler(styleCSS))
+	s.mux.HandleFunc("GET /theme.js", webassets.ServeThemeJS)
 	s.mux.HandleFunc("GET /shared.css", webassets.ServeSharedCSS)
 	s.mux.HandleFunc("GET /saved.js", webassets.ServeSavedJS)
 	s.mux.HandleFunc("GET /quotas-header.js", webassets.ServeQuotasHeaderJS)
@@ -360,21 +357,6 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 // one value.
 func (s *Server) handlePreferences(w http.ResponseWriter, r *http.Request) {
 	preferences.Handler(s.prefsPath)(w, r)
-}
-
-func (s *Server) handleThemeJS(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Write(themeJS)
-}
-
-func (s *Server) handleJS(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Write(appJS)
-}
-
-func (s *Server) handleCSS(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/css; charset=utf-8")
-	w.Write(styleCSS)
 }
 
 // itemJSON is one photo in the diff, as the page shows it. Thumb is
@@ -820,7 +802,7 @@ func (s *Server) pollStep(st *pickState) (done bool, count int, phase string, er
 	} else {
 		st.items = items
 	}
-	s.registerMediaLocked(items, sessionID)
+	s.registerMediaLocked(items)
 	st.done = true
 	return true, len(st.items), "done", nil
 }

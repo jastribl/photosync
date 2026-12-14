@@ -34,6 +34,7 @@ import (
 	"github.com/jastribl/photosync/preferences"
 	"github.com/jastribl/photosync/savedselections"
 	"github.com/jastribl/photosync/sorting"
+	"github.com/jastribl/photosync/webassets"
 )
 
 // sortState is the sort step's state, guarded by its own mutex so a
@@ -175,16 +176,6 @@ func (s *Server) handleSortIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.servePage(w, sortHTML, "sort")
-}
-
-func (s *Server) handleSortJS(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Write(sortJS)
-}
-
-func (s *Server) handleSortCSS(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/css; charset=utf-8")
-	w.Write(sortCSS)
 }
 
 func (s *Server) handleSortState(w http.ResponseWriter, r *http.Request) {
@@ -581,45 +572,8 @@ func (s *Server) handleSortPickClear(w http.ResponseWriter, r *http.Request) {
 
 // handleSortSavedDelete removes one saved selection from the
 // shared list — the trash control in the sort Load saved dialog.
-func (s *Server) handleSortSavedDelete(w http.ResponseWriter, r *http.Request) {
-	if !s.requireSort(w) {
-		return
-	}
-	var req struct {
-		SavedID string `json:"savedId"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "bad request"})
-		return
-	}
-	if err := s.deleteSavedSelection(req.SavedID); err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
 // handleSortSavedRename renames one saved selection — the pencil
 // control in the sort Load saved dialog, matching labelling/diff.
-func (s *Server) handleSortSavedRename(w http.ResponseWriter, r *http.Request) {
-	if !s.requireSort(w) {
-		return
-	}
-	var req struct {
-		SavedID string `json:"savedId"`
-		Name    string `json:"name"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "bad request"})
-		return
-	}
-	if err := s.renameSavedSelection(req.SavedID, req.Name); err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
 // --- Folder choice ---
 
 // errFolderCancelled is the user cancelling the native dialog: not
@@ -765,11 +719,6 @@ func (s *Server) handleChooseIndex(w http.ResponseWriter, r *http.Request) {
 	s.servePage(w, chooseHTML, "")
 }
 
-func (s *Server) handleChooseJS(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Write(chooseJS)
-}
-
 // handleRootState tells the choice screen where things stand: the
 // current root (when changing folder) and the remembered one.
 func (s *Server) handleRootState(w http.ResponseWriter, r *http.Request) {
@@ -841,8 +790,8 @@ func (s *Server) handleRootChoose(w http.ResponseWriter, r *http.Request) {
 // refuse outside the photosync app.
 func (s *Server) sortRoutes() {
 	s.mux.HandleFunc("GET /sort", s.handleSortIndex)
-	s.mux.HandleFunc("GET /sort.js", s.handleSortJS)
-	s.mux.HandleFunc("GET /sort.css", s.handleSortCSS)
+	s.mux.HandleFunc("GET /sort.js", webassets.JSHandler(sortJS))
+	s.mux.HandleFunc("GET /sort.css", webassets.CSSHandler(sortCSS))
 	s.mux.HandleFunc("GET /api/sort/state", s.handleSortState)
 	s.mux.HandleFunc("POST /api/sort/refresh", s.handleSortRefresh)
 	s.mux.HandleFunc("POST /api/sort/dates", s.handleSortByDates)
@@ -852,10 +801,10 @@ func (s *Server) sortRoutes() {
 	s.mux.HandleFunc("POST /api/sort/picker/save", s.handleSortPickSave)
 	s.mux.HandleFunc("POST /api/sort/picker/load", s.handleSortPickLoad)
 	s.mux.HandleFunc("POST /api/sort/picker/clear", s.handleSortPickClear)
-	s.mux.HandleFunc("POST /api/sort/saved/delete", s.handleSortSavedDelete)
-	s.mux.HandleFunc("POST /api/sort/saved/rename", s.handleSortSavedRename)
+	s.mux.HandleFunc("POST /api/sort/saved/delete", s.savedDeleteHandler(s.requireSort))
+	s.mux.HandleFunc("POST /api/sort/saved/rename", s.savedRenameHandler(s.requireSort))
 	s.mux.HandleFunc("GET /choose", s.handleChooseIndex)
-	s.mux.HandleFunc("GET /choose.js", s.handleChooseJS)
+	s.mux.HandleFunc("GET /choose.js", webassets.JSHandler(chooseJS))
 	s.mux.HandleFunc("GET /api/root", s.handleRootState)
 	s.mux.HandleFunc("POST /api/root", s.handleRootSet)
 	s.mux.HandleFunc("POST /api/root/choose", s.handleRootChoose)

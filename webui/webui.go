@@ -73,9 +73,6 @@ var chooseHTML []byte
 //go:embed static/choose.js
 var chooseJS []byte
 
-//go:embed static/theme.js
-var themeJS []byte
-
 //go:embed static/quotas.html
 var quotasHTML []byte
 
@@ -482,9 +479,9 @@ func (s *Server) Cleanup() error {
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /", s.handleIndex)
 	s.mux.HandleFunc("GET /name", s.handleNameIndex)
-	s.mux.HandleFunc("GET /app.js", s.handleJS)
-	s.mux.HandleFunc("GET /style.css", s.handleCSS)
-	s.mux.HandleFunc("GET /theme.js", s.handleThemeJS)
+	s.mux.HandleFunc("GET /app.js", webassets.JSHandler(appJS))
+	s.mux.HandleFunc("GET /style.css", webassets.CSSHandler(styleCSS))
+	s.mux.HandleFunc("GET /theme.js", webassets.ServeThemeJS)
 	s.mux.HandleFunc("GET /shared.css", webassets.ServeSharedCSS)
 	s.mux.HandleFunc("GET /saved.js", webassets.ServeSavedJS)
 	s.mux.HandleFunc("GET /quotas-header.js", webassets.ServeQuotasHeaderJS)
@@ -656,21 +653,6 @@ func (s *Server) stepNav(current string) string {
 		}
 	}
 	return rail.HTML()
-}
-
-func (s *Server) handleJS(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Write(appJS)
-}
-
-func (s *Server) handleThemeJS(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Write(themeJS)
-}
-
-func (s *Server) handleCSS(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/css; charset=utf-8")
-	w.Write(styleCSS)
 }
 
 type folderSummary struct {

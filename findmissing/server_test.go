@@ -379,7 +379,7 @@ func TestMediaMapPrunesExpiredEntries(t *testing.T) {
 	// Insert prunes expired entries too, bounding the map by live picks.
 	s.media["stale"] = mediaRef{baseURL: "https://example.com/stale", addedAt: old}
 	s.mu.Lock()
-	s.registerMediaLocked(testSavedItems(1), "sess-1")
+	s.registerMediaLocked(testSavedItems(1))
 	s.mu.Unlock()
 	if _, ok := s.media["stale"]; ok {
 		t.Error("expired entry should be pruned on insert")

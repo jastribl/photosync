@@ -61,9 +61,6 @@ var appJS []byte
 //go:embed static/style.css
 var styleCSS []byte
 
-//go:embed static/theme.js
-var themeJS []byte
-
 // DefaultPort is the port the standalone web UI listens on. The
 // other tools use 8765–8768, so this one uses 8769 — they can all
 // run at once.
@@ -188,14 +185,14 @@ func (s *Server) standaloneRail(theme string) string {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /", s.handleIndex)
-	s.mux.HandleFunc("GET /app.js", s.handleJS)
-	s.mux.HandleFunc("GET /style.css", s.handleCSS)
+	s.mux.HandleFunc("GET /app.js", webassets.JSHandler(appJS))
+	s.mux.HandleFunc("GET /style.css", webassets.CSSHandler(styleCSS))
 	s.mux.HandleFunc("GET /shared.css", webassets.ServeSharedCSS)
 	s.mux.HandleFunc("GET /quotas-header.js", webassets.ServeQuotasHeaderJS)
 	s.mux.HandleFunc("GET /api/quotas/state", func(w http.ResponseWriter, r *http.Request) {
 		quotas.Handler(photos.DefaultUsagePath, suggest.DefaultUsagePath, s.quotasURL, s.stockView)(w, r)
 	})
-	s.mux.HandleFunc("GET /theme.js", s.handleThemeJS)
+	s.mux.HandleFunc("GET /theme.js", webassets.ServeThemeJS)
 	s.mux.HandleFunc("GET /api/preferences", s.handlePreferences)
 	s.mux.HandleFunc("POST /api/preferences", s.handlePreferences)
 	s.mux.HandleFunc("GET /api/state", s.handleState)
@@ -223,21 +220,6 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 // one value.
 func (s *Server) handlePreferences(w http.ResponseWriter, r *http.Request) {
 	preferences.Handler(s.prefsPath)(w, r)
-}
-
-func (s *Server) handleThemeJS(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Write(themeJS)
-}
-
-func (s *Server) handleJS(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Write(appJS)
-}
-
-func (s *Server) handleCSS(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/css; charset=utf-8")
-	w.Write(styleCSS)
 }
 
 // albumRow is one album in the page's all-albums list at the

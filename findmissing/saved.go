@@ -183,7 +183,7 @@ func (s *Server) handleSavedLoad(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.pictures = pickState{sessionID: sessionID, items: items, done: true, appendMode: true, sessionExpires: sessionExpires, stale: stale}
 	}
-	s.registerMediaLocked(items, sessionID)
+	s.registerMediaLocked(items)
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
