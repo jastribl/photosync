@@ -2,6 +2,7 @@ package findmissing
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -258,7 +259,6 @@ func TestReset(t *testing.T) {
 	s := testSavedServer(t)
 	s.album = pickState{sessionID: "sess-album", items: testSavedItems(2), done: true}
 	s.pictures = pickState{sessionID: "sess-pics", items: testSavedItems(1), done: true}
-	s.excludeFrom, s.excludeTo = "2026-11-27", "2026-11-28"
 	if rec := postJSON(t, s, "/api/saved", `{"name":"Keep me","side":"album"}`); rec.Code != 200 {
 		t.Fatalf("save should be 200, got %d", rec.Code)
 	}
@@ -267,11 +267,43 @@ func TestReset(t *testing.T) {
 		t.Fatalf("reset should be 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 	st := getState(t, s)
-	if st.Step != "album" || st.AlbumCount != 0 || st.PicturesCount != 0 || st.ExcludeFrom != "" || st.ExcludeTo != "" {
+	if st.Step != "album" || st.AlbumCount != 0 || st.PicturesCount != 0 {
 		t.Errorf("reset should clear the comparison, got %+v", st)
 	}
 	if len(st.Saved) != 1 || st.Saved[0].Name != "Keep me" {
 		t.Errorf("reset should keep the saved selections, got %+v", st.Saved)
+	}
+}
+
+func TestStateExclusionFromQueryParams(t *testing.T) {
+	s := testSavedServer(t)
+	s.album = pickState{sessionID: "sess-album", items: testSavedItems(1), done: true}
+	s.pictures = pickState{sessionID: "sess-pics", items: testSavedItems(2), done: true}
+	get := func(path string) (int, stateJSON) {
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		var st stateJSON
+		_ = json.Unmarshal(rec.Body.Bytes(), &st)
+		return rec.Code, st
+	}
+	// No params: nothing excluded. The exclusion is URL state sent
+	// per request; the server stores nothing between requests.
+	if code, st := get("/api/state"); code != 200 || st.ExcludedCount != 0 {
+		t.Errorf("no params: code %d excluded %d, want 200/0", code, st.ExcludedCount)
+	}
+	// Both test pictures were taken 2026-11-27.
+	if code, st := get("/api/state?from=2026-11-27&to=2026-11-27"); code != 200 || st.ExcludedCount != 2 {
+		t.Errorf("range covering the day: code %d excluded %d, want 200/2", code, st.ExcludedCount)
+	}
+	if code, st := get("/api/state?from=2026-11-28"); code != 200 || st.ExcludedCount != 0 {
+		t.Errorf("open-ended after the day: code %d excluded %d, want 200/0", code, st.ExcludedCount)
+	}
+	if code, _ := get("/api/state?from=not-a-date"); code != http.StatusBadRequest {
+		t.Errorf("bad date: code %d, want 400", code)
+	}
+	// The old exclude endpoints are gone.
+	if rec := postJSON(t, s, "/api/pictures/exclude", `{"from":"2026-11-27","to":"2026-11-27"}`); rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("old exclude endpoint: code %d, want 404/405", rec.Code)
 	}
 }
 

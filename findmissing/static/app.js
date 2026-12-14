@@ -3,6 +3,34 @@
 // computed server-side and comes back with /api/state.
 
 let state = null;
+// The date-range exclusion is URL state (?from=YYYY-MM-DD&to=...),
+// read on load and sent with every state request; the server stores
+// nothing. Changing it rewrites the URL with history.replaceState,
+// so a reload or a copied link keeps the same comparison.
+let excludeFrom = '';
+let excludeTo = '';
+{
+  const params = new URLSearchParams(window.location.search);
+  excludeFrom = params.get('from') || '';
+  excludeTo = params.get('to') || '';
+}
+
+function setExclusion(from, to) {
+  excludeFrom = from;
+  excludeTo = to;
+  const params = new URLSearchParams(window.location.search);
+  if (from) params.set('from', from); else params.delete('from');
+  if (to) params.set('to', to); else params.delete('to');
+  const query = params.toString();
+  window.history.replaceState(null, '', window.location.pathname + (query ? '?' + query : ''));
+}
+
+function clearExclusion() {
+  if (!excludeFrom && !excludeTo) return;
+  setExclusion('', '');
+  $('exclude-from').value = '';
+  $('exclude-to').value = '';
+}
 // One poll per side: the album and the pictures can be picked at the
 // same time, so each side has its own poll and countdown timers. A
 // single shared timer would stop the first pick when the second one
@@ -94,7 +122,11 @@ function stopPolling(side) {
 }
 
 async function loadState() {
-  const res = await fetch('api/state');
+  const params = new URLSearchParams();
+  if (excludeFrom) params.set('from', excludeFrom);
+  if (excludeTo) params.set('to', excludeTo);
+  const query = params.toString();
+  const res = await fetch('api/state' + (query ? '?' + query : ''));
   state = await res.json();
   render();
 }
@@ -179,8 +211,8 @@ function render() {
     if (state.excludedCount > 0) summary += ` (${state.excludedCount} excluded)`;
     summary += ` · ${state.present.length} already in it · ${state.missing.length} missing.`;
     $('summary').textContent = summary;
-    setInputValue($('exclude-from'), state.excludeFrom || '');
-    setInputValue($('exclude-to'), state.excludeTo || '');
+    setInputValue($('exclude-from'), excludeFrom);
+    setInputValue($('exclude-to'), excludeTo);
     setExcludeNote(state.excludedCount > 0
       ? `${state.excludedCount} picture${state.excludedCount === 1 ? '' : 's'} excluded from the comparison.`
       : '', false);
@@ -706,6 +738,7 @@ async function startAlbum(endpoint, buttonEl) {
 // The saved selections stay: they are how he gets back to where he
 // was. No confirmation: the saved list is the safety net.
 async function startOver() {
+  clearExclusion();
   stopPolling('album');
   stopPolling('pictures');
   selected.clear();
@@ -767,6 +800,7 @@ async function pollPictures() {
 // it is keyed by filename + taken, so ticks carry over when the same
 // photos are re-picked and drop when they are not.
 async function reselectPictures() {
+  clearExclusion();
   stopPolling('pictures');
   const tab = openPickerTab();
   $('pictures-reselect').disabled = true;
@@ -865,6 +899,7 @@ async function loadSaved(id, side) {
     return;
   }
   savedError = '';
+  if (side === 'pictures') clearExclusion();
   loadState();
 }
 
@@ -923,7 +958,7 @@ function setExcludeNote(text, isError) {
 // dates are set the exclusion goes in, with no Apply button to press.
 // Picking the from date fills the to date with it when the to date is
 // empty, so a single date works without picking it twice. Clearing
-// both clears the exclusion.
+// both clears the exclusion. The range lives in the URL params.
 function onExcludeChange() {
   const from = $('exclude-from').value;
   const toEl = $('exclude-to');
@@ -937,27 +972,15 @@ function onExcludeChange() {
       setExcludeNote('The from date is after the to date.', true);
       return;
     }
-    applyExclude();
-  } else if (state && (state.excludeFrom || state.excludeTo)) {
+    setExclusion(from, to);
+    loadState();
+  } else if (excludeFrom || excludeTo) {
     clearExclude();
   }
 }
 
-async function applyExclude() {
-  const res = await fetch('api/pictures/exclude', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: $('exclude-from').value, to: $('exclude-to').value }),
-  });
-  if (!res.ok) {
-    setExcludeNote(await res.text(), true);
-    return;
-  }
-  loadState();
-}
-
-async function clearExclude() {
-  await fetch('api/pictures/exclude-clear', { method: 'POST' });
+function clearExclude() {
+  clearExclusion();
   loadState();
 }
 

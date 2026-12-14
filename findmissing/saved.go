@@ -148,7 +148,7 @@ type loadSelectionRequest struct {
 // thumbnails may not load. A selection with no usable items at all
 // cannot be loaded: the user has to pick the photos again. Loading as
 // the album swaps only the album; loading as the pictures replaces the
-// pictures and clears the date exclusion, the way reselecting them does.
+// pictures (the page clears the URL date exclusion, as on reselect).
 func (s *Server) handleSavedLoad(w http.ResponseWriter, r *http.Request) {
 	var req loadSelectionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -230,7 +230,6 @@ func (s *Server) handleSavedLoad(w http.ResponseWriter, r *http.Request) {
 		s.album = pickState{sessionID: sessionID, items: items, done: true, sessionExpires: sessionExpires, stale: stale}
 	} else {
 		s.pictures = pickState{sessionID: sessionID, items: items, done: true, appendMode: true, sessionExpires: sessionExpires, stale: stale}
-		s.excludeFrom, s.excludeTo = "", ""
 	}
 	for _, item := range items {
 		if item.BaseURL != "" {

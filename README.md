@@ -183,7 +183,8 @@ The steps:
    which pictures are missing from the album, and open them in
    Google Photos to add them by hand before labelling. It shares
    the saved-selections list with labelling, and switching steps
-   and back loses nothing (picks and exclusions live server-side).
+   and back loses nothing (picks live server-side; the date-range
+   exclusion lives in the page URL, `?from=…&to=…`).
    The standalone `findmissing` on 8766 remains as a manual
    backup.
 4. **Label** (`/label`) — the labelling flow below, unchanged.

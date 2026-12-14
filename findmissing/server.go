@@ -142,12 +142,10 @@ type Server struct {
 	// authenticated request.
 	fetchMedia func(req *http.Request) (*http.Response, error)
 
-	mu          sync.Mutex
-	album       pickState
-	pictures    pickState
-	excludeFrom string
-	excludeTo   string
-	media       map[string]mediaRef
+	mu       sync.Mutex
+	album    pickState
+	pictures pickState
+	media    map[string]mediaRef
 	// saved is the named Picker selections (see saved.go), loaded
 	// from disk on first use. savedPath is the cache file; tests
 	// point it at a temp file. savedCorrupt means the file exists
@@ -285,8 +283,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/pictures/start", s.handlePicturesStart)
 	s.mux.HandleFunc("GET /api/pictures/status", s.handlePicturesStatus)
 	s.mux.HandleFunc("POST /api/pictures/reselect", s.handlePicturesReselect)
-	s.mux.HandleFunc("POST /api/pictures/exclude", s.handlePicturesExclude)
-	s.mux.HandleFunc("POST /api/pictures/exclude-clear", s.handlePicturesExcludeClear)
 	s.mux.HandleFunc("POST /api/saved", s.handleSavedSave)
 	s.mux.HandleFunc("POST /api/saved/load", s.handleSavedLoad)
 	s.mux.HandleFunc("POST /api/saved/delete", s.handleSavedDelete)
@@ -361,8 +357,6 @@ type stateJSON struct {
 	PicturesPickDone bool                   `json:"picturesPickDone"`
 	PicturesCount    int                    `json:"picturesCount"`
 	ExcludedCount    int                    `json:"excludedCount"`
-	ExcludeFrom      string                 `json:"excludeFrom"`
-	ExcludeTo        string                 `json:"excludeTo"`
 	Saved            []savedselections.Meta `json:"saved,omitempty"`
 	SavedCorrupt     bool                   `json:"savedCorrupt,omitempty"`
 	AlbumStale       string                 `json:"albumStale,omitempty"`
@@ -419,13 +413,29 @@ func toItemJSON(item *photos.MediaItem) itemJSON {
 	}
 }
 
-// comparedPictures is the pictures set the diff runs on: the picked
-// pictures minus the excluded date range, if one is set.
-func (s *Server) comparedPictures() []*photos.MediaItem {
-	return ApplyExclusion(s.pictures.items, s.excludeFrom, s.excludeTo)
+// exclusionRange reads the date-range exclusion from the request's
+// from/to query parameters. The exclusion is URL state owned by the
+// page (?from=YYYY-MM-DD&to=YYYY-MM-DD), sent with every state
+// request; the server stores nothing. Either end may be empty.
+func exclusionRange(r *http.Request) (from, to string, err error) {
+	from, to = r.URL.Query().Get("from"), r.URL.Query().Get("to")
+	for _, d := range []string{from, to} {
+		if d == "" {
+			continue
+		}
+		if _, err := time.Parse("2006-01-02", d); err != nil {
+			return "", "", fmt.Errorf("not a date (YYYY-MM-DD): %q", d)
+		}
+	}
+	return from, to, nil
 }
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
+	excludeFrom, excludeTo, err := exclusionRange(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensureSavedLocked()
@@ -436,14 +446,13 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		PicturesPicker:   s.pictures.pickerURI,
 		PicturesPickDone: s.pictures.done,
 		PicturesCount:    len(s.pictures.items),
-		ExcludeFrom:      s.excludeFrom,
-		ExcludeTo:        s.excludeTo,
 		Saved:            s.savedMetasLocked(),
 		SavedCorrupt:     s.savedCorrupt,
 		AlbumStale:       s.album.stale,
 		PicturesStale:    s.pictures.stale,
 	}
-	st.ExcludedCount = len(s.pictures.items) - len(s.comparedPictures())
+	compared := ApplyExclusion(s.pictures.items, excludeFrom, excludeTo)
+	st.ExcludedCount = len(s.pictures.items) - len(compared)
 	st.Step = "album"
 	if s.album.done {
 		st.Step = "pictures"
@@ -453,7 +462,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	// grows the set and the diff updates.
 	if s.album.done && len(s.pictures.items) > 0 {
 		st.Step = "done"
-		missing, present := Diff(s.album.items, s.comparedPictures())
+		missing, present := Diff(s.album.items, compared)
 		for _, item := range missing {
 			st.Missing = append(st.Missing, toItemJSON(item))
 		}
@@ -614,7 +623,8 @@ func (s *Server) handleAlbumStart(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	// Picking the album only swaps the album: the pictures stay
-	// exactly as they are, and so does the date exclusion. The diff
+	// exactly as they are, and so does the page's URL date
+	// exclusion. The diff
 	// re-runs on the same pictures once the new album is picked, so
 	// swapping albums never forces a re-pick of the pictures. The
 	// pictures only change when they are re-picked on purpose.
@@ -629,7 +639,7 @@ func (s *Server) handleAlbumStart(w http.ResponseWriter, r *http.Request) {
 // per-session cap is built: pick, pick again, and the sets merge
 // (MergeItems dedupes by filename + creation time, so a photo picked
 // in both batches is counted once). The pictures and the date
-// exclusion are untouched.
+// exclusion (URL state) is untouched.
 func (s *Server) handleAlbumAdd(w http.ResponseWriter, r *http.Request) {
 	session, err := s.newPickerSession()
 	if err != nil {
@@ -648,14 +658,13 @@ func (s *Server) handleAlbumAdd(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleReset clears the current comparison — the album, the
-// pictures, the date exclusion and the thumbnail cache — and puts the
+// pictures and the thumbnail cache — and puts the
 // page back at the start. The saved selections are untouched: they
 // are how he gets back to where he was.
 func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.album = pickState{}
 	s.pictures = pickState{}
-	s.excludeFrom, s.excludeTo = "", ""
 	s.media = map[string]mediaRef{}
 	s.mu.Unlock()
 	writeJSON(w, map[string]bool{"ok": true})
@@ -682,8 +691,9 @@ func (s *Server) handlePicturesStart(w http.ResponseWriter, r *http.Request) {
 }
 
 // handlePicturesReselect drops the picked pictures and starts a fresh
-// pictures pick: the album stays, the date exclusion is cleared (it
-// belonged to the old pictures), and the diff is hidden until the new
+// pictures pick: the album stays (the page clears the URL date
+// exclusion, which belonged to the old pictures), and the diff is
+// hidden until the new
 // pick lands — the step goes back to pictures because the pictures
 // are empty, and it goes to done again as soon as the new pick has
 // items. The in-flight fetch guard in pollStep drops a fetch for the
@@ -696,46 +706,8 @@ func (s *Server) handlePicturesReselect(w http.ResponseWriter, r *http.Request) 
 	}
 	s.mu.Lock()
 	s.pictures = pickState{sessionID: session.ID, pickerURI: session.PickerURI + "/autoclose", appendMode: true, sessionExpires: session.ExpireTime}
-	s.excludeFrom, s.excludeTo = "", ""
 	s.mu.Unlock()
 	writeJSON(w, map[string]string{"pickerUri": session.PickerURI + "/autoclose"})
-}
-
-// excludeRequest is the body of the pictures exclude call: a date
-// range (YYYY-MM-DD, inclusive) to drop from the comparison. Either
-// end may be empty for an open-ended range. The dates are the ones the
-// page shows — the taken date as Google reports it.
-type excludeRequest struct {
-	From string `json:"from"`
-	To   string `json:"to"`
-}
-
-func (s *Server) handlePicturesExclude(w http.ResponseWriter, r *http.Request) {
-	var req excludeRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "could not read the date range", http.StatusBadRequest)
-		return
-	}
-	for _, d := range []string{req.From, req.To} {
-		if d == "" {
-			continue
-		}
-		if _, err := time.Parse("2006-01-02", d); err != nil {
-			http.Error(w, fmt.Sprintf("not a date (YYYY-MM-DD): %q", d), http.StatusBadRequest)
-			return
-		}
-	}
-	s.mu.Lock()
-	s.excludeFrom, s.excludeTo = req.From, req.To
-	s.mu.Unlock()
-	writeJSON(w, map[string]bool{"ok": true})
-}
-
-func (s *Server) handlePicturesExcludeClear(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	s.excludeFrom, s.excludeTo = "", ""
-	s.mu.Unlock()
-	writeJSON(w, map[string]bool{"ok": true})
 }
 
 // pollStep checks one pick's session: if the user has picked, it

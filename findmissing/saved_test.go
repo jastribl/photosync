@@ -127,10 +127,9 @@ func TestSavedLoadAsAlbumPreservesPictures(t *testing.T) {
 	}
 }
 
-func TestSavedLoadAsPicturesClearsExclusion(t *testing.T) {
+func TestSavedLoadAsPictures(t *testing.T) {
 	s := testSavedServer(t)
 	s.pictures = pickState{sessionID: "sess-pics", items: testSavedItems(2), done: true}
-	s.excludeFrom, s.excludeTo = "2026-11-27", "2026-11-28"
 	if rec := postJSON(t, s, "/api/saved", `{"name":"My pics","side":"pictures"}`); rec.Code != 200 {
 		t.Fatalf("save should be 200, got %d", rec.Code)
 	}
@@ -142,9 +141,6 @@ func TestSavedLoadAsPicturesClearsExclusion(t *testing.T) {
 	}
 	if len(s.pictures.items) != 2 || !s.pictures.done {
 		t.Errorf("pictures should be loaded with 2 items and done, got %+v", s.pictures)
-	}
-	if s.excludeFrom != "" || s.excludeTo != "" {
-		t.Errorf("loading pictures should clear the exclusion, got %q to %q", s.excludeFrom, s.excludeTo)
 	}
 }
 
