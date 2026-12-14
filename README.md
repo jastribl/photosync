@@ -328,8 +328,8 @@ The flow, per album:
    closes the dialog right away and loads in the background (a
    spinner on that album's card), so another album can be loaded
    in parallel meanwhile; a failed load's message lands on the
-   card. Stale saves are renamed with the pencil control or
-   removed with the trash control in that dialog (delete asks for
+   card. Stale saves are removed with the trash control in that
+   dialog (delete asks for
    confirmation first) — the same controls the sort step's dialog
    and Album diff's saved list have; there is no saved section on
    the page itself. **Refresh albums** sits right-aligned on the

@@ -152,39 +152,6 @@ type deleteSelectionRequest struct {
 	ID string `json:"id"`
 }
 
-type renameSelectionRequest struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
-
-// handleSavedRename renames a saved selection. Only the name
-// changes — when it was saved, and the items in it, stay as they are.
-func (s *Server) handleSavedRename(w http.ResponseWriter, r *http.Request) {
-	var req renameSelectionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "could not read the rename request", http.StatusBadRequest)
-		return
-	}
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		http.Error(w, "name cannot be empty", http.StatusBadRequest)
-		return
-	}
-	if s.savedStore.Corrupt() {
-		http.Error(w, "the saved selections file is unreadable — remove or fix "+s.savedStore.Path()+" to rename again", http.StatusInternalServerError)
-		return
-	}
-	if err := s.savedStore.Rename(req.ID, name); err != nil {
-		if errors.Is(err, savedselections.ErrNotFound) {
-			http.Error(w, "no saved selection with that id", http.StatusNotFound)
-			return
-		}
-		http.Error(w, fmt.Sprintf("could not rename the selection: %v", err), http.StatusInternalServerError)
-		return
-	}
-	writeJSON(w, map[string]bool{"ok": true})
-}
-
 // handleSavedDelete removes a saved selection from the list, so old
 // ones can be cleaned up.
 func (s *Server) handleSavedDelete(w http.ResponseWriter, r *http.Request) {

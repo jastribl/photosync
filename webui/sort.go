@@ -588,7 +588,6 @@ func (s *Server) handleSortPickClear(w http.ResponseWriter, r *http.Request) {
 
 // handleSortSavedDelete removes one saved selection from the
 // shared list — the trash control in the sort Load saved dialog.
-// handleSortSavedRename renames one saved selection — the pencil
 // control in the sort Load saved dialog, matching labelling/diff.
 // --- Folder choice ---
 
@@ -811,7 +810,6 @@ func (s *Server) sortRoutes() {
 	s.mux.HandleFunc("POST /api/sort/picker/load", s.handleSortPickLoad)
 	s.mux.HandleFunc("POST /api/sort/picker/clear", s.handleSortPickClear)
 	s.mux.HandleFunc("POST /api/sort/saved/delete", s.savedDeleteHandler(s.requireSort))
-	s.mux.HandleFunc("POST /api/sort/saved/rename", s.savedRenameHandler(s.requireSort))
 	s.mux.HandleFunc("GET /choose", s.handleChooseIndex)
 	s.mux.HandleFunc("GET /choose.js", webassets.JSHandler(chooseJS))
 	s.mux.HandleFunc("GET /api/root", s.handleRootState)

@@ -1044,31 +1044,6 @@ func (s *Server) deleteSavedSelection(savedID string) error {
 	return nil
 }
 
-// renameSavedSelection renames one entry in the shared saved list
-// (the pencil control in every Load saved dialog/list, matching
-// the album diff tool). Only the name changes — when it was saved
-// and the items in it stay as they are. Same corrupt-file refusal
-// as deleting.
-func (s *Server) renameSavedSelection(savedID, name string) error {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return errors.New("name cannot be empty")
-	}
-	if s.label == nil {
-		return errors.New("saved selections are unavailable")
-	}
-	if err := s.label.savedStore.Rename(savedID, name); err != nil {
-		if errors.Is(err, savedselections.ErrNotFound) {
-			return errors.New("that saved selection is gone")
-		}
-		if errors.Is(err, savedselections.ErrCorrupt) {
-			return errors.New("the saved selections file is corrupt — fix or delete it before renaming, so nothing is overwritten")
-		}
-		return fmt.Errorf("could not rename the saved selection: %v", err)
-	}
-	return nil
-}
-
 // savedDeleteHandler serves the saved-selection delete for both the
 // label and sort steps; only the step gate differs.
 func (s *Server) savedDeleteHandler(require func(http.ResponseWriter) bool) http.HandlerFunc {
@@ -1084,29 +1059,6 @@ func (s *Server) savedDeleteHandler(require func(http.ResponseWriter) bool) http
 			return
 		}
 		if err := s.deleteSavedSelection(req.SavedID); err != nil {
-			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-	}
-}
-
-// savedRenameHandler serves the saved-selection rename for both the
-// label and sort steps; only the step gate differs.
-func (s *Server) savedRenameHandler(require func(http.ResponseWriter) bool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !require(w) {
-			return
-		}
-		var req struct {
-			SavedID string `json:"savedId"`
-			Name    string `json:"name"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "bad request"})
-			return
-		}
-		if err := s.renameSavedSelection(req.SavedID, req.Name); err != nil {
 			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
@@ -1199,7 +1151,6 @@ func (s *Server) labelRoutes() {
 	s.mux.HandleFunc("POST /api/label/albums/{id}/pick/save", s.handleLabelPickSave)
 	s.mux.HandleFunc("POST /api/label/albums/{id}/pick/load", s.handleLabelPickLoad)
 	s.mux.HandleFunc("POST /api/label/saved/delete", s.savedDeleteHandler(s.requireLabel))
-	s.mux.HandleFunc("POST /api/label/saved/rename", s.savedRenameHandler(s.requireLabel))
 	s.mux.HandleFunc("GET /api/label/plan/{id}", s.handleLabelPlan)
 	s.mux.HandleFunc("GET /api/label/albums/{id}/thumb/{itemId}", s.handleLabelThumb)
 	s.mux.HandleFunc("POST /api/label/run/{id}", s.handleLabelRunStart)

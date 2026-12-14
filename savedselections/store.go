@@ -22,7 +22,7 @@ var ErrNotFound = errors.New("no saved selection with that id")
 // from disk on first use, kept in memory, written back atomically on
 // every change. One Store per process is shared by every page that
 // lists selections (labelling, sort, album diff when mounted in the
-// app), so a save/rename/delete on one page is visible on the others
+// app), so a save/delete on one page is visible on the others
 // immediately. Standalone tools hold their own Store over the same
 // file — across processes the usual load-once caveat remains (a save
 // in one process may not show in another until it reloads/restarts,
@@ -144,33 +144,6 @@ func (s *Store) Delete(id string) error {
 			continue
 		}
 		next = append(next, sel)
-	}
-	if !found {
-		return ErrNotFound
-	}
-	if err := Write(s.path, next); err != nil {
-		return err
-	}
-	s.list = next
-	return nil
-}
-
-// Rename changes only the selection's name.
-func (s *Store) Rename(id, name string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ensureLoadedLocked()
-	if s.corrupt {
-		return ErrCorrupt
-	}
-	next := append([]Selection{}, s.list...)
-	found := false
-	for i := range next {
-		if next[i].ID == id {
-			next[i].Name = name
-			found = true
-			break
-		}
 	}
 	if !found {
 		return ErrNotFound

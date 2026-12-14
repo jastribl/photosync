@@ -15,8 +15,6 @@ let saveConfirmation = "";
 let saveConfirmationTimer = null;
 let savedDialogError = "";
 let pendingSavedAction = null;
-let renamingSavedId = null; // saved pick being renamed in the dialog
-let renamingSavedDraft = null; // typed rename, kept across re-renders
 let loadingSavedName = ""; // saved pick loading right now (spinner line)
 let pickNextCheckAt = 0; // when the pick poll next checks (countdown)
 let pickCountdownTimer = null;
@@ -284,7 +282,7 @@ async function cancelPlan() {
 // PhotosyncSaved component (same markup/info as labelling; the
 // diff tool's inline list reuses the same pieces). Choosing a row
 // closes the dialog and loads (and sorts) right away; the pencil
-// renames in place; the trash removes behind a confirmation.
+// the trash removes behind a confirmation.
 function renderSavedDialog(force) {
   const dlg = $("saved-dialog");
   if (!dlg || (!force && !dlg.open)) return;
@@ -300,8 +298,6 @@ function renderSavedDialog(force) {
   } else {
     html = `<ul class="saved-list">` + saved.map((sel) =>
       window.PhotosyncSaved.rowHTML(sel, {
-        renaming: sel.id === renamingSavedId,
-        renameDraft: renamingSavedDraft === null ? undefined : renamingSavedDraft,
       })).join("") + "</ul>";
   }
   $("saved-dialog-list").innerHTML =
@@ -320,8 +316,6 @@ function openSavedDialog() {
 }
 
 function closeSavedDialog() {
-  renamingSavedId = null;
-  renamingSavedDraft = null;
   const dlg = $("saved-dialog");
   if (typeof dlg.close === "function" && dlg.open) {
     dlg.close();
@@ -434,18 +428,6 @@ async function removeSaved(savedId) {
   await loadState();
 }
 
-async function renameSaved(savedId, name) {
-  const data = await postJSON("/api/sort/saved/rename", { savedId, name });
-  if (!data.ok) {
-    savedDialogError = data.error || "Could not rename the saved pick.";
-    renderSavedDialog();
-    return;
-  }
-  savedDialogError = "";
-  renamingSavedId = null;
-  renamingSavedDraft = null;
-  await loadState();
-}
 
 async function sortWithCurrentPick(mode) {
   busy = true;
@@ -683,22 +665,6 @@ document.addEventListener("click", (e) => {
   if (action === "open-saved-dialog") openSavedDialog();
   if (action === "close-saved-dialog") closeSavedDialog();
   if (action === "saved-load") loadSavedPick(btn.dataset.saved, btn.dataset.name);
-  if (action === "saved-rename") {
-    renamingSavedId = btn.dataset.saved;
-    renamingSavedDraft = btn.dataset.name || "";
-    renderSavedDialog();
-    const input = document.querySelector("#saved-dialog .rename-input");
-    if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
-  }
-  if (action === "rename-save") {
-    const input = document.querySelector("#saved-dialog .rename-input");
-    renameSaved(btn.dataset.saved, input ? input.value : "");
-  }
-  if (action === "rename-cancel") {
-    renamingSavedId = null;
-    renamingSavedDraft = null;
-    renderSavedDialog();
-  }
   if (action === "saved-remove") {
     openSavedActionDialog({
       type: "delete",
@@ -734,23 +700,12 @@ document.addEventListener("change", (e) => {
 
 document.addEventListener("input", (e) => {
   if (e.target.id === "save-name") saveNameDraft = e.target.value;
-  if (e.target.classList && e.target.classList.contains("rename-input")) renamingSavedDraft = e.target.value;
 });
 
 document.addEventListener("keydown", (e) => {
   if (e.target.id === "save-name" && e.key === "Enter") {
     e.preventDefault();
     savePick(e.target.value, "");
-  }
-  if (e.target.classList && e.target.classList.contains("rename-input")) {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      renameSaved(renamingSavedId, e.target.value);
-    } else if (e.key === "Escape") {
-      renamingSavedId = null;
-      renamingSavedDraft = null;
-      renderSavedDialog();
-    }
   }
 });
 

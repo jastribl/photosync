@@ -298,34 +298,6 @@ func TestSavedLoadEmptySelection(t *testing.T) {
 	}
 }
 
-func TestSavedRename(t *testing.T) {
-	s := testSavedServer(t)
-	s.album = pickState{Items: testSavedItems(2), Done: true}
-	if rec := postJSON(t, s, "/api/saved", `{"name":"Old name","side":"album"}`); rec.Code != 200 {
-		t.Fatalf("save should be 200, got %d", rec.Code)
-	}
-	before := getState(t, s).Saved[0]
-	if rec := postJSON(t, s, "/api/saved/rename", fmt.Sprintf(`{"id":%q,"name":"New name"}`, before.ID)); rec.Code != 200 {
-		t.Fatalf("rename should be 200, got %d: %s", rec.Code, rec.Body.String())
-	}
-	after := getState(t, s).Saved[0]
-	if after.Name != "New name" {
-		t.Errorf("rename should change the name, got %q", after.Name)
-	}
-	if !after.SavedAt.Equal(before.SavedAt) || after.Count != before.Count {
-		t.Errorf("rename should not change when it was saved or how many items it has, got %+v", after)
-	}
-	if rec := postJSON(t, s, "/api/saved/rename", fmt.Sprintf(`{"id":%q,"name":"  "}`, before.ID)); rec.Code != 400 {
-		t.Errorf("a blank name should be 400, got %d", rec.Code)
-	}
-	if rec := postJSON(t, s, "/api/saved/rename", `{"id":"nope","name":"X"}`); rec.Code != 404 {
-		t.Errorf("an unknown id should be 404, got %d", rec.Code)
-	}
-	if got := getState(t, s).Saved[0].Name; got != "New name" {
-		t.Errorf("a failed rename should not change the name, got %q", got)
-	}
-}
-
 // The saved list has no hard limit: it can hold as many named
 // selections as he wants. The page only ever shows about five rows
 // of it — the box scrolls past that — so the page stays short no

@@ -754,15 +754,6 @@ func TestSortPickSaveLoadAndClear(t *testing.T) {
 		t.Errorf("save after clear = %v, want refusal", body)
 	}
 
-	// Rename from the dialog (the pencil, matching labelling/diff).
-	if _, body := postJSON(t, s, "/api/sort/saved/rename", `{"savedId":"`+savedID+`","name":"Trip renamed"}`); !body["ok"].(bool) {
-		t.Fatalf("rename = %v, want ok", body)
-	}
-	_, body = getJSON(t, s, "/api/sort/state")
-	if saved := body["state"].(map[string]any)["saved"].([]any); len(saved) != 1 || saved[0].(map[string]any)["name"] != "Trip renamed" {
-		t.Errorf("state saved after rename = %v, want Trip renamed", saved)
-	}
-
 	// Delete removes it from the shared list; the album selection
 	// seeded earlier is still in the file.
 	_, body = postJSON(t, s, "/api/sort/saved/delete", `{"savedId":"`+savedID+`"}`)

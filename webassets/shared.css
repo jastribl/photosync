@@ -170,7 +170,7 @@ input[type="text"], select {
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 
 /* Saved-selection rows: name (truncates, full name on hover), type
-   badge, count/date/expired meta, load + rename + remove controls.
+   badge, count/date/expired meta, load + remove controls.
    The diff tool's inline list reuses the same pieces in its
    two-line layout (page CSS adjusts the row only). */
 .saved-list {
@@ -197,7 +197,6 @@ input[type="text"], select {
 .saved-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .saved-meta, .saved-sub { flex-shrink: 0; color: var(--muted); font-size: 12px; }
 .saved-kind { flex-shrink: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--badge-text); background: var(--badge-bg); border-radius: 999px; padding: 2px 7px; }
-.rename-input { flex: 1 1 auto; min-width: 0; }
 
 /* Pinned top header: the quota strip and the page title header
    in one sticky block (Dec 13, 2026, Justin: pin the quotas at

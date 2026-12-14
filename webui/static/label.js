@@ -34,8 +34,6 @@ let planUnchecked = {}; // "albumID|folderID" -> true when unchecked
 let labelRoot = null; // root the session plan state belongs to
 let savedDialogAlbumId = null; // album the Load saved dialog loads into
 let savedDialogError = "";
-let renamingSavedId = null; // saved pick being renamed in the dialog
-let renamingSavedDraft = null; // typed rename, kept across re-renders
 let pickNextCheckAt = {}; // album ID -> next poll check time (countdown)
 let pickCountdownTimer = null;
 let pendingSavedAction = null; // overwrite prompt or delete confirmation awaiting a choice
@@ -451,7 +449,7 @@ function renderAlbums() {
 // markup/info as sort; the diff tool's inline list reuses the same
 // pieces). Choosing a row closes the dialog right away and loads
 // in the background (spinner on that album's card), so another
-// album can be loaded in parallel; the pencil renames in place;
+// album can be loaded in parallel;
 // the trash removes a stale save where it is seen.
 function renderSavedDialog(force) {
   const dlg = $("saved-dialog");
@@ -470,8 +468,6 @@ function renderSavedDialog(force) {
   } else {
     html = `<ul class="saved-list">` + saved.map((sel) =>
       window.PhotosyncSaved.rowHTML(sel, {
-        renaming: sel.id === renamingSavedId,
-        renameDraft: renamingSavedDraft === null ? undefined : renamingSavedDraft,
       })).join("") + "</ul>";
   }
   $("saved-dialog-list").innerHTML = html;
@@ -492,8 +488,6 @@ function openSavedDialog(albumId, title) {
 }
 
 function closeSavedDialog() {
-  renamingSavedId = null;
-  renamingSavedDraft = null;
   const dlg = $("saved-dialog");
   if (typeof dlg.close === "function" && dlg.open) {
     dlg.close();
@@ -608,18 +602,6 @@ async function removeSaved(savedId) {
   await loadState();
 }
 
-async function renameSaved(savedId, name) {
-  const data = await postJSON("/api/label/saved/rename", { savedId, name });
-  if (!data.ok) {
-    savedDialogError = data.error || "Could not rename the saved pick.";
-    renderSavedDialog();
-    return;
-  }
-  savedDialogError = "";
-  renamingSavedId = null;
-  renamingSavedDraft = null;
-  await loadState();
-}
 
 // The plan is where folders are enabled or skipped (there is no
 // separate matrix): every folder is a row with a checkbox. A
@@ -989,25 +971,6 @@ document.addEventListener("click", async (e) => {
     loadSavedIntoAlbum(target.dataset.saved, target.dataset.name || "");
     return;
   }
-  if (action === "saved-rename") {
-    renamingSavedId = target.dataset.saved;
-    renamingSavedDraft = target.dataset.name || "";
-    renderSavedDialog();
-    const input = document.querySelector("#saved-dialog .rename-input");
-    if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
-    return;
-  }
-  if (action === "rename-save") {
-    const input = document.querySelector("#saved-dialog .rename-input");
-    await renameSaved(target.dataset.saved, input ? input.value : "");
-    return;
-  }
-  if (action === "rename-cancel") {
-    renamingSavedId = null;
-    renamingSavedDraft = null;
-    renderSavedDialog();
-    return;
-  }
   if (action === "saved-remove") {
     openSavedActionDialog({
       type: "delete",
@@ -1177,10 +1140,6 @@ function commitLabelText(albumId, folderId, text) {
 }
 
 document.addEventListener("input", (e) => {
-  if (e.target.classList && e.target.classList.contains("rename-input")) {
-    renamingSavedDraft = e.target.value;
-    return;
-  }
   const saveInput = e.target.closest(".save-name");
   if (saveInput) {
     const albumEl = saveInput.closest("[data-album]");
@@ -1193,22 +1152,10 @@ document.addEventListener("input", (e) => {
   }
 });
 
-// Enter commits a label-text edit (blur fires change); in the
-// saved dialog's rename field, Enter saves and Esc cancels (the
-// diff tool's rename keys).
+// Enter commits a label-text edit (blur fires change).
 document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.target.closest && e.target.closest(".plan-text-input")) {
     e.target.blur();
-  }
-  if (e.target.classList && e.target.classList.contains("rename-input")) {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      renameSaved(renamingSavedId, e.target.value);
-    } else if (e.key === "Escape") {
-      renamingSavedId = null;
-      renamingSavedDraft = null;
-      renderSavedDialog();
-    }
   }
 });
 
@@ -1220,8 +1167,6 @@ $("saved-dialog").addEventListener("click", (e) => {
 });
 $("saved-dialog").addEventListener("close", () => {
   savedDialogAlbumId = null;
-  renamingSavedId = null;
-  renamingSavedDraft = null;
 });
 $("saved-action-dialog").addEventListener("click", (e) => {
   if (e.target === e.currentTarget) closeSavedActionDialog();
@@ -1233,16 +1178,6 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.target.closest && e.target.closest(".plan-text-input")) {
     e.target.blur();
   }
-  if (e.target.classList && e.target.classList.contains("rename-input")) {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      renameSaved(renamingSavedId, e.target.value);
-    } else if (e.key === "Escape") {
-      renamingSavedId = null;
-      renamingSavedDraft = null;
-      renderSavedDialog();
-    }
-  }
 });
 
 // Backdrop click closes the dialog (a click on the dialog element
@@ -1253,8 +1188,6 @@ $("saved-dialog").addEventListener("click", (e) => {
 });
 $("saved-dialog").addEventListener("close", () => {
   savedDialogAlbumId = null;
-  renamingSavedId = null;
-  renamingSavedDraft = null;
 });
 $("saved-action-dialog").addEventListener("click", (e) => {
   if (e.target === e.currentTarget) closeSavedActionDialog();

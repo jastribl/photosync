@@ -19,22 +19,19 @@ func TestStoreSharedVisibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The same store instance is what every page reads: metas, get,
-	// rename, and delete all see each other's changes immediately.
+	// and delete all see each other's changes immediately.
 	metas, corrupt := store.Metas()
 	if corrupt || len(metas) != 1 || metas[0].Name != "Batch" {
 		t.Fatalf("metas = %v corrupt=%v", metas, corrupt)
 	}
-	if err := store.Rename("1", "Renamed"); err != nil {
-		t.Fatal(err)
-	}
-	if sel, found := store.Get("1"); !found || sel.Name != "Renamed" {
-		t.Errorf("get after rename = %v %v", sel, found)
+	if sel, found := store.Get("1"); !found || sel.Name != "Batch" {
+		t.Errorf("get = %v %v", sel, found)
 	}
 	// Duplicate save asks, overwrite keeps the ID.
-	if _, dup, err := store.Save(testSelection("2", "Renamed"), ""); err != nil || dup == nil {
+	if _, dup, err := store.Save(testSelection("2", "Batch"), ""); err != nil || dup == nil {
 		t.Fatalf("duplicate save: dup=%v err=%v", dup, err)
 	}
-	saved, _, err := store.Save(testSelection("2", "Renamed"), DecisionOverwrite)
+	saved, _, err := store.Save(testSelection("2", "Batch"), DecisionOverwrite)
 	if err != nil || saved.ID != "1" {
 		t.Errorf("overwrite = %v %v, want ID kept", saved, err)
 	}
@@ -69,9 +66,6 @@ func TestStoreCorruptRefusesWrites(t *testing.T) {
 	}
 	if err := store.Delete("1"); !errors.Is(err, ErrCorrupt) {
 		t.Errorf("delete err = %v, want ErrCorrupt", err)
-	}
-	if err := store.Rename("1", "X"); !errors.Is(err, ErrCorrupt) {
-		t.Errorf("rename err = %v, want ErrCorrupt", err)
 	}
 	b, _ := os.ReadFile(path)
 	if string(b) != "{not json" {

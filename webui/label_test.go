@@ -757,17 +757,6 @@ func TestLabelPickSaveDefaultNameAndDelete(t *testing.T) {
 	if state := getLabelState(t, s); len(state["saved"].([]any)) != 1 {
 		t.Fatalf("saved in state = %v, want 1", state["saved"])
 	}
-	// Rename from the dialog (the pencil, matching sort/diff):
-	// blank refused, a real name lands in state and the shared file.
-	if _, body := postJSON(t, s, "/api/label/saved/rename", `{"savedId":"`+savedID+`","name":"  "}`); body["ok"].(bool) {
-		t.Error("renaming to a blank name should be refused")
-	}
-	if _, body := postJSON(t, s, "/api/label/saved/rename", `{"savedId":"`+savedID+`","name":"Renamed trip"}`); !body["ok"].(bool) {
-		t.Fatalf("rename saved: %v", body)
-	}
-	if state := getLabelState(t, s); state["saved"].([]any)[0].(map[string]any)["name"] != "Renamed trip" {
-		t.Errorf("saved after rename = %v, want Renamed trip", state["saved"])
-	}
 
 	status, body = postJSON(t, s, "/api/label/saved/delete", `{"savedId":"`+savedID+`"}`)
 	if status != http.StatusOK || !body["ok"].(bool) {
@@ -780,7 +769,7 @@ func TestLabelPickSaveDefaultNameAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "Renamed trip") {
+	if strings.Contains(string(data), "Trip A - 2026/12/11") {
 		t.Errorf("the shared saved file should no longer hold the deleted pick, got %s", data)
 	}
 	// Deleting again (or an unknown ID) is refused, and loading the
