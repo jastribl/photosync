@@ -572,9 +572,8 @@ function renderList(el, items, emptyText, selectable) {
 
 // Lightbox, adapted from suggestnames: click a row to expand it,
 // arrows or ‹ › to move through that list, Esc/backdrop/× to close.
-// Photos show the wider proxy image; videos play through the video
-// proxy, which the <video> element could not fetch itself (it cannot
-// send the Authorization header the base URL needs).
+// Photos show the wider proxy image; videos show a larger frame —
+// playback is via the Google Photos link under the caption.
 let lightboxState = null; // { items, index }
 
 function openLightbox(items, index) {
@@ -630,35 +629,7 @@ function showLightboxItem() {
   const item = lightboxState.items[lightboxState.index];
   const media = $('lightbox-media');
   media.innerHTML = '';
-  if (item.isVideo && item.video) {
-    // A video can take a few seconds to start — Google transcodes it
-    // on demand — so the wait is shown instead of a black 0:00
-    // player, and a failed load says so with a retry. The retry
-    // cache-busts the URL so the browser makes a fresh request.
-    const status = document.createElement('div');
-    status.className = 'lightbox-status';
-    status.textContent = 'Loading video…';
-    media.appendChild(status);
-    const video = document.createElement('video');
-    video.src = item.video;
-    video.controls = true;
-    video.autoplay = true;
-    video.playsInline = true;
-    video.addEventListener('loadedmetadata', () => status.remove());
-    video.addEventListener('error', () => {
-      status.textContent = 'Couldn’t load this video. ';
-      const retry = document.createElement('button');
-      retry.type = 'button';
-      retry.textContent = 'Try again';
-      retry.addEventListener('click', () => {
-        status.textContent = 'Loading video…';
-        video.src = item.video + '&t=' + Date.now();
-        video.load();
-      });
-      status.appendChild(retry);
-    });
-    media.appendChild(video);
-  } else if (item.full) {
+  if (item.full) {
     const img = document.createElement('img');
     img.src = item.full;
     img.alt = item.filename;

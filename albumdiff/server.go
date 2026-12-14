@@ -25,9 +25,9 @@
 // images. The server fetches the sized JPEG (=w400 by default, which
 // also converts HEIC) with the user's token and streams it to the
 // page; the lightbox asks for a wider one (=w1600) through the same
-// endpoint. Videos go through /api/video the same way, fetching the
-// video bytes (=dv) with the token and forwarding the browser's Range
-// header so seeking works. The sessions are deliberately not deleted
+// endpoint. Videos show a thumbnail frame (with a ▶ badge); playback
+// is via the row's Google Photos link (the in-app video viewer was
+// cut Dec 13, 2026). The sessions are deliberately not deleted
 // after the fetch — deleting a session revokes access to its picked
 // items' base URLs, which the thumbnails need while the page is open.
 //
@@ -111,7 +111,7 @@ type mediaRef struct {
 // only fails to load, so pruning it loses nothing.
 const mediaRefTTL = time.Hour
 
-// registerMediaLocked records picked items for the thumbnail/video
+// registerMediaLocked records picked items for the thumbnail
 // proxy, pruning expired entries first. Call with s.mu held.
 func (s *Server) registerMediaLocked(items []*photos.MediaItem) {
 	s.pruneMediaLocked(time.Now())
@@ -319,7 +319,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/preferences", s.handlePreferences)
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("GET /api/thumb", s.handleThumb)
-	s.mux.HandleFunc("GET /api/video", s.handleVideo)
 	s.mux.HandleFunc("POST /api/album/start", s.handleAlbumStart)
 	s.mux.HandleFunc("POST /api/album/add", s.handleAlbumAdd)
 	s.mux.HandleFunc("GET /api/album/status", s.handleAlbumStatus)
@@ -362,15 +361,14 @@ func (s *Server) handlePreferences(w http.ResponseWriter, r *http.Request) {
 }
 
 // itemJSON is one photo in the diff, as the page shows it. Thumb is
-// the list thumbnail, Full the wider lightbox image, Video the
-// playable video — only the ones that apply to the item are set.
+// the list thumbnail and Full the wider lightbox image (a frame for
+// videos); IsVideo drives the ▶ badge.
 type itemJSON struct {
 	ID       string `json:"id"`
 	Filename string `json:"filename"`
 	Taken    string `json:"taken"`
 	Thumb    string `json:"thumb"`
 	Full     string `json:"full"`
-	Video    string `json:"video"`
 	IsVideo  bool   `json:"isVideo"`
 }
 
@@ -409,22 +407,17 @@ func thumbURL(item *photos.MediaItem) string {
 	return "api/thumb?item=" + url.QueryEscape(item.ID)
 }
 
-// fullURL is the lightbox image for a picked photo: the same proxy at
-// 1600px wide, which also converts HEIC to JPEG.
+// fullURL is the lightbox image for a picked item: the same proxy at
+// 1600px wide, which also converts HEIC to JPEG. A video gets a
+// larger frame; playback is via the Google Photos link.
 func fullURL(item *photos.MediaItem) string {
-	if item.BaseURL == "" || strings.HasPrefix(item.MimeType, "video/") {
+	if item.BaseURL == "" {
 		return ""
+	}
+	if strings.HasPrefix(item.MimeType, "video/") {
+		return "api/thumb?item=" + url.QueryEscape(item.ID) + "&w=1600&h=1200&no=1"
 	}
 	return "api/thumb?item=" + url.QueryEscape(item.ID) + "&w=1600"
-}
-
-// videoURL is the playable video for a picked video: the video proxy,
-// which fetches the video bytes with the user's token.
-func videoURL(item *photos.MediaItem) string {
-	if item.BaseURL == "" || !strings.HasPrefix(item.MimeType, "video/") {
-		return ""
-	}
-	return "api/video?item=" + url.QueryEscape(item.ID)
 }
 
 func toItemJSON(item *photos.MediaItem) itemJSON {
@@ -437,7 +430,6 @@ func toItemJSON(item *photos.MediaItem) itemJSON {
 		Taken:    item.MediaMetadata.CreationTime,
 		Thumb:    thumbURL(item),
 		Full:     fullURL(item),
-		Video:    videoURL(item),
 		IsVideo:  strings.HasPrefix(item.MimeType, "video/"),
 	}
 }
@@ -566,81 +558,6 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	if _, err := io.Copy(w, resp.Body); err != nil {
 		log.Printf("could not stream thumbnail %s: %v", id, err)
-	}
-}
-
-// fetchWithRetry fetches req, retrying once after 2s on a transport
-// error or a 5xx — Google's video transcode can fail the first time a
-// video is requested. A 4xx is permanent (an expired base URL, a
-// video that has not finished processing) and is not retried.
-func (s *Server) fetchWithRetry(req *http.Request) (*http.Response, error) {
-	var resp *http.Response
-	var err error
-	for attempt := 0; attempt < 2; attempt++ {
-		if attempt > 0 {
-			time.Sleep(2 * time.Second)
-		}
-		resp, err = s.fetchMedia(req)
-		if err != nil {
-			continue
-		}
-		if resp.StatusCode < 500 {
-			return resp, nil
-		}
-		resp.Body.Close()
-	}
-	return resp, err
-}
-
-// handleVideo serves one picked video through the server: it fetches
-// the video bytes (=dv) with the user's token and streams them to the
-// page's <video> element, which cannot send the Authorization header
-// itself. The browser's Range header is forwarded and the upstream
-// status and range headers are passed back, so seeking works.
-func (s *Server) handleVideo(w http.ResponseWriter, r *http.Request) {
-	id := r.URL.Query().Get("item")
-	if id == "" {
-		http.Error(w, "missing item", http.StatusBadRequest)
-		return
-	}
-	s.mu.Lock()
-	ref, ok := s.mediaRefLocked(id)
-	s.mu.Unlock()
-	if !ok {
-		http.Error(w, "unknown video", http.StatusNotFound)
-		return
-	}
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, ref.baseURL+"=dv", nil)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("could not build the video request: %v", err), http.StatusInternalServerError)
-		return
-	}
-	if rng := r.Header.Get("Range"); rng != "" {
-		req.Header.Set("Range", rng)
-	}
-	start := time.Now()
-	resp, err := s.fetchWithRetry(req)
-	if err != nil {
-		log.Printf("albumdiff: video %s: fetch failed: %v", id, err)
-		http.Error(w, fmt.Sprintf("could not fetch the video: %v", err), http.StatusBadGateway)
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
-		log.Printf("albumdiff: video %s: upstream %d after %s", id, resp.StatusCode, time.Since(start).Round(time.Millisecond))
-		http.Error(w, "could not fetch the video", http.StatusBadGateway)
-		return
-	}
-	log.Printf("albumdiff: video %s: upstream %d %s (%s) in %s", id, resp.StatusCode, resp.Header.Get("Content-Type"), resp.Header.Get("Content-Length"), time.Since(start).Round(time.Millisecond))
-	for _, h := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"} {
-		if v := resp.Header.Get(h); v != "" {
-			w.Header().Set(h, v)
-		}
-	}
-	w.Header().Set("Cache-Control", "private, max-age=3600")
-	w.WriteHeader(resp.StatusCode)
-	if _, err := io.Copy(w, resp.Body); err != nil {
-		log.Printf("could not stream video %s: %v", id, err)
 	}
 }
 

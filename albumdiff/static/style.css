@@ -137,31 +137,7 @@ button.icon-only svg { display: block; }
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
   background: #111;
 }
-.lightbox-content video {
-  max-width: 92vw;
-  max-height: 84vh;
-  border-radius: 8px;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
-  background: #111;
-}
 .lightbox-caption { color: #e5e7eb; font-size: 13px; margin: 10px 0 0; text-align: center; }
-.lightbox-status {
-  color: #e5e7eb;
-  font-size: 14px;
-  text-align: center;
-  margin-bottom: 10px;
-}
-.lightbox-status button {
-  background: transparent;
-  color: #fff;
-  border: 1px solid rgba(255, 255, 255, 0.5);
-  border-radius: 8px;
-  padding: 6px 10px;
-  margin-left: 8px;
-  cursor: pointer;
-  font-size: 14px;
-}
-.lightbox-status button:hover { border-color: #fff; }
 .lightbox-close {
   position: absolute;
   top: -44px;
