@@ -119,7 +119,7 @@ async function loadState() {
     // Gating is dynamic: loose pictures or a bare folder
     // reappearing sends labelling back to the earliest
     // incomplete step.
-    if (state.gate && state.gate.endToEnd && !state.gate.labelEnabled) {
+    if (state.gate && !state.gate.labelEnabled) {
       window.location.href = state.gate.earliest || "/name";
       return;
     }

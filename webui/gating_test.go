@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/jastribl/photosync/suggest"
 )
 
 func gateRoot(t *testing.T, dirs []string, files []string) string {
@@ -140,20 +138,5 @@ func TestStepGatingMatrixAndRedirects(t *testing.T) {
 	status, location, _ = getPage(t, s, "/label")
 	if status != http.StatusSeeOther || location != "/name" {
 		t.Errorf("re-gated bare GET /label = %d %q, want 303 /name", status, location)
-	}
-}
-
-func TestBackupToolsNotGated(t *testing.T) {
-	root := gateRoot(t, []string{"2026-11-20"}, []string{"loose.jpg"})
-	backup := newTestServer(t, root, suggest.NewStubClient())
-	status, _, body := getPage(t, backup, "/")
-	if status != http.StatusOK {
-		t.Fatalf("backup naming = %d, want 200 (not gated)", status)
-	}
-	if strings.Contains(body, "step disabled") {
-		t.Errorf("backup rail should not disable steps")
-	}
-	if gate := backup.stepGate(); !gate.NameEnabled || !gate.LabelEnabled {
-		t.Errorf("backup gate = %+v, want both enabled", gate)
 	}
 }

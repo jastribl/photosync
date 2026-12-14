@@ -28,15 +28,6 @@ const (
 	PlacesConsoleURL  = "https://console.cloud.google.com/apis/api/places.googleapis.com/quotas"
 )
 
-// AppURL is the quota management page in the photosync app, for
-// standalone/backup tools whose own server does not host it (the
-// app's default port, like their rail links back to the steps).
-const AppURL = "http://127.0.0.1:8768/quotas"
-
-// ManageAlbumsAppURL is Manage Albums in the photosync app, for
-// the low-stock badge on standalone/backup tools.
-const ManageAlbumsAppURL = "http://127.0.0.1:8768/createalbum/"
-
 type HistoryEntry struct {
 	Period  string `json:"period"`  // "2026-12-12" or "2026-12"
 	Display string `json:"display"` // "Dec 12, 2026" or "Dec 2026"
@@ -151,8 +142,7 @@ type Stock struct {
 // Handler serves the shared quota state JSON the header polls:
 // {"ok":true,"quotas":[...],"quotasUrl":...,"stock":{...},
 // "authExpired":bool}. quotasURL is where the header's link opens
-// the management page — "/quotas" in the app, AppURL from
-// standalone/backup tools. stock supplies the low-stock badge
+// the management page ("/quotas"). stock supplies the low-stock badge
 // state; nil means the count is unknown here and no badge ever
 // shows. The provider is expected to warm the album cache load in
 // the background when it is not loaded yet, so a cold start's

@@ -102,7 +102,7 @@ func NewServer(client Client, store *albumcache.Store) *Server {
 	if store == nil {
 		store = albumcache.NewStore(client, albumcache.DefaultPath)
 	}
-	s := &Server{client: client, store: store, mux: http.NewServeMux(), prefsPath: preferences.DefaultPath, quotasURL: quotas.AppURL}
+	s := &Server{client: client, store: store, mux: http.NewServeMux(), prefsPath: preferences.DefaultPath, quotasURL: "/quotas"}
 	s.routes()
 	return s
 }
@@ -125,22 +125,12 @@ func (s *Server) SetPreferencesPath(path string) {
 	s.prefsPath = path
 }
 
-// SetQuotasURL points the quota header's link at the management
-// page. The photosync app passes "/quotas" when mounting the
-// tool; standalone it defaults to the app's page.
-func (s *Server) SetQuotasURL(url string) {
-	s.quotasURL = url
-}
-
 // stockView is the pre-created stock in the shared header-state
 // shape (quotas.Stock), for the rail badge poll. It warms the
 // album cache load in the background when unloaded, so a cold
 // start's badge appears on a later poll; unknown never warns.
 func (s *Server) stockView() quotas.Stock {
-	manageURL := quotas.ManageAlbumsAppURL
-	if s.quotasURL == "/quotas" {
-		manageURL = "/createalbum/"
-	}
+	manageURL := "/createalbum/"
 	st := quotas.Stock{Total: StockSize, ManageAlbumsURL: manageURL}
 	if s.store == nil {
 		return st
@@ -155,22 +145,22 @@ func (s *Server) stockView() quotas.Stock {
 	return st
 }
 
-// standaloneRail is the sidebar when the tool runs on its own
+// defaultRail is the sidebar when the tool runs on its own
 // port: the same shared rail as every other page (webassets.Rail)
 // with the steps linking to the photosync app, this tool marked
 // current, and the low-stock badge from this server's own album
 // cache. Rendering it warms the cache load (stockView).
-func (s *Server) standaloneRail(theme string) string {
+func (s *Server) defaultRail(theme string) string {
 	stock := s.stockView()
 	return webassets.Rail{
 		Current: "createalbum",
 		Steps: []webassets.RailStep{
-			{ID: "sort", Label: "1 · Sort", Href: "http://127.0.0.1:8768/sort"},
-			{ID: "name", Label: "2 · Name folders", Href: "http://127.0.0.1:8768/name"},
-			{ID: "diff", Label: "3 · Album diff", Href: "http://127.0.0.1:8768/findmissing/"},
-			{ID: "label", Label: "4 · Label albums", Href: "http://127.0.0.1:8768/label"},
+			{ID: "sort", Label: "1 · Sort", Href: "/sort"},
+			{ID: "name", Label: "2 · Name folders", Href: "/name"},
+			{ID: "diff", Label: "3 · Album diff", Href: "/findmissing/"},
+			{ID: "label", Label: "4 · Label albums", Href: "/label"},
 		},
-		ManageAlbumsHref: quotas.ManageAlbumsAppURL,
+		ManageAlbumsHref: "/createalbum/",
 		StockLow:         stock.Low,
 		StockReady:       stock.Ready,
 		StockTotal:       stock.Total,
@@ -231,7 +221,7 @@ func (s *Server) routes() {
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	rail := s.standaloneRail(preferences.Theme(s.prefsPath))
+	rail := s.defaultRail(preferences.Theme(s.prefsPath))
 	if s.railRenderer != nil {
 		rail = s.railRenderer()
 	}

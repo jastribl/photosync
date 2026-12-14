@@ -2,7 +2,6 @@ package webui
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -218,29 +217,6 @@ func TestQuotasSeedMissingCacheFiles(t *testing.T) {
 	}
 	if got := suggest.LoadUsage(s.usagePath).MonthCount(time.Now()); got != 42 {
 		t.Errorf("seeded places tally = %d, want 42", got)
-	}
-}
-
-func TestQuotasMountedOnly(t *testing.T) {
-	// Backup tools (not end-to-end) do not serve the page.
-	s := newTestServer(t, t.TempDir(), suggest.NewStubClient())
-	for _, path := range []string{"/quotas", "/quotas.js", "/quotas.css"} {
-		if status, _, _ := getPage(t, s, path); status != http.StatusNotFound {
-			t.Errorf("backup tool GET %s = %d, want 404", path, status)
-		}
-	}
-	// The header state endpoint does answer (backup pages carry
-	// the shared header; its link opens the app page).
-	stateStatus, stateBody := getJSON(t, s, "/api/quotas/state")
-	if stateStatus != http.StatusOK || stateBody["quotasUrl"] != quotas.AppURL {
-		t.Errorf("backup tool quota state = %d quotasUrl %v, want 200 %s", stateStatus, stateBody["quotasUrl"], quotas.AppURL)
-	}
-	req := httptest.NewRequest(http.MethodPost, "/api/quotas/seed",
-		strings.NewReader(fmt.Sprintf(`{"quota":"places","count":%d}`, 1)))
-	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotFound {
-		t.Errorf("backup tool POST /api/quotas/seed = %d, want 404", rec.Code)
 	}
 }
 

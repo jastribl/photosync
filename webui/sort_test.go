@@ -38,19 +38,16 @@ func newPhotosyncTestServer(t *testing.T, root string) (*Server, *stubPhotosClie
 		albumcache.NewStore(stub, filepath.Join(dir, "albums.json")),
 		filepath.Join(dir, "photos-usage.json"),
 	)
-	s.endToEnd = true
 	s.prefsPath = filepath.Join(dir, "preferences.json")
 	diff := findmissing.NewServer(nil)
 	diff.SetPreferencesPath(s.prefsPath)
 	diff.SetRailRenderer(func() string { return s.stepNav("diff") })
-	diff.SetQuotasURL("/quotas")
 	diff.SetStockProvider(s.stockView)
 	diff.SetSavedStore(s.label.savedStore)
 	s.mountTool("/findmissing", diff.Handler())
 	create := createalbumui.NewServer(stub, s.label.store)
 	create.SetPreferencesPath(s.prefsPath)
 	create.SetRailRenderer(func() string { return s.stepNav("createalbum") })
-	create.SetQuotasURL("/quotas")
 	s.mountTool("/createalbum", create.Handler())
 	s.sort = newSortState()
 	return s, stub
@@ -417,35 +414,6 @@ func TestStepNavOnPages(t *testing.T) {
 		t.Error("rail should not carry API quotas (header link instead)")
 	}
 
-	// The backup tools carry the same rail (Dec 13, 2026,
-	// Justin: the sidebar is the same on all pages): four
-	// numbered steps (the ones this server does not serve link
-	// into the app), Manage Albums, theme toggle — only the
-	// current item differs. Ungated, fixed root shown.
-	backup := newTestServer(t, root, suggest.NewStubClient())
-	status, _, body := getPage(t, backup, "/")
-	if status != http.StatusOK {
-		t.Fatalf("backup naming page = %d, want 200", status)
-	}
-	for _, want := range []string{
-		`<a class="step" data-step="sort" href="http://127.0.0.1:8768/sort">1 · Sort</a>`,
-		`aria-current="step">2 · Name folders`,
-		`<a class="step" data-step="diff" href="http://127.0.0.1:8768/findmissing/">3 · Album diff</a>`,
-		"4 · Label albums",
-		`<a class="rail-diff" href="http://127.0.0.1:8768/createalbum/">Manage Albums</a>`,
-		"rail-folder", "theme-toggle",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("backup rail missing %q", want)
-		}
-	}
-	if strings.Contains(body, "rail-quotas") || strings.Contains(body, "step disabled") {
-		t.Error("backup rail should have no quotas item and no disabled steps")
-	}
-	status, _, _ = getPage(t, backup, "/sort")
-	if status != http.StatusServiceUnavailable {
-		t.Errorf("backup /sort = %d, want 503", status)
-	}
 }
 
 // The album diff tool is step 3 in the app, hosted under

@@ -174,7 +174,7 @@
       if (window.photosyncUpdateStepGate) window.photosyncUpdateStepGate(gate);
       // Gating is dynamic: loose pictures reappearing in the root
       // sends naming back to the sort step.
-      if (gate.endToEnd && !gate.nameEnabled) {
+      if (!gate.nameEnabled) {
         window.location.href = gate.earliest || "/sort";
         return state;
       }
@@ -183,21 +183,15 @@
       var done = doneCount(folders);
       document.getElementById("progress").textContent =
         done + " of " + state.folders.length + " folders done";
-      // Continue goes to the next step: album diff (step 3) in
-      // the app — never gated, so always enabled — or labelling
-      // in the backup tools, which have no diff step.
+      // Continue goes to the next step: album diff (step 3) —
+      // never gated, so always enabled.
       var cont = document.getElementById("done-continue");
       if (cont) {
         cont.classList.remove("disabled");
         cont.removeAttribute("aria-disabled");
         cont.removeAttribute("title");
-        if (gate.endToEnd) {
-          cont.setAttribute("href", "/findmissing/");
-          cont.textContent = "Continue to album diff \u2192";
-        } else {
-          cont.setAttribute("href", "/label");
-          cont.textContent = "Continue to labelling \u2192";
-        }
+        cont.setAttribute("href", "/findmissing/");
+        cont.textContent = "Continue to album diff \u2192";
       }
       if (state.folders.length > 0 && done === state.folders.length) {
         var renamed = state.folders.filter(function (f) { return f.status === "renamed"; }).length;

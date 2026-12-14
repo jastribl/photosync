@@ -468,7 +468,7 @@ func TestPageAndStandaloneRail(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		`src="app.js"`, `href="shared.css"`, `href="style.css"`, `src="theme.js"`,
-		"http://127.0.0.1:8768/label",
+		"/label",
 		`<span class="rail-diff current" aria-current="page">Manage Albums</span>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -500,7 +500,7 @@ func TestQuotaHeaderStandalone(t *testing.T) {
 		t.Errorf("GET /quotas-header.js = %d, want the shared component", code)
 	}
 	code, body := get("/api/quotas/state")
-	if code != http.StatusOK || !strings.Contains(body, `"quotasUrl":"http://127.0.0.1:8768/quotas"`) {
+	if code != http.StatusOK || !strings.Contains(body, `"quotasUrl":"/quotas"`) {
 		t.Errorf("GET /api/quotas/state = %d %s, want app quotasUrl", code, body)
 	}
 }

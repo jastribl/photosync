@@ -930,11 +930,9 @@ func (s *Server) handleLabelIndex(w http.ResponseWriter, r *http.Request) {
 	if !s.requireLabel(w) {
 		return
 	}
-	if s.endToEnd {
-		if gate := s.stepGate(); !gate.LabelEnabled {
-			http.Redirect(w, r, gate.Earliest, http.StatusSeeOther)
-			return
-		}
+	if gate := s.stepGate(); !gate.LabelEnabled {
+		http.Redirect(w, r, gate.Earliest, http.StatusSeeOther)
+		return
 	}
 	s.servePage(w, labelHTML, "label")
 }

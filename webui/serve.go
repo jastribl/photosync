@@ -40,14 +40,12 @@ func ServePhotosync(cfg suggest.Config, photosClient *photos.Client, port int) e
 		return err
 	}
 	s.photos = photosClient
-	s.endToEnd = true
 	diff := findmissing.NewServer(photosClient)
 	diff.SetPreferencesPath(s.prefsPath)
 	// The diff page carries the same left rail as the app pages
 	// (folder block, steps linking back, theme toggle), rendered
 	// per request so the folder shown is the current one.
 	diff.SetRailRenderer(func() string { return s.stepNav("diff") })
-	diff.SetQuotasURL("/quotas")
 	diff.SetStockProvider(s.stockView)
 	s.label = newLabelState(savedselections.NewStore(savedselections.DefaultPath), albumcache.NewStore(photosClient, albumcache.DefaultPath), photos.DefaultUsagePath)
 	// One saved-selections store for label, sort, and the mounted
@@ -57,7 +55,6 @@ func ServePhotosync(cfg suggest.Config, photosClient *photos.Client, port int) e
 	create := createalbumui.NewServer(photosClient, s.label.store)
 	create.SetPreferencesPath(s.prefsPath)
 	create.SetRailRenderer(func() string { return s.stepNav("createalbum") })
-	create.SetQuotasURL("/quotas")
 	s.mountTool("/createalbum", create.Handler())
 	s.sort = newSortState()
 	if root := s.currentRoot(); root != "" {

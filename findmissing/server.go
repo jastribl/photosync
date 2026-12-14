@@ -215,7 +215,7 @@ type Server struct {
 // NewServer builds the web UI around an already-authenticated Photos
 // client.
 func NewServer(client *photos.Client) *Server {
-	s := &Server{client: client, mux: http.NewServeMux(), media: map[string]mediaRef{}, savedStore: savedselections.NewStore(savedselections.DefaultPath), prefsPath: preferences.DefaultPath, quotasURL: quotas.AppURL}
+	s := &Server{client: client, mux: http.NewServeMux(), media: map[string]mediaRef{}, savedStore: savedselections.NewStore(savedselections.DefaultPath), prefsPath: preferences.DefaultPath, quotasURL: "/quotas"}
 	s.fetchMedia = func(req *http.Request) (*http.Response, error) {
 		return client.DoWithAuth(req)
 	}
@@ -253,13 +253,6 @@ func (s *Server) SetPreferencesPath(path string) {
 	s.prefsPath = path
 }
 
-// SetQuotasURL points the quota header's link at the management
-// page. The photosync app passes "/quotas" when mounting the
-// tool; standalone it defaults to the app's page.
-func (s *Server) SetQuotasURL(url string) {
-	s.quotasURL = url
-}
-
 // SetStockProvider supplies the low-stock badge state for the
 // header poll. The photosync app passes its own provider when
 // mounting the tool, so the mounted diff page's badge matches
@@ -276,22 +269,22 @@ func (s *Server) SetSavedStore(store *savedselections.Store) {
 	s.savedStore = store
 }
 
-// standaloneRail is the sidebar when the tool runs on its own
+// defaultRail is the sidebar when the tool runs on its own
 // port: the same shared rail as every other page (webassets.Rail)
 // with the steps and side tools linking to the photosync app and
 // the diff tool marked current. No folder block (this server has
 // no folder) and no low-stock badge (no album cache here; the
 // header poll reports the count unknown).
-func standaloneRail(theme string) string {
+func defaultRail(theme string) string {
 	return webassets.Rail{
 		Current: "diff",
 		Steps: []webassets.RailStep{
-			{ID: "sort", Label: "1 · Sort", Href: "http://127.0.0.1:8768/sort"},
-			{ID: "name", Label: "2 · Name folders", Href: "http://127.0.0.1:8768/name"},
-			{ID: "diff", Label: "3 · Album diff", Href: "http://127.0.0.1:8768/findmissing/"},
-			{ID: "label", Label: "4 · Label albums", Href: "http://127.0.0.1:8768/label"},
+			{ID: "sort", Label: "1 · Sort", Href: "/sort"},
+			{ID: "name", Label: "2 · Name folders", Href: "/name"},
+			{ID: "diff", Label: "3 · Album diff", Href: "/findmissing/"},
+			{ID: "label", Label: "4 · Label albums", Href: "/label"},
 		},
-		ManageAlbumsHref: quotas.ManageAlbumsAppURL,
+		ManageAlbumsHref: "/createalbum/",
 		Theme:            theme,
 	}.HTML()
 }
@@ -327,7 +320,7 @@ func (s *Server) routes() {
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	rail := standaloneRail(preferences.Theme(s.prefsPath))
+	rail := defaultRail(preferences.Theme(s.prefsPath))
 	if s.railRenderer != nil {
 		rail = s.railRenderer()
 	}

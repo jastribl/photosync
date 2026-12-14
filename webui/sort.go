@@ -69,7 +69,7 @@ func newSortState() *sortState { return &sortState{} }
 
 // sortEnabled is false outside the photosync app: the sort page is
 // part of the end-to-end flow, not of the backup tools.
-func (s *Server) sortEnabled() bool { return s.endToEnd && s.sort != nil && s.photos != nil }
+func (s *Server) sortEnabled() bool { return s.sort != nil && s.photos != nil }
 
 func (s *Server) requireSort(w http.ResponseWriter) bool {
 	if !s.sortEnabled() {
@@ -712,10 +712,6 @@ func (s *Server) lastFolder() string {
 }
 
 func (s *Server) handleChooseIndex(w http.ResponseWriter, r *http.Request) {
-	if !s.endToEnd {
-		http.Error(w, "folder choice is part of the photosync app (cmd/photosync)", http.StatusServiceUnavailable)
-		return
-	}
 	s.servePage(w, chooseHTML, "")
 }
 
@@ -732,10 +728,6 @@ func (s *Server) handleRootState(w http.ResponseWriter, r *http.Request) {
 // handleRootSet takes a pasted/typed path (or the remembered one),
 // validates it, and switches the app to it.
 func (s *Server) handleRootSet(w http.ResponseWriter, r *http.Request) {
-	if !s.endToEnd {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "folder choice is part of the photosync app (cmd/photosync)"})
-		return
-	}
 	var req struct {
 		Path string `json:"path"`
 	}
@@ -760,10 +752,6 @@ func (s *Server) handleRootSet(w http.ResponseWriter, r *http.Request) {
 // page just stays on the choice screen. The handler blocks while
 // the dialog is open — that is the point of it.
 func (s *Server) handleRootChoose(w http.ResponseWriter, r *http.Request) {
-	if !s.endToEnd {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "folder choice is part of the photosync app (cmd/photosync)"})
-		return
-	}
 	path, err := s.chooseFolder()
 	if errors.Is(err, errFolderCancelled) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "cancelled": true})

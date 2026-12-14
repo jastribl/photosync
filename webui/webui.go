@@ -133,15 +133,6 @@ type Server struct {
 	photos PhotosClient
 	label  *labelState
 
-	// endToEnd is the photosync app (cmd/photosync): sort step,
-	// folder choice, step navigation, and a landing page that
-	// routes by whether anything is unsorted. The backup tools
-	// (suggestnames, labelui) leave it false and behave as before.
-	// sort is the sort step's state (sort.go); the last-used root
-	// is remembered as the lastFolder preference in prefsPath;
-	// chooseFolder opens the native folder dialog — indirected so
-	// tests can stub it (the real one is osascript, macOS only).
-	endToEnd     bool
 	sort         *sortState
 	chooseFolder func() (string, error)
 
@@ -512,10 +503,6 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if !s.endToEnd {
-		s.servePage(w, indexHTML, "name")
-		return
-	}
 	if s.currentRoot() == "" {
 		s.servePage(w, chooseHTML, "")
 		return
@@ -524,11 +511,9 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleNameIndex(w http.ResponseWriter, r *http.Request) {
-	if s.endToEnd {
-		if gate := s.stepGate(); !gate.NameEnabled {
-			http.Redirect(w, r, gate.Earliest, http.StatusSeeOther)
-			return
-		}
+	if gate := s.stepGate(); !gate.NameEnabled {
+		http.Redirect(w, r, gate.Earliest, http.StatusSeeOther)
+		return
 	}
 	s.servePage(w, indexHTML, "name")
 }
@@ -591,10 +576,7 @@ func (s *Server) stockStatus() (ready int, known, low bool) {
 // silent until a refresh succeeds.
 func (s *Server) stockView() quotas.Stock {
 	ready, known, low := s.stockStatus()
-	manageURL := quotas.ManageAlbumsAppURL
-	if s.endToEnd {
-		manageURL = "/createalbum/"
-	}
+	manageURL := "/createalbum/"
 	return quotas.Stock{
 		Ready: ready, Known: known, Low: low,
 		Total: createalbumui.StockSize, ManageAlbumsURL: manageURL,
@@ -657,36 +639,22 @@ func (s *Server) stepNav(current string) string {
 		StockTotal: stock.Total,
 		Theme:      preferences.Theme(s.prefsPath),
 	}
-	if s.endToEnd {
-		rail.ChangeFolderHref = "/choose"
-		rail.ManageAlbumsHref = "/createalbum/"
-		// The album diff tool is step 3, between naming and
-		// labelling — it helps add pictures to albums before
-		// labelling them (Justin's call). It is a helper step,
-		// never gated: usable before a folder is chosen and
-		// before naming is complete, and the landing route never
-		// auto-routes to it.
-		gate := s.stepGate()
-		rail.Steps = []webassets.RailStep{
-			{ID: "sort", Label: "1 · Sort", Href: "/sort"},
-			{ID: "name", Label: "2 · Name folders", Href: "/name",
-				Disabled: !gate.NameEnabled, DisabledReason: gate.NameReason},
-			{ID: "diff", Label: "3 · Album diff", Href: "/findmissing/"},
-			{ID: "label", Label: "4 · Label albums", Href: "/label",
-				Disabled: !gate.LabelEnabled, DisabledReason: gate.LabelReason},
-		}
-	} else {
-		rail.ManageAlbumsHref = quotas.ManageAlbumsAppURL
-		labelHref := "http://127.0.0.1:8768/label"
-		if s.label != nil {
-			labelHref = "/label"
-		}
-		rail.Steps = []webassets.RailStep{
-			{ID: "sort", Label: "1 · Sort", Href: "http://127.0.0.1:8768/sort"},
-			{ID: "name", Label: "2 · Name folders", Href: "/name"},
-			{ID: "diff", Label: "3 · Album diff", Href: "http://127.0.0.1:8768/findmissing/"},
-			{ID: "label", Label: "4 · Label albums", Href: labelHref},
-		}
+	rail.ChangeFolderHref = "/choose"
+	rail.ManageAlbumsHref = "/createalbum/"
+	// The album diff tool is step 3, between naming and
+	// labelling — it helps add pictures to albums before
+	// labelling them (Justin's call). It is a helper step,
+	// never gated: usable before a folder is chosen and
+	// before naming is complete, and the landing route never
+	// auto-routes to it.
+	gate := s.stepGate()
+	rail.Steps = []webassets.RailStep{
+		{ID: "sort", Label: "1 · Sort", Href: "/sort"},
+		{ID: "name", Label: "2 · Name folders", Href: "/name",
+			Disabled: !gate.NameEnabled, DisabledReason: gate.NameReason},
+		{ID: "diff", Label: "3 · Album diff", Href: "/findmissing/"},
+		{ID: "label", Label: "4 · Label albums", Href: "/label",
+			Disabled: !gate.LabelEnabled, DisabledReason: gate.LabelReason},
 	}
 	return rail.HTML()
 }

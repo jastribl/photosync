@@ -43,35 +43,16 @@ func (s *Server) quotasState(now time.Time) []quotas.View {
 	return quotas.State(s.libraryUsagePath(), s.usagePath, now)
 }
 
-// requireQuotas gates the page to the photosync app: the backup
-// tools do not serve it.
-func (s *Server) requireQuotas(w http.ResponseWriter) bool {
-	if !s.endToEnd {
-		http.NotFound(w, nil)
-		return false
-	}
-	return true
-}
-
 func (s *Server) handleQuotasIndex(w http.ResponseWriter, r *http.Request) {
-	if !s.requireQuotas(w) {
-		return
-	}
 	s.servePage(w, quotasHTML, "quotas")
 }
 
 func (s *Server) handleQuotasJS(w http.ResponseWriter, r *http.Request) {
-	if !s.requireQuotas(w) {
-		return
-	}
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	w.Write(quotasJS)
 }
 
 func (s *Server) handleQuotasCSS(w http.ResponseWriter, r *http.Request) {
-	if !s.requireQuotas(w) {
-		return
-	}
 	w.Header().Set("Content-Type", "text/css; charset=utf-8")
 	w.Write(quotasCSS)
 }
@@ -81,10 +62,7 @@ func (s *Server) handleQuotasCSS(w http.ResponseWriter, r *http.Request) {
 // (suggestnames/labelui carry the same header; their link opens
 // the management page in the app).
 func (s *Server) handleQuotasState(w http.ResponseWriter, r *http.Request) {
-	quotasURL := quotas.AppURL
-	if s.endToEnd {
-		quotasURL = "/quotas"
-	}
+	quotasURL := "/quotas"
 	quotas.Handler(s.libraryUsagePath(), s.usagePath, quotasURL, s.stockView, s.authExpired)(w, r)
 }
 
@@ -95,9 +73,6 @@ func (s *Server) handleQuotasState(w http.ResponseWriter, r *http.Request) {
 // integer literal — 1.5 and "12" are refused rather than silently
 // coerced.
 func (s *Server) handleQuotasSeed(w http.ResponseWriter, r *http.Request) {
-	if !s.requireQuotas(w) {
-		return
-	}
 	var req struct {
 		Quota string          `json:"quota"`
 		Count json.RawMessage `json:"count"`

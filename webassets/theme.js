@@ -33,7 +33,7 @@
   // reload. The server renders the same state into the rail and
   // redirects direct navigation, so this is only the live update.
   window.photosyncUpdateStepGate = function (gate) {
-    if (!gate || !gate.endToEnd) return;
+    if (!gate) return;
     var hrefs = { sort: "/sort", name: "/name", diff: "/findmissing/", label: "/label" };
     document.querySelectorAll(".step-nav .step[data-step]").forEach(function (el) {
       var id = el.getAttribute("data-step");

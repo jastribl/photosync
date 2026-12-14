@@ -354,7 +354,7 @@ func TestQuotaHeaderStandalone(t *testing.T) {
 		t.Errorf("GET /quotas-header.js = %d, want the shared component", code)
 	}
 	code, body := get("/api/quotas/state")
-	if code != http.StatusOK || !strings.Contains(body, `"quotasUrl":"http://127.0.0.1:8768/quotas"`) {
+	if code != http.StatusOK || !strings.Contains(body, `"quotasUrl":"/quotas"`) {
 		t.Errorf("GET /api/quotas/state = %d %s, want app quotasUrl", code, body)
 	}
 }

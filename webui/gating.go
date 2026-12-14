@@ -36,7 +36,6 @@ import (
 
 // stepGateView is the gate as pages and state endpoints see it.
 type stepGateView struct {
-	EndToEnd     bool   `json:"endToEnd"`
 	RootChosen   bool   `json:"rootChosen"`
 	Loose        int    `json:"loose"`
 	BareFolders  int    `json:"bareFolders"`
@@ -64,10 +63,7 @@ func (s *Server) stepGate() stepGateView {
 // stepGateForRoot is stepGate for a caller that already holds s.mu
 // (the naming state handlers), so it must not lock it again.
 func (s *Server) stepGateForRoot(root string) stepGateView {
-	if !s.endToEnd {
-		return stepGateView{RootChosen: true, NameEnabled: true, LabelEnabled: true, Earliest: "/label", Landing: "/label"}
-	}
-	gate := stepGateView{EndToEnd: true, Earliest: "/", Landing: "/"}
+	gate := stepGateView{Earliest: "/", Landing: "/"}
 	if root == "" {
 		gate.NameReason = "Choose a folder first"
 		gate.LabelReason = "Choose a folder first"
