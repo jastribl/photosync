@@ -5,8 +5,9 @@
 //
 // It is deliberately a thin layer over the suggest package: folders are
 // listed, photos loaded and clustered, and names composed with the
-// shared suggest functions. The server only adds HTTP, the pick state,
-// the rename, and thumbnails. See README.md for the user-facing
+// shared suggest functions. The server only adds HTTP, the rename,
+// and thumbnails; naming picks live in the browser (localStorage),
+// sent back only at confirm. See README.md for the user-facing
 // behavior (port, thumbnails, videos, refresh rules).
 package webui
 
@@ -177,7 +178,6 @@ type folderState struct {
 	loaded   bool
 	loadErr  string
 	clusters []clusterView
-	picks    []pickState
 	// contentSig summarizes the folder's files (name, size, modtime)
 	// as of the last load or refresh, so a refresh can tell whether
 	// its photos changed: a photo moved between folders changes both
@@ -190,7 +190,11 @@ type folderState struct {
 // candidates the last search asked for, so the UI can offer to
 // re-search with more.
 type clusterView struct {
-	Index       int         `json:"index"`
+	Index int `json:"index"`
+	// Key is a stable identity for this cluster (hash of its photos'
+	// names/times, time range, and center): the browser keys stored
+	// naming picks by it, so a pick only restores onto the same stop.
+	Key         string      `json:"key"`
 	Start       time.Time   `json:"start"`
 	End         time.Time   `json:"end"`
 	Photos      []photoView `json:"photos"`
@@ -393,7 +397,6 @@ func (s *Server) refreshLocked() error {
 		f.status = initialStatus(renamed)
 		f.loaded = false
 		f.clusters = nil
-		f.picks = nil
 		f.loadErr = ""
 		kept = append(kept, f)
 	}
@@ -439,7 +442,6 @@ func (s *Server) refreshLocked() error {
 		if f.loaded && sig != f.contentSig {
 			f.loaded = false
 			f.clusters = nil
-			f.picks = nil
 			f.loadErr = ""
 		}
 		f.contentSig = sig
@@ -491,7 +493,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/refresh", s.handleRefresh)
 	s.mux.HandleFunc("GET /api/folders/{id}", s.handleFolder)
-	s.mux.HandleFunc("POST /api/folders/{id}/pick", s.handlePick)
 	s.mux.HandleFunc("POST /api/folders/{id}/research", s.handleResearch)
 	s.mux.HandleFunc("POST /api/folders/{id}/confirm", s.handleConfirm)
 	s.mux.HandleFunc("POST /api/folders/{id}/skip", s.handleSkip)
@@ -710,6 +711,15 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 
 // folderDetail is the full view of one folder.
 type folderDetail struct {
+	// Root is the root dir path: the browser keys stored naming
+	// picks by root + folder id, so picks never leak between roots.
+	Root string `json:"root"`
+	// ContentSig summarizes the folder's files (name, size, modtime).
+	// The browser includes it in the stored-picks key: the working
+	// root is usually the same path ("to sort") with different
+	// pictures each batch, so same path + same folder name must not
+	// inherit a previous batch's picks.
+	ContentSig   string        `json:"contentSig"`
 	ID           string        `json:"id"`
 	Name         string        `json:"name"`
 	Date         string        `json:"date"`
@@ -743,7 +753,6 @@ func (s *Server) handleFolder(w http.ResponseWriter, r *http.Request) {
 		// reopenable after every rename.
 		f.loaded = false
 		f.clusters = nil
-		f.picks = nil
 		f.loadErr = ""
 	}
 	if f.status == statusSkipped {
@@ -792,10 +801,6 @@ func (s *Server) loadFolderLocked(f *folderState) {
 		return
 	}
 	clusters := suggest.ClusterPhotos(photos, s.cfg.TimeGap, s.cfg.DistanceM)
-	f.picks = make([]pickState, len(clusters))
-	for i := range f.picks {
-		f.picks[i] = pickState{Mode: pickNone}
-	}
 	for i, cluster := range clusters {
 		view := clusterView{
 			Index: i,
@@ -830,6 +835,7 @@ func (s *Server) loadFolderLocked(f *folderState) {
 			}
 			view.Photos = append(view.Photos, pv)
 		}
+		view.Key = clusterKey(view)
 		s.searchClusterLocked(&view, suggest.DefaultMaxResults)
 		f.clusters = append(f.clusters, view)
 	}
@@ -841,11 +847,26 @@ func (s *Server) loadFolderLocked(f *folderState) {
 	if f.status == statusEmpty || f.status == statusNoGPS {
 		f.status = initialStatus(f.name)
 	}
-	s.derivePicksLocked(f)
 }
 
-// derivePicksLocked sets f.picks from the folder's current
-// description, positionally. The description was composed by joining
+// clusterKey is a cluster's stable identity: a hash of its time
+// range, center, and each photo's name and taken time. The same
+// stop loaded again (even after a server restart) gets the same
+// key; a stop whose photos changed gets a different one, so stored
+// browser picks never silently attach to a changed cluster.
+func clusterKey(view clusterView) string {
+	h := sha1.New()
+	fmt.Fprintf(h, "%d|%d|%.6f|%.6f\n", view.Start.UnixNano(), view.End.UnixNano(), view.CenterLat, view.CenterLong)
+	for _, photo := range view.Photos {
+		fmt.Fprintf(h, "%s|%d\n", photo.Name, photo.Taken.UnixNano())
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+// derivePicks returns the starting picks from the folder's current
+// description, positionally. These are only a starting point sent to
+// the browser; the user's picks live in localStorage there and come
+// back with the confirm request — the server stores no pick state. The description was composed by joining
 // the picks in cluster order with ", ", so splitting it back on ", "
 // maps segment i to cluster i. A segment that matches one of its
 // cluster's candidates becomes a place pick; anything else becomes a
@@ -854,14 +875,14 @@ func (s *Server) loadFolderLocked(f *folderState) {
 // to and are left out of the picks — the full name still shows in the
 // editable name box, so nothing is lost. A folder with no description
 // leaves every cluster unpicked.
-func (s *Server) derivePicksLocked(f *folderState) {
-	f.picks = make([]pickState, len(f.clusters))
-	for i := range f.picks {
-		f.picks[i] = pickState{Mode: pickNone}
+func derivePicks(f *folderState) []pickState {
+	picks := make([]pickState, len(f.clusters))
+	for i := range picks {
+		picks[i] = pickState{Mode: pickNone}
 	}
 	desc := folderDescription(f.name)
 	if desc == "" {
-		return
+		return picks
 	}
 	for i, seg := range strings.Split(desc, ", ") {
 		if i >= len(f.clusters) {
@@ -872,11 +893,12 @@ func (s *Server) derivePicksLocked(f *folderState) {
 			continue
 		}
 		if candidateNamed(f.clusters[i].Candidates, seg) {
-			f.picks[i] = pickState{Mode: pickPlace, Name: seg, Place: seg}
+			picks[i] = pickState{Mode: pickPlace, Name: seg, Place: seg}
 		} else {
-			f.picks[i] = pickState{Mode: pickCustom, Name: seg}
+			picks[i] = pickState{Mode: pickCustom, Name: seg}
 		}
 	}
+	return picks
 }
 
 func folderDescription(name string) string {
@@ -942,11 +964,10 @@ func (s *Server) detailLocked(f *folderState) folderDetail {
 			clusters[i].Candidates = []placeView{}
 		}
 	}
-	picks := f.picks
-	if picks == nil {
-		picks = []pickState{}
-	}
+	picks := derivePicks(f)
 	return folderDetail{
+		Root:         s.rootDir,
+		ContentSig:   f.contentSig,
 		ID:           f.id,
 		Name:         f.name,
 		Date:         f.date,
@@ -954,83 +975,68 @@ func (s *Server) detailLocked(f *folderState) folderDetail {
 		LoadErr:      f.loadErr,
 		Clusters:     clusters,
 		Picks:        picks,
-		ProposedName: s.proposedNameLocked(f),
+		ProposedName: proposedName(f.date, picks),
 	}
 }
 
-func (s *Server) proposedNameLocked(f *folderState) string {
+func proposedName(date string, picks []pickState) string {
 	names := []string{}
-	for _, pick := range f.picks {
+	for _, pick := range picks {
 		if pick.Mode == pickPlace || pick.Mode == pickCustom || pick.Mode == pickEdited {
 			names = append(names, pick.Name)
 		}
 	}
-	return suggest.ComposeFolderName(f.date, names)
+	return suggest.ComposeFolderName(date, names)
 }
 
-type pickRequest struct {
-	Cluster int    `json:"cluster"`
-	Mode    string `json:"mode"`
-	// PlaceIndex selects a candidate for mode "place"; Place names the
-	// candidate an "edited" pick started from.
-	PlaceIndex int    `json:"placeIndex"`
-	Place      string `json:"place"`
+// confirmPick is one naming pick as the browser sends it back at
+// confirm time, keyed by the cluster's stable key. Picks whose key
+// matches no current cluster are ignored (the folder's stops changed
+// since the pick was made), never applied to a different stop.
+type confirmPick struct {
+	ClusterKey string `json:"clusterKey"`
+	Mode       string `json:"mode"`
 	Name       string `json:"name"`
+	Place      string `json:"place"`
 }
 
-func (s *Server) handlePick(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	f, ok := s.folderFromRequestLocked(w, r)
-	if !ok {
-		return
+// picksFromConfirm validates the picks sent with a confirm and
+// returns them aligned with f.clusters. A place/edited/custom pick's
+// name is validated and trimmed exactly as the old per-pick endpoint
+// did; a place pick's name need not still be among the candidates
+// (a re-search may have replaced them after the pick was made — the
+// name the user chose stands).
+func picksFromConfirm(f *folderState, sent []confirmPick) ([]pickState, error) {
+	picks := make([]pickState, len(f.clusters))
+	for i := range picks {
+		picks[i] = pickState{Mode: pickNone}
 	}
-	var req pickRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request: " + err.Error()})
-		return
+	byKey := map[string]int{}
+	for i, cluster := range f.clusters {
+		byKey[cluster.Key] = i
 	}
-	if !f.editable() {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "folder is already " + f.status})
-		return
-	}
-	s.loadFolderLocked(f)
-	if req.Cluster < 0 || req.Cluster >= len(f.clusters) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no such cluster"})
-		return
-	}
-	switch req.Mode {
-	case pickPlace:
-		candidates := f.clusters[req.Cluster].Candidates
-		if req.PlaceIndex < 0 || req.PlaceIndex >= len(candidates) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no such place"})
-			return
+	for _, sentPick := range sent {
+		i, ok := byKey[sentPick.ClusterKey]
+		if !ok {
+			continue
 		}
-		f.picks[req.Cluster] = pickState{Mode: pickPlace, Name: candidates[req.PlaceIndex].Name, Place: candidates[req.PlaceIndex].Name}
-	case pickEdited:
-		if name, err := validatePickName(req.Name); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		} else if !candidateNamed(f.clusters[req.Cluster].Candidates, req.Place) {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no such place"})
-			return
-		} else {
-			f.picks[req.Cluster] = pickState{Mode: pickEdited, Name: name, Place: req.Place}
+		switch sentPick.Mode {
+		case pickPlace, pickEdited, pickCustom:
+			name, err := validatePickName(sentPick.Name)
+			if err != nil {
+				return nil, err
+			}
+			picks[i] = pickState{Mode: sentPick.Mode, Name: name, Place: sentPick.Place}
+			if sentPick.Mode == pickCustom {
+				picks[i].Place = ""
+			}
+		case pickSkip, pickNone:
+			picks[i] = pickState{Mode: sentPick.Mode}
+		default:
+			return nil, fmt.Errorf("unknown pick mode")
 		}
-	case pickCustom:
-		name, err := validatePickName(req.Name)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		f.picks[req.Cluster] = pickState{Mode: pickCustom, Name: name}
-	case pickSkip:
-		f.picks[req.Cluster] = pickState{Mode: pickSkip}
-	default:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown pick mode"})
-		return
 	}
-	writeJSON(w, http.StatusOK, s.detailLocked(f))
+	return picks, nil
 }
 
 // validatePickName trims a typed name and rejects the ones that are
@@ -1100,6 +1106,9 @@ type confirmRequest struct {
 	// proposed name from the picks". A non-empty name must keep the
 	// folder's date prefix, and is capped at MaxFolderNameBytes.
 	Name string `json:"name"`
+	// Picks are the browser's naming picks, sent only here: the
+	// server stores no pick state between requests.
+	Picks []confirmPick `json:"picks"`
 }
 
 func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
@@ -1133,7 +1142,12 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.loadFolderLocked(f)
-	proposed := s.proposedNameLocked(f)
+	picks, err := picksFromConfirm(f, req.Picks)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	proposed := proposedName(f.date, picks)
 	edited := strings.TrimSpace(req.Name)
 	truncated, sanitized := false, false
 	if edited != "" {

@@ -1,5 +1,7 @@
 // Suggestnames web UI: plain JS, no build step. The server holds the
-// state; this page just renders it and posts picks back.
+// clusters; naming picks live here, in localStorage keyed by root +
+// folder, so they survive a server restart. They are sent back only
+// with the confirm request, and cleared after a successful confirm.
 (function () {
   "use strict";
 
@@ -13,6 +15,11 @@
   // proposed name.
   var lastDetailId = null;
   var nameEdited = false;
+  // currentPicks is the open folder's picks, aligned with its
+  // clusters. It starts from the server's derived starting picks,
+  // overlaid with any picks stored in localStorage for this root +
+  // folder whose cluster keys still match.
+  var currentPicks = [];
 
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -28,6 +35,91 @@
         return body;
       });
     });
+  }
+
+  // The key includes the folder's content signature: the working
+  // root is normally the same path ("to sort") with different
+  // pictures each batch, so same root + same folder name with
+  // different photos must start clean, never inherit stale picks.
+  function picksStoragePrefix(d) {
+    return "photosync-naming-picks:v1:" + (d.root || "") + "\n" + d.id + "\n";
+  }
+
+  function picksStorageKey(d) {
+    return picksStoragePrefix(d) + (d.contentSig || "");
+  }
+
+  // pruneOrphanedPicks drops stored picks for this root + folder
+  // under other content signatures — dead batches whose photos are
+  // gone — so localStorage does not accumulate them.
+  function pruneOrphanedPicks(d) {
+    var prefix = picksStoragePrefix(d);
+    var current = picksStorageKey(d);
+    try {
+      var dead = [];
+      for (var i = 0; i < window.localStorage.length; i++) {
+        var key = window.localStorage.key(i);
+        if (key && key.indexOf(prefix) === 0 && key !== current) dead.push(key);
+      }
+      dead.forEach(function (key) { window.localStorage.removeItem(key); });
+    } catch (e) {}
+  }
+
+  // overlayStoredPicks sets currentPicks for a freshly loaded detail:
+  // stored picks win per cluster, but only when the folder name is
+  // unchanged since they were stored (a hand rename invalidates them,
+  // as it did server-side) and the cluster key still matches (the
+  // stop's photos are the same). Anything else falls back to the
+  // server's derived starting pick for that cluster.
+  function overlayStoredPicks(d) {
+    currentPicks = (d.picks || []).slice();
+    pruneOrphanedPicks(d);
+    if (!d.contentSig) return;
+    var raw = null;
+    try { raw = window.localStorage.getItem(picksStorageKey(d)); } catch (e) {}
+    if (!raw) return;
+    var stored = null;
+    try { stored = JSON.parse(raw); } catch (e) {}
+    if (!stored || stored.name !== d.name || !stored.picks) {
+      try { window.localStorage.removeItem(picksStorageKey(d)); } catch (e) {}
+      return;
+    }
+    (d.clusters || []).forEach(function (cluster, i) {
+      var pick = stored.picks[cluster.key];
+      if (pick && pick.mode) currentPicks[i] = pick;
+    });
+  }
+
+  function storePicks(d) {
+    if (!d.contentSig) return;
+    var byKey = {};
+    (d.clusters || []).forEach(function (cluster, i) {
+      byKey[cluster.key] = currentPicks[i] || { mode: "none" };
+    });
+    try {
+      window.localStorage.setItem(picksStorageKey(d),
+        JSON.stringify({ name: d.name, picks: byKey }));
+    } catch (e) {}
+  }
+
+  function clearStoredPicks(d) {
+    try { window.localStorage.removeItem(picksStorageKey(d)); } catch (e) {}
+  }
+
+  // proposedName mirrors the server's composition (dedup, slash
+  // replacement) for display; the server re-composes and caps at
+  // confirm, so the byte cap is not duplicated here.
+  function proposedName(d) {
+    var seen = {};
+    var names = [];
+    currentPicks.forEach(function (pick) {
+      if (!pick || (pick.mode !== "place" && pick.mode !== "custom" && pick.mode !== "edited")) return;
+      var name = (pick.name || "").trim().replace(/\//g, " - ");
+      if (!name || seen[name]) return;
+      seen[name] = true;
+      names.push(name);
+    });
+    return names.length ? d.date + " - " + names.join(", ") : "";
   }
 
   function doneCount(folders) {
@@ -207,6 +299,7 @@
     lastDetailId = null;
     return api("/api/folders/" + id).then(function (detail) {
       currentDetail = detail;
+      overlayStoredPicks(detail);
       renderDetail(detail);
       scrollMainToTop();
       return loadState();
@@ -290,8 +383,8 @@
       // edits), so the current name is authoritative until a pick
       // changes it.
       input.value = d.name;
-    } else if (d.proposedName) {
-      input.value = d.proposedName;
+    } else if (proposedName(d)) {
+      input.value = proposedName(d);
     } else if (d.status === "renamed" || d.status === "unchanged") {
       // All picks cleared on a renamed folder: fall back to the name
       // it already has, so confirming keeps it instead of erroring.
@@ -316,7 +409,7 @@
     // A fresh folder needs at least one pick before it can be
     // renamed; a reopened one already has a name, so confirming
     // keeps (or edits) it.
-    confirm.disabled = d.status === "pending" && !d.proposedName;
+    confirm.disabled = d.status === "pending" && !proposedName(d);
     confirm.addEventListener("click", function () {
       confirmRename(d.id, input.value);
     });
@@ -375,7 +468,7 @@
     });
     div.appendChild(strip);
 
-    var pick = d.picks[cluster.index] || { mode: "none" };
+    var pick = currentPicks[cluster.index] || { mode: "none" };
     if (cluster.lookupErr) {
       div.appendChild(el("p", "error", "Places lookup failed: " + cluster.lookupErr));
     } else if (candidates.length === 0) {
@@ -396,9 +489,9 @@
         b.addEventListener("click", function () {
           cancelScheduledPick();
           if (isPicked) {
-            postPick(d.id, cluster.index, { mode: "skip" });
+            applyPick(d, cluster.index, { mode: "skip" });
           } else {
-            postPick(d.id, cluster.index, { mode: "place", placeIndex: i });
+            applyPick(d, cluster.index, { mode: "place", name: cand.name, place: cand.name });
           }
         });
         row.appendChild(b);
@@ -434,9 +527,9 @@
             // as clearing the pick.
             var raw = edit.value;
             if (!raw.trim()) {
-              schedulePick(d.id, cluster.index, { mode: "skip" }, edit.id);
+              schedulePick(d, cluster.index, { mode: "skip" }, edit.id);
             } else if (raw !== pick.name) {
-              schedulePick(d.id, cluster.index, { mode: "edited", place: cand.name, name: raw }, edit.id);
+              schedulePick(d, cluster.index, { mode: "edited", place: cand.name, name: raw }, edit.id);
             }
           });
           edit.addEventListener("change", function () {
@@ -475,9 +568,9 @@
       // Never trim while typing — same rule as the edit field.
       var raw = custom.value;
       if (!raw.trim()) {
-        schedulePick(d.id, cluster.index, { mode: "skip" }, custom.id);
+        schedulePick(d, cluster.index, { mode: "skip" }, custom.id);
       } else if (pick.mode !== "custom" || raw !== pick.name) {
-        schedulePick(d.id, cluster.index, { mode: "custom", name: raw }, custom.id);
+        schedulePick(d, cluster.index, { mode: "custom", name: raw }, custom.id);
       }
     });
     custom.addEventListener("change", function () {
@@ -582,24 +675,22 @@
     document.removeEventListener("keydown", lightboxKeys);
   }
 
-  // Live typing posts picks on a short debounce, so typing in a box
-  // is the pick without a separate button. The detail re-renders on
-  // every post, which would drop focus mid-word, so postPick restores
-  // it. Posts are sequenced: if a newer pick is sent while an older
-  // one is still in flight, the older response is ignored, so a fast
-  // type-then-click can't leave the UI showing a stale pick.
-  var pickSeq = 0;
+  // Live typing applies picks on a short debounce, so typing in a
+  // box is the pick without a separate button. Applying re-renders
+  // the detail, which would drop focus mid-word, so applyPick
+  // restores focus and caret. Picks are stored in localStorage on
+  // every change; nothing is posted until confirm.
   var pickTimer = null;
   var pendingPick = null;
 
-  function schedulePick(folderId, clusterIndex, body, focusId) {
-    pendingPick = { folderId: folderId, clusterIndex: clusterIndex, body: body, focusId: focusId };
+  function schedulePick(d, clusterIndex, pick, focusId) {
+    pendingPick = { detail: d, clusterIndex: clusterIndex, pick: pick, focusId: focusId };
     if (pickTimer) clearTimeout(pickTimer);
     pickTimer = setTimeout(function () {
       pickTimer = null;
       var p = pendingPick;
       pendingPick = null;
-      if (p) postPick(p.folderId, p.clusterIndex, p.body, p.focusId);
+      if (p) applyPick(p.detail, p.clusterIndex, p.pick, p.focusId);
     }, 350);
   }
 
@@ -612,61 +703,67 @@
     if (!pendingPick) return;
     var p = pendingPick;
     cancelScheduledPick();
-    postPick(p.folderId, p.clusterIndex, p.body, p.focusId);
+    applyPick(p.detail, p.clusterIndex, p.pick, p.focusId);
   }
 
-  function postPick(folderId, clusterIndex, body, focusId) {
-    var seq = ++pickSeq;
-    body.cluster = clusterIndex;
-    api("/api/folders/" + folderId + "/pick", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body)
-    }).then(function (detail) {
-      if (seq !== pickSeq) return; // superseded by a newer pick
-      // The re-render rebuilds every input from the server's stored
-      // (trimmed) values. If the user is still typing in a text
-      // field, keep their text as-is — otherwise a trailing space
-      // they just typed is eaten mid-word when the round-trip comes
-      // back. Trimming happens on blur, not mid-typing. Keep the
-      // caret where it was, too: rebuilding the field and dropping
-      // the caret at the end mid-edit is jarring when editing the
-      // middle of a name.
-      var active = document.activeElement;
-      var activeId = null;
-      var activeValue = null;
-      var activeStart = null;
-      var activeEnd = null;
-      if (active && active.tagName === "INPUT" && active.type === "text") {
-        activeId = active.id;
-        activeValue = active.value;
-        try { activeStart = active.selectionStart; activeEnd = active.selectionEnd; } catch (e) {}
+  // validatePickName mirrors the server's rule: a bare y/n is meant
+  // for a confirmation, never a place name. The server re-validates
+  // at confirm; checking here keeps the old immediate feedback.
+  function validatePickName(name) {
+    var trimmed = (name || "").trim();
+    if (!trimmed) return "type a name first";
+    if (["y", "yes", "n", "no"].indexOf(trimmed.toLowerCase()) >= 0) {
+      return "that is not a place name";
+    }
+    return null;
+  }
+
+  function applyPick(d, clusterIndex, pick, focusId) {
+    if (pick.mode === "custom" || pick.mode === "edited") {
+      var err = validatePickName(pick.name);
+      if (err) {
+        showError(err);
+        return;
       }
-      currentDetail = detail;
-      renderDetail(detail);
-      var t = null;
-      if (activeId) {
-        t = document.getElementById(activeId);
-        if (t) t.value = activeValue;
-      } else if (focusId) {
-        t = document.getElementById(focusId);
+      // Stored trimmed, as the server stored it; the field being
+      // typed in keeps its raw text via the focus restore below.
+      pick = { mode: pick.mode, name: pick.name.trim(), place: pick.place };
+      if (pick.mode === "custom") delete pick.place;
+    }
+    currentPicks[clusterIndex] = pick;
+    storePicks(d);
+    // The re-render rebuilds every input from the stored (trimmed)
+    // values. If the user is still typing in a text field, keep
+    // their text and caret as-is — otherwise a trailing space they
+    // just typed is eaten mid-word. Trimming happens on blur.
+    var active = document.activeElement;
+    var activeId = null;
+    var activeValue = null;
+    var activeStart = null;
+    var activeEnd = null;
+    if (active && active.tagName === "INPUT" && active.type === "text") {
+      activeId = active.id;
+      activeValue = active.value;
+      try { activeStart = active.selectionStart; activeEnd = active.selectionEnd; } catch (e) {}
+    }
+    renderDetail(d);
+    var t = null;
+    if (activeId) {
+      t = document.getElementById(activeId);
+      if (t) t.value = activeValue;
+    } else if (focusId) {
+      t = document.getElementById(focusId);
+    }
+    if (t) {
+      t.focus();
+      if (t.setSelectionRange) {
+        try {
+          var pos = activeStart === null ? t.value.length : Math.min(activeStart, t.value.length);
+          var end = activeEnd === null ? pos : Math.min(activeEnd, t.value.length);
+          t.setSelectionRange(pos, end);
+        } catch (e) {}
       }
-      if (t) {
-        t.focus();
-        if (t.setSelectionRange) {
-          try {
-            // The field being typed in keeps its caret position
-            // (clamped to the value length); a field just given
-            // focus starts at the end, as before.
-            var pos = activeStart === null ? t.value.length : Math.min(activeStart, t.value.length);
-            var end = activeEnd === null ? pos : Math.min(activeEnd, t.value.length);
-            t.setSelectionRange(pos, end);
-          } catch (e) {}
-        }
-      }
-    }).catch(function (err) {
-      showError(err.message);
-    });
+    }
   }
 
   function postResearch(folderId, clusterIndex, count) {
@@ -676,6 +773,7 @@
       body: JSON.stringify({ cluster: clusterIndex, count: count })
     }).then(function (detail) {
       currentDetail = detail;
+      overlayStoredPicks(detail);
       renderDetail(detail);
     }).catch(function (err) {
       showError(err.message);
@@ -683,11 +781,22 @@
   }
 
   function confirmRename(folderId, editedName) {
+    flushScheduledPick();
+    var d = currentDetail;
+    // A just-flushed pick may have changed the proposed name after
+    // the click captured the input value; unless the name box was
+    // hand-edited, confirm the name the picks now propose.
+    if (!nameEdited && proposedName(d)) editedName = proposedName(d);
+    var picks = (d.clusters || []).map(function (cluster, i) {
+      var pick = currentPicks[i] || { mode: "none" };
+      return { clusterKey: cluster.key, mode: pick.mode, name: pick.name || "", place: pick.place || "" };
+    });
     api("/api/folders/" + folderId + "/confirm", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: editedName })
+      body: JSON.stringify({ name: editedName, picks: picks })
     }).then(function (result) {
+      clearStoredPicks(d);
       // The rename may have adjusted the name — a slash replaced,
       // or an over-long name shortened. Say so after the next
       // folder opens: showing it before would be wiped by that
@@ -713,6 +822,7 @@
   }
 
   function skipFolder(folderId) {
+    flushScheduledPick();
     api("/api/folders/" + folderId + "/skip", { method: "POST" }).then(function () {
       return loadState().then(function (state) {
         var next = state.folders.find(function (f) { return f.status === "pending"; });
