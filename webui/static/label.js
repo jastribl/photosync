@@ -56,6 +56,14 @@ let saveConfirmations = {}; // album ID -> confirmation text
 let saveConfirmationTimers = {}; // album ID -> timeout id
 let runPoller = null;
 let runView = null;
+// Browser notification when a label run finishes (runs can take
+// minutes with retries; he shouldn't have to watch the tab).
+// Armed when a run starts from this page — or is first seen
+// running, e.g. after a reload mid-run — and fired once when
+// that run is seen done, so a run that finished before the page
+// loaded never notifies. Permission is requested at run start,
+// never on page load; denied/unavailable skips silently.
+let runNotificationAlbumId = null;
 // The walkthrough is page-session state, like the checkbox choices
 // and label edits: phase is "setup", "walk", or "summary";
 // walkQueue is the album IDs to walk, snapshotted at Start in
@@ -166,6 +174,7 @@ async function loadState() {
     // progress polling; recordRunOutcome folds a finished run
     // into the session's done marks either way.
     if (state.run) {
+      if (state.run.running) runNotificationAlbumId = state.run.albumId;
       recordRunOutcome(state.run);
       if (state.run.running) startRunPoller();
     }
@@ -232,8 +241,41 @@ function runCountsLine(run) {
 // stopped) — a completed album leaves later walkthroughs, since
 // re-running would duplicate its labels. Idempotent: polls and
 // state reads may report the same finished run repeatedly.
+function requestRunNotificationPermission() {
+  try {
+    if (!("Notification" in window)) return;
+    if (Notification.permission === "default") {
+      const p = Notification.requestPermission();
+      if (p && p.catch) p.catch(() => {});
+    }
+  } catch (e) { /* unavailable: no notification, no nagging */ }
+}
+
+// Fire the completion notification for the armed run, once.
+// Always fires on completion (finished, stopped, or failed)
+// when permission is granted — simple and predictable; clicking
+// it focuses the tab.
+function notifyRunFinished(run) {
+  if (!run || !run.done || runNotificationAlbumId !== run.albumId) return;
+  runNotificationAlbumId = null;
+  try {
+    if (!("Notification" in window) || Notification.permission !== "granted") return;
+    const title = run.err
+      ? `Labelling failed: ${run.albumTitle}`
+      : run.stopped
+        ? `Labelling stopped: ${run.albumTitle}`
+        : `Labelling finished: ${run.albumTitle}`;
+    let body = `${run.added} added, ${run.skipped} skipped, ${run.failed} failed`;
+    if (run.pending) body += `, ${run.pending} pending`;
+    if (run.err) body += `\n${run.err}`;
+    const n = new Notification(title, { body, tag: `photosync-label-${run.albumId}` });
+    n.onclick = () => { window.focus(); n.close(); };
+  } catch (e) { /* unavailable: skip silently */ }
+}
+
 function recordRunOutcome(run) {
   if (!run || !run.done) return;
+  notifyRunFinished(run);
   walkResults[run.albumId] = {
     added: run.added, skipped: run.skipped, failed: run.failed,
     pending: run.pending, stopped: !!run.stopped,
@@ -917,6 +959,7 @@ async function pollRunStatus() {
     const data = await res.json();
     if (!data.ok) return;
     runView = data.run;
+    if (runView && runView.running) runNotificationAlbumId = runView.albumId;
     recordRunOutcome(runView);
     render();
     if (!runView || !runView.running) {
@@ -1114,8 +1157,14 @@ document.addEventListener("click", async (e) => {
     runFolderIds[albumId] = (plans[albumId] || [])
       .filter((i) => i.labelable && !planUnchecked[`${albumId}|${i.folderId}`])
       .map((i) => i.folderId);
+    // Ask for notification permission now (a user gesture, the
+    // run starting) and arm the completion notification; a run
+    // that fails to start disarms it.
+    requestRunNotificationPermission();
+    runNotificationAlbumId = albumId;
     const data = await postJSON(`/api/label/run/${encodeURIComponent(albumId)}`, sessionPlanState(albumId));
     if (!data.ok) {
+      runNotificationAlbumId = null;
       delete runFolderIds[albumId];
       showError(data.error || "Could not start the run.");
       return;

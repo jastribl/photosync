@@ -369,7 +369,11 @@ The flow, per album:
    counts added / skipped / failed / pending, and each plan row
    carries its own result (added ✓, skipped, or the error) —
    there is no separate log. Stop finishes the current label,
-   then stops — the labels already added stay. **Next album**
+   then stops — the labels already added stay. When a run
+   finishes (done, stopped, or failed) a browser notification
+   names the album and the counts; clicking it focuses the tab.
+   Permission is asked when a run starts, never on page load,
+   and a denied permission just means no notification. **Next album**
    moves on (also after a stopped run); **Skip album** leaves an
    album for a later walkthrough; **Back to setup** returns to
    the album list with picks and choices intact. After the last
