@@ -428,3 +428,160 @@ func TestWithPickerDuplicateNamesByCaptureTime(t *testing.T) {
 		t.Error("tie.jpg should stay at the top level")
 	}
 }
+
+// TestPlanBothStatuses covers every combined-plan status and that
+// planning moves nothing; ApplyBoth then sorts agreed + chosen,
+// leaves skipped/unsortable loose, and records the source used.
+func TestPlanBothStatusesAndApply(t *testing.T) {
+	root := t.TempDir()
+	names := []string{"agree.jpg", "conflict.jpg", "fileonly.jpg", "googleonly.jpg", "neither.jpg", "skipme.jpg"}
+	for _, name := range names {
+		writeFile(t, filepath.Join(root, name), "photo")
+	}
+	writeFile(t, filepath.Join(root, "agree.AAE"), "sidecar")
+	d := func(day int) metadata.Metadata {
+		return metadata.Metadata{HasDateTime: true, DateTime: time.Date(2026, 11, day, 12, 0, 0, 0, time.UTC)}
+	}
+	stubMetadata(t, map[string]metadata.Metadata{
+		"agree.jpg":    d(20),
+		"conflict.jpg": d(20),
+		"fileonly.jpg": d(18),
+		"skipme.jpg":   d(20),
+		// googleonly.jpg and neither.jpg: no file date.
+	})
+	items := []*photos.MediaItem{
+		item("agree.jpg", "2026-11-20T15:00:00Z"),
+		item("conflict.jpg", "2026-11-22T15:00:00Z"), // moved in Google
+		item("googleonly.jpg", "2026-11-21T15:00:00Z"),
+		item("skipme.jpg", "2026-11-25T15:00:00Z"),
+		// fileonly.jpg and neither.jpg are not in the pick.
+	}
+	entries := PlanBoth(root, names, items)
+	wantStatus := map[string]string{
+		"agree.jpg": "agree", "conflict.jpg": "conflict", "fileonly.jpg": "file-only",
+		"googleonly.jpg": "google-only", "neither.jpg": "unsortable", "skipme.jpg": "conflict",
+	}
+	for _, e := range entries {
+		if e.Status != wantStatus[e.Name] {
+			t.Errorf("%s status = %q (%+v), want %q", e.Name, e.Status, e, wantStatus[e.Name])
+		}
+		if !exists(filepath.Join(root, e.Name)) {
+			t.Errorf("planning moved %s — nothing may move before Apply", e.Name)
+		}
+	}
+	byName := map[string]BothEntry{}
+	for _, e := range entries {
+		byName[e.Name] = e
+	}
+	if byName["fileonly.jpg"].Note != "not in the pick" {
+		t.Errorf("fileonly note = %q, want not in the pick", byName["fileonly.jpg"].Note)
+	}
+	if byName["neither.jpg"].Reason == "" {
+		t.Error("neither should carry an unsortable reason")
+	}
+
+	// conflict.jpg: choose the file date; skipme.jpg: skip; the
+	// rest take defaults (file-only -> file, google-only -> google).
+	results := ApplyBoth(root, entries, map[string]string{
+		"conflict.jpg": "file",
+		"skipme.jpg":   "skip",
+	})
+	got := map[string]Result{}
+	for _, r := range results {
+		got[r.Name] = r
+	}
+	checks := []struct {
+		name, folder, source string
+		moved                bool
+	}{
+		{"agree.jpg", "2026-11-20", "both", true},
+		{"conflict.jpg", "2026-11-20", "file", true},
+		{"fileonly.jpg", "2026-11-18", "file", true},
+		{"googleonly.jpg", "2026-11-21", "google", true},
+		{"neither.jpg", "", "", false},
+		{"skipme.jpg", "", "", false},
+	}
+	for _, c := range checks {
+		r := got[c.name]
+		if r.Moved != c.moved || r.Folder != c.folder || r.Source != c.source {
+			t.Errorf("%s result = %+v, want moved=%v folder=%q source=%q", c.name, r, c.moved, c.folder, c.source)
+		}
+		if c.moved && !exists(filepath.Join(root, c.folder, c.name)) {
+			t.Errorf("%s not in %s", c.name, c.folder)
+		}
+		if !c.moved && !exists(filepath.Join(root, c.name)) {
+			t.Errorf("%s should stay loose", c.name)
+		}
+	}
+	if !exists(filepath.Join(root, "2026-11-20", "agree.AAE")) {
+		t.Error(".AAE sidecar should move with its photo in a combined sort")
+	}
+	if !strings.Contains(got["skipme.jpg"].Reason, "skipped") {
+		t.Errorf("skip reason = %q", got["skipme.jpg"].Reason)
+	}
+}
+
+// TestPlanBothConflictDefaultsToGoogle: no explicit choice for a
+// conflict uses the Google date; bulk choices are just per-file
+// choices for every conflict (the UI's apply-to-all).
+func TestPlanBothConflictDefaultsToGoogle(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a.jpg"), "photo")
+	writeFile(t, filepath.Join(root, "b.jpg"), "photo")
+	stubMetadata(t, map[string]metadata.Metadata{
+		"a.jpg": {HasDateTime: true, DateTime: time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)},
+		"b.jpg": {HasDateTime: true, DateTime: time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)},
+	})
+	items := []*photos.MediaItem{
+		item("a.jpg", "2026-11-22T15:00:00Z"),
+		item("b.jpg", "2026-11-23T15:00:00Z"),
+	}
+	entries := PlanBoth(root, []string{"a.jpg", "b.jpg"}, items)
+	results := ApplyBoth(root, entries[:1], nil) // defaults
+	if results[0].Folder != "2026-11-22" || results[0].Source != "google" {
+		t.Errorf("default conflict result = %+v, want Google date", results[0])
+	}
+	// Bulk file choice for the remaining one.
+	results = ApplyBoth(root, entries[1:], map[string]string{"b.jpg": "file"})
+	if results[0].Folder != "2026-11-20" || results[0].Source != "file" {
+		t.Errorf("bulk file result = %+v, want file date", results[0])
+	}
+}
+
+// TestPlanBothGPSTimezoneAndDuplicates: the Google date uses the
+// GPS timezone (so a UTC-evening photo agrees with its local file
+// date), duplicate names pair by capture time as in WithPicker,
+// and an ambiguous duplicate with a file date is a file-only row
+// rather than a guess.
+func TestPlanBothGPSTimezoneAndDuplicates(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"sf.jpg", "IMG_0267.HEIC", "tie.jpg"} {
+		writeFile(t, filepath.Join(root, name), "photo")
+	}
+	loc := time.FixedZone("", -7*3600)
+	stubMetadata(t, map[string]metadata.Metadata{
+		// SF GPS; Google 2026-11-20T05:00Z is Nov 19 local, matching
+		// the file date — agree, not conflict.
+		"sf.jpg": {HasGPS: true, Lat: 37.7749, Long: -122.4194,
+			HasDateTime: true, DateTime: time.Date(2026, 11, 19, 21, 0, 0, 0, loc)},
+		"IMG_0267.HEIC": {HasDateTime: true, DateTime: time.Date(2026, 7, 13, 10, 0, 0, 0, loc)},
+		"tie.jpg":       {HasDateTime: true, DateTime: time.Date(2026, 11, 20, 12, 0, 0, 0, time.FixedZone("", 3600))},
+	})
+	items := []*photos.MediaItem{
+		item("sf.jpg", "2026-11-20T05:00:00Z"),
+		{ID: "feb", Filename: "IMG_0267.HEIC", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-02-01T18:00:00Z"}},
+		{ID: "jul", Filename: "IMG_0267.HEIC", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-07-13T17:00:00Z"}},
+		{ID: "t1", Filename: "tie.jpg", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-20T11:00:00Z"}},
+		{ID: "t2", Filename: "tie.jpg", MediaMetadata: photos.MediaMetadata{CreationTime: "2026-11-20T11:00:00Z"}},
+	}
+	entries := PlanBoth(root, []string{"sf.jpg", "IMG_0267.HEIC", "tie.jpg"}, items)
+	if entries[0].Status != "agree" || entries[0].GoogleDate != "2026-11-19" {
+		t.Errorf("sf entry = %+v, want agree on 2026-11-19 (GPS timezone)", entries[0])
+	}
+	if entries[1].Status != "agree" || entries[1].GoogleDate != "2026-07-13" {
+		t.Errorf("duplicate entry = %+v, want July copy, agree", entries[1])
+	}
+	if entries[2].Status != "file-only" || !strings.Contains(entries[2].Note, "ambiguous") {
+		t.Errorf("tie entry = %+v, want file-only with ambiguous note", entries[2])
+	}
+}

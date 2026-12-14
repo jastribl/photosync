@@ -11,6 +11,12 @@
 //   - ByDates needs no Picker: each file is dated from its own
 //     metadata (metadata.Extract). A file with no readable date is
 //     left where it is.
+//   - PlanBoth/ApplyBoth is the combined sort: each file gets a
+//     file date (its own metadata, as ByDates) and a Google date
+//     (the picked item's CreationTime in the GPS timezone, as
+//     WithPicker). The plan is computed before anything moves;
+//     files whose dates agree sort on Apply, disagreements and
+//     one-source files wait for a per-file choice.
 //
 // Moves are safe: a file is never overwritten (a name collision in the
 // target folder leaves the file unsorted, with the reason reported),
@@ -55,6 +61,11 @@ type Result struct {
 	// (for example, the target folder already had that name), even
 	// though the photo itself moved.
 	SidecarReason string `json:"sidecarReason,omitempty"`
+	// Source says which date a combined (both-dates) sort used:
+	// "both" when the file and Google dates agreed, "file" or
+	// "google" for the chosen side of a disagreement. Empty for
+	// the single-source sorts.
+	Source string `json:"source,omitempty"`
 }
 
 // mediaExts are the extensions that count as a picture/video for
@@ -114,6 +125,35 @@ func WithPicker(root string, candidates []string, items []*photos.MediaItem, log
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
+	matchedItem, reason := matchCandidates(root, candidates, items)
+	results := make([]Result, 0, len(candidates))
+	for i, name := range candidates {
+		switch {
+		case reason[i] == "no match in the pick":
+			logf("Unable to find Google Photos photo '%s', leaving untouched\n", name)
+			results = append(results, Result{Name: name, Reason: reason[i]})
+		case reason[i] != "":
+			logf("Ambiguous duplicate matches for '%s', leaving untouched\n", name)
+			results = append(results, Result{Name: name, Reason: reason[i]})
+		default:
+			date, ok := localDateForFile(filepath.Join(root, name), name, matchedItem[i].MediaMetadata.CreationTime, logf)
+			if !ok {
+				results = append(results, Result{Name: name, Reason: "no readable date"})
+				continue
+			}
+			results = append(results, moveIntoDateFolder(root, name, date, logf))
+		}
+	}
+	return results
+}
+
+// matchCandidates pairs each candidate with its picked item by
+// filename, disambiguating duplicates by capture time. reason[i]
+// is "no match in the pick" or "ambiguous duplicate matches in the
+// pick" when candidate i has no usable item; matchedItem[i] is set
+// otherwise. Shared by WithPicker and the combined PlanBoth so
+// both match identically.
+func matchCandidates(root string, candidates []string, items []*photos.MediaItem) ([]*photos.MediaItem, []string) {
 	byFilename := photos.MediaItemsToLowercaseFilenameMap(items)
 	// Group candidates by lowercase name so duplicates (picked
 	// copies and/or case-variant loose files) pair up together.
@@ -167,23 +207,148 @@ func WithPicker(root string, candidates []string, items []*photos.MediaItem, log
 			reason[idxs[j]] = "ambiguous duplicate matches in the pick"
 		}
 	}
-	results := make([]Result, 0, len(candidates))
+	return matchedItem, reason
+}
+
+// BothEntry is one file in a combined (both-dates) sort plan: the
+// date from the file's own metadata and the date from its picked
+// Google Photos item, either possibly empty, and how they compare.
+// Status is "agree" (both present, equal — sorts on Apply with no
+// choice), "conflict" (both present, different), "file-only" or
+// "google-only" (one source has no date), or "unsortable" (neither
+// does; Reason says why). Note explains a one-source entry ("not
+// in the pick", ambiguous duplicates, no Google date).
+type BothEntry struct {
+	Name       string `json:"name"`
+	FileDate   string `json:"fileDate,omitempty"`
+	GoogleDate string `json:"googleDate,omitempty"`
+	Status     string `json:"status"`
+	Note       string `json:"note,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+}
+
+// PlanBoth computes the combined sort plan for candidates against
+// a pick, moving nothing. The file date is ByDates' metadata date;
+// the Google date is the matched item's CreationTime converted to
+// the timezone of the file's GPS position (the UTC date without
+// GPS — unlike WithPicker it never falls back to the EXIF date, so
+// the two candidates stay independent and a disagreement is real).
+// Matching (including duplicate disambiguation) is WithPicker's.
+func PlanBoth(root string, candidates []string, items []*photos.MediaItem) []BothEntry {
+	matchedItem, reason := matchCandidates(root, candidates, items)
+	entries := make([]BothEntry, 0, len(candidates))
 	for i, name := range candidates {
-		switch {
-		case reason[i] == "no match in the pick":
-			logf("Unable to find Google Photos photo '%s', leaving untouched\n", name)
-			results = append(results, Result{Name: name, Reason: reason[i]})
-		case reason[i] != "":
-			logf("Ambiguous duplicate matches for '%s', leaving untouched\n", name)
-			results = append(results, Result{Name: name, Reason: reason[i]})
-		default:
-			date, ok := localDateForFile(filepath.Join(root, name), name, matchedItem[i].MediaMetadata.CreationTime, logf)
-			if !ok {
-				results = append(results, Result{Name: name, Reason: "no readable date"})
-				continue
-			}
-			results = append(results, moveIntoDateFolder(root, name, date, logf))
+		md := extractMetadata(filepath.Join(root, name), name)
+		entry := BothEntry{Name: name}
+		if md.HasDateTime {
+			entry.FileDate = md.DateTime.Format("2006-01-02")
 		}
+		if matchedItem[i] != nil {
+			entry.GoogleDate = googleDateForFile(md, matchedItem[i].MediaMetadata.CreationTime)
+		}
+		switch {
+		case entry.FileDate != "" && entry.GoogleDate != "" && entry.FileDate == entry.GoogleDate:
+			entry.Status = "agree"
+		case entry.FileDate != "" && entry.GoogleDate != "":
+			entry.Status = "conflict"
+		case entry.FileDate != "":
+			entry.Status = "file-only"
+			switch {
+			case reason[i] == "no match in the pick":
+				entry.Note = "not in the pick"
+			case reason[i] != "":
+				entry.Note = reason[i]
+			default:
+				entry.Note = "no Google date"
+			}
+		case entry.GoogleDate != "":
+			entry.Status = "google-only"
+			entry.Note = "no file date"
+		default:
+			entry.Status = "unsortable"
+			if reason[i] == "no match in the pick" {
+				entry.Reason = "not in the pick and no readable file date"
+			} else if reason[i] != "" {
+				entry.Reason = reason[i] + " and no readable file date"
+			} else {
+				entry.Reason = "no readable date"
+			}
+		}
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
+// googleDateForFile converts a picked item's CreationTime (UTC) to
+// the date in the timezone of the file's GPS position; without GPS
+// (or an unloadable timezone) it is the UTC date. "" when there is
+// no usable CreationTime.
+func googleDateForFile(md metadata.Metadata, creationTime string) string {
+	if len(creationTime) < 10 {
+		return ""
+	}
+	utcDate := creationTime[:10]
+	if !md.HasGPS {
+		return utcDate
+	}
+	location, err := time.LoadLocation(latlong.LookupZoneName(md.Lat, md.Long))
+	if err != nil {
+		return utcDate
+	}
+	t, err := time.Parse(time.RFC3339, creationTime)
+	if err != nil {
+		return utcDate
+	}
+	return t.In(location).Format("2006-01-02")
+}
+
+// ApplyBoth executes a PlanBoth plan. choices maps a filename to
+// "file", "google", or "skip" for conflict and one-source entries;
+// a missing choice defaults to Google for conflicts (edited times
+// are usually intentional) and to the present source for
+// one-source entries. Agreed entries always sort; skipped and
+// unsortable entries stay loose with a reason. Moves are the
+// shared safe kind: named-folder targeting, never overwrite,
+// .AAE sidecars follow, one failure never aborts the rest.
+func ApplyBoth(root string, entries []BothEntry, choices map[string]string) []Result {
+	results := make([]Result, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Status == "unsortable" {
+			results = append(results, Result{Name: entry.Name, Reason: entry.Reason})
+			continue
+		}
+		choice := choices[entry.Name]
+		if entry.Status == "agree" {
+			choice = "both"
+		} else if choice == "" {
+			if entry.Status == "file-only" {
+				choice = "file"
+			} else {
+				choice = "google"
+			}
+		}
+		var date string
+		switch choice {
+		case "both":
+			date = entry.FileDate
+		case "file":
+			date = entry.FileDate
+		case "google":
+			date = entry.GoogleDate
+		case "skip":
+			results = append(results, Result{Name: entry.Name, Reason: "skipped — left loose"})
+			continue
+		default:
+			results = append(results, Result{Name: entry.Name, Reason: fmt.Sprintf("unknown choice %q", choice)})
+			continue
+		}
+		if date == "" {
+			results = append(results, Result{Name: entry.Name, Reason: "no " + choice + " date"})
+			continue
+		}
+		result := moveIntoDateFolder(root, entry.Name, date, nil)
+		result.Source = choice
+		results = append(results, result)
 	}
 	return results
 }
