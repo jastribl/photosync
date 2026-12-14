@@ -251,6 +251,12 @@ func TestAlbumAdd(t *testing.T) {
 	if len(s.album.items) != 2 {
 		t.Errorf("adding to the album should keep the picked items, got %d", len(s.album.items))
 	}
+	if s.album.pickerURI != "https://photos.google.com/picker/add/autoclose" {
+		t.Errorf("album pickerURI = %q, want /autoclose suffix exactly once", s.album.pickerURI)
+	}
+	if !strings.Contains(rec.Body.String(), `"pickerUri":"https://photos.google.com/picker/add/autoclose"`) {
+		t.Errorf("album add response = %s, want pickerUri with /autoclose", rec.Body.String())
+	}
 	if !s.album.appendMode || s.album.sessionID != "sess-add" || s.album.done {
 		t.Errorf("adding should start an accumulating pick on the new session, got %+v", s.album)
 	}

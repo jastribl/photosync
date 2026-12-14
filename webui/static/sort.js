@@ -113,7 +113,7 @@ function render() {
     if (waiting) {
       html += state.pickPhase === "fetching"
         ? `<p class="pick-waiting"><span class="spinner" aria-hidden="true"></span>Your pick is ready — fetching…</p>`
-        : `<p class="pick-waiting"><span class="spinner" aria-hidden="true"></span>Waiting for the pick… <span data-pick-countdown></span> <a href="${esc(state.pickerUri || "")}" target="_blank" rel="noopener">Open the Picker ↗</a></p>`;
+        : `<p class="pick-waiting"><span class="spinner" aria-hidden="true"></span>Waiting for the pick… <span data-pick-countdown></span> <a href="${esc(state.pickerUri || "")}" target="_blank">Open the Picker ↗</a></p>`;
     }
     html += `<ul class="unsorted-list">` +
       unsorted.map((name) => `<li>${esc(name)}</li>`).join("") + `</ul>`;

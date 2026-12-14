@@ -275,6 +275,19 @@ func pickAlbum(t *testing.T, s *Server, albumID string, wantCount int) {
 	if status != http.StatusOK || !body["ok"].(bool) {
 		t.Fatalf("pick start: status %d, body %v", status, body)
 	}
+	// Start response and the waiting state view (the fallback
+	// link) both carry /autoclose exactly once.
+	if uri, _ := body["pickerUri"].(string); !strings.HasSuffix(uri, "/autoclose") || strings.Count(uri, "/autoclose") != 1 {
+		t.Fatalf("pick start pickerUri = %q, want one /autoclose suffix", uri)
+	}
+	for _, a := range labelAlbums(t, s) {
+		album := a.(map[string]any)
+		if album["id"] == albumID {
+			if uri, _ := album["pickerUri"].(string); !strings.HasSuffix(uri, "/autoclose") || strings.Count(uri, "/autoclose") != 1 {
+				t.Fatalf("state pickerUri = %q, want one /autoclose suffix", uri)
+			}
+		}
+	}
 	status, body = getJSON(t, s, "/api/label/albums/"+albumID+"/pick/status")
 	if status != http.StatusOK || !body["ok"].(bool) || !body["done"].(bool) {
 		t.Fatalf("pick status: status %d, body %v", status, body)

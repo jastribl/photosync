@@ -492,7 +492,7 @@ func (s *Server) labelPickStartLocked(album *labelAlbumState, appendMode bool) (
 		return "", err
 	}
 	album.sessionID = session.ID
-	album.pickerURI = session.PickerURI
+	album.pickerURI = photos.AutocloseURI(session.PickerURI)
 	album.sessionExpires = session.ExpireTime
 	album.fetching = false
 	album.done = false
@@ -501,7 +501,7 @@ func (s *Server) labelPickStartLocked(album *labelAlbumState, appendMode bool) (
 	if !appendMode {
 		album.items = nil
 	}
-	return session.PickerURI + "/autoclose", nil
+	return photos.AutocloseURI(session.PickerURI), nil
 }
 
 // labelPollStep mirrors albumdiff's pollStep for one album's pick:

@@ -411,7 +411,7 @@ function renderAlbums() {
     } else if (pickPhase === "fetching") {
       status = `<span class="pick-waiting"><span class="spinner" aria-hidden="true"></span>Your pick is ready — fetching…</span>`;
     } else if (pickPhase === "waiting") {
-      status = `<span class="pick-waiting"><span class="spinner" aria-hidden="true"></span>Waiting for the pick… <span data-pick-countdown="${esc(a.id)}"></span></span> <a href="${esc(a.pickerUri || "")}" target="_blank" rel="noopener">Open the Picker ↗</a>`;
+      status = `<span class="pick-waiting"><span class="spinner" aria-hidden="true"></span>Waiting for the pick… <span data-pick-countdown="${esc(a.id)}"></span></span> <a href="${esc(a.pickerUri || "")}" target="_blank">Open the Picker ↗</a>`;
     } else {
       status = `<span class="pick-none">Not picked yet</span>`;
     }
@@ -988,13 +988,21 @@ function startRunPoller() {
   pollRunStatus();
 }
 
+// The Picker tab is opened synchronously inside the click (a blank
+// tab first, navigated once the session exists), like sort and
+// album diff: opening after the fetch loses the user gesture (popup
+// blockers), and "noopener" severs the opener, which stops the
+// Picker's /autoclose from closing its own tab. If the tab was
+// blocked, the waiting line's "Open the Picker" link is the fallback.
 async function startPick(albumId, addMode) {
+  const tab = window.open("", "_blank");
   const data = await postJSON(`/api/label/albums/${encodeURIComponent(albumId)}/pick/${addMode ? "add" : "start"}`);
   if (!data.ok) {
+    if (tab) tab.close();
     showError(data.error || "Could not start the Picker session.");
     return;
   }
-  window.open(data.pickerUri, "_blank", "noopener");
+  if (tab) tab.location.href = data.pickerUri;
   startPickPoller(albumId);
   await loadState();
 }

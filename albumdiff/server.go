@@ -643,9 +643,9 @@ func (s *Server) handleAlbumStart(w http.ResponseWriter, r *http.Request) {
 	// re-runs on the same pictures once the new album is picked, so
 	// swapping albums never forces a re-pick of the pictures. The
 	// pictures only change when they are re-picked on purpose.
-	s.album = pickState{sessionID: session.ID, pickerURI: session.PickerURI + "/autoclose", sessionExpires: session.ExpireTime}
+	s.album = pickState{sessionID: session.ID, pickerURI: photos.AutocloseURI(session.PickerURI), sessionExpires: session.ExpireTime}
 	s.mu.Unlock()
-	writeJSON(w, map[string]string{"pickerUri": session.PickerURI + "/autoclose"})
+	writeJSON(w, map[string]string{"pickerUri": photos.AutocloseURI(session.PickerURI)})
 }
 
 // handleAlbumAdd picks another batch into the album on top of what is
@@ -663,13 +663,13 @@ func (s *Server) handleAlbumAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	s.album.sessionID = session.ID
-	s.album.pickerURI = session.PickerURI + "/autoclose"
+	s.album.pickerURI = photos.AutocloseURI(session.PickerURI)
 	s.album.sessionExpires = session.ExpireTime
 	s.album.fetching = false
 	s.album.done = false
 	s.album.appendMode = true
 	s.mu.Unlock()
-	writeJSON(w, map[string]string{"pickerUri": session.PickerURI + "/autoclose"})
+	writeJSON(w, map[string]string{"pickerUri": photos.AutocloseURI(session.PickerURI)})
 }
 
 // handleReset clears the current comparison — the album, the
@@ -696,13 +696,13 @@ func (s *Server) handlePicturesStart(w http.ResponseWriter, r *http.Request) {
 	// clears them. That is how a comparison bigger than the 2,000-item
 	// per-session cap is built: pick, pick again, and the sets merge.
 	s.pictures.sessionID = session.ID
-	s.pictures.pickerURI = session.PickerURI + "/autoclose"
+	s.pictures.pickerURI = photos.AutocloseURI(session.PickerURI)
 	s.pictures.sessionExpires = session.ExpireTime
 	s.pictures.fetching = false
 	s.pictures.done = false
 	s.pictures.appendMode = true
 	s.mu.Unlock()
-	writeJSON(w, map[string]string{"pickerUri": session.PickerURI + "/autoclose"})
+	writeJSON(w, map[string]string{"pickerUri": photos.AutocloseURI(session.PickerURI)})
 }
 
 // handlePicturesReselect drops the picked pictures and starts a fresh
@@ -720,9 +720,9 @@ func (s *Server) handlePicturesReselect(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.mu.Lock()
-	s.pictures = pickState{sessionID: session.ID, pickerURI: session.PickerURI + "/autoclose", appendMode: true, sessionExpires: session.ExpireTime}
+	s.pictures = pickState{sessionID: session.ID, pickerURI: photos.AutocloseURI(session.PickerURI), appendMode: true, sessionExpires: session.ExpireTime}
 	s.mu.Unlock()
-	writeJSON(w, map[string]string{"pickerUri": session.PickerURI + "/autoclose"})
+	writeJSON(w, map[string]string{"pickerUri": photos.AutocloseURI(session.PickerURI)})
 }
 
 // pollStep checks one pick's session: if the user has picked, it

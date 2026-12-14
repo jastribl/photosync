@@ -292,7 +292,7 @@ func (s *Server) handleSortPickStart(w http.ResponseWriter, r *http.Request) {
 	s.sort.generation++
 	s.sort.sessionID = session.ID
 	s.sort.sessionExpires = session.ExpireTime
-	s.sort.pickerURI = session.PickerURI
+	s.sort.pickerURI = photos.AutocloseURI(session.PickerURI)
 	s.sort.fetching = false
 	s.sort.done = false
 	s.sort.items = nil
@@ -302,7 +302,7 @@ func (s *Server) handleSortPickStart(w http.ResponseWriter, r *http.Request) {
 	s.sort.pickMode = sortMode(req.Mode)
 	s.sort.plan = nil
 	s.sort.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "pickerUri": session.PickerURI + "/autoclose"})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "pickerUri": photos.AutocloseURI(session.PickerURI)})
 }
 
 // handleSortPickStatus polls the sort pick; once the pick is set it

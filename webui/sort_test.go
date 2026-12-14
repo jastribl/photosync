@@ -178,6 +178,12 @@ func TestSortWithPicker(t *testing.T) {
 	if !body["ok"].(bool) || !strings.HasSuffix(body["pickerUri"].(string), "/autoclose") {
 		t.Fatalf("pick start = %v, want ok + /autoclose uri", body)
 	}
+	// The state view's fallback link URI carries /autoclose too,
+	// exactly once — without it the Picker tab stays open.
+	_, body = getJSON(t, s, "/api/sort/state")
+	if uri, _ := body["state"].(map[string]any)["pickerUri"].(string); !strings.HasSuffix(uri, "/autoclose") || strings.Count(uri, "/autoclose") != 1 {
+		t.Fatalf("state pickerUri = %q, want one /autoclose suffix", uri)
+	}
 	_, body = getJSON(t, s, "/api/sort/picker/status")
 	if !body["done"].(bool) {
 		t.Fatalf("pick status = %v, want done", body)
