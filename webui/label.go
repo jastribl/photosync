@@ -367,19 +367,8 @@ func (s *Server) labelFoldersSnapshot() ([]*folderState, []string) {
 // folders' own labels are enabled, so unchecking a folder removes
 // its label without shifting any other label's anchor.
 func (s *Server) labelPlanLocked(album *labelAlbumState, edits map[string]string, unchecked map[string]bool) (preview []labelPlanItem, placements []labelling.LabelPlacement, placementItems [][]*photos.MediaItem, placementFolderIDs []string) {
-	preview, placements, placementItems, placementFolderIDs, _, _ = s.labelPlanDataLocked(album, edits, unchecked)
-	return preview, placements, placementItems, placementFolderIDs
-}
-
-// labelPlanDataLocked is labelPlanLocked plus the folder snapshot
-// and per-folder membership the visualization needs to place each
-// picked photo in its folder (for the labelled-range filter).
-// placementFolderIDs travels parallel to placements so run
-// results can name their plan row.
-func (s *Server) labelPlanDataLocked(album *labelAlbumState, edits map[string]string, unchecked map[string]bool) (preview []labelPlanItem, placements []labelling.LabelPlacement, placementItems [][]*photos.MediaItem, placementFolderIDs []string, folders []*folderState, infos []*labelling.FolderInfo) {
-	var dirs []string
-	folders, dirs = s.labelFoldersSnapshot()
-	infos = labelling.FolderInfosForDirs(dirs, album.Items)
+	folders, dirs := s.labelFoldersSnapshot()
+	infos := labelling.FolderInfosForDirs(dirs, album.Items)
 	plan := labelling.BuildLabelPlan(infos, s.labelRootSlash())
 	byText := map[string]labelling.LabelPlacement{}
 	for _, p := range plan {
@@ -429,7 +418,7 @@ func (s *Server) labelPlanDataLocked(album *labelAlbumState, edits map[string]st
 		placementItems = append(placementItems, itemsByFolder[f.name])
 		placementFolderIDs = append(placementFolderIDs, f.id)
 	}
-	return preview, placements, placementItems, placementFolderIDs, folders, infos
+	return preview, placements, placementItems, placementFolderIDs
 }
 
 // labelPickStartLocked opens a Picker session for one album. With
@@ -1213,7 +1202,6 @@ func (s *Server) labelRoutes() {
 	s.mux.HandleFunc("POST /api/label/saved/rename", s.savedRenameHandler(s.requireLabel))
 	s.mux.HandleFunc("GET /api/label/plan/{id}", s.handleLabelPlan)
 	s.mux.HandleFunc("GET /api/label/albums/{id}/thumb/{itemId}", s.handleLabelThumb)
-	s.mux.HandleFunc("POST /api/label/albums/{id}/visualization", s.handleLabelVisualization)
 	s.mux.HandleFunc("POST /api/label/run/{id}", s.handleLabelRunStart)
 	s.mux.HandleFunc("GET /api/label/run/status", s.handleLabelRunStatus)
 	s.mux.HandleFunc("POST /api/label/run/stop", s.handleLabelRunStop)

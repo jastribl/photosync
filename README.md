@@ -356,14 +356,7 @@ The flow, per album:
    choices and label edits alike are temporary browser state for
    the page session only, never cached: they travel with the run
    request, and reloading the page (or switching folders) forgets
-   them, back to the membership defaults. **View visualization**
-   opens a modal showing the picked photos newest-first with label
-   banners at their planned positions (unchecked rows ghosted),
-   read-only; close it with the ×, Escape, or a backdrop click.
-   Its labelled-range filter (on by default) shows only the photos
-   from the first to the last labelled folder — including photos
-   from folders not being labelled in between — and unticking it
-   shows the whole album. The preview always shows exactly the
+   them, back to the membership defaults. The preview always shows exactly the
    text the run will write.
 3. Run it: one label at a time, in plan order. The progress line
    counts added / skipped / failed / pending, and each plan row

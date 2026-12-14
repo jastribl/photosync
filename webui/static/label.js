@@ -89,9 +89,6 @@ let runFolderIds = {}; // album ID -> [folderId] enabled at run start
 const albumFilter = window.PhotosyncAlbumFilter.create(
   document.querySelector("[data-album-filter]"),
   { onChange: () => { if (state) renderAlbums(); } });
-let visualizeView = null; // last visualization fetched for the modal
-let visualizeAlbumId = null;
-let visualizeRangeOnly = true; // labelled-range filter, on by default
 
 const $ = (id) => document.getElementById(id);
 
@@ -633,13 +630,9 @@ async function renameSaved(savedId, name) {
 // with its checkbox unchecked and locked. Checkbox choices are
 // session state (planUnchecked); the server preview carries the
 // membership defaults and this overlays them.
-// The visualization is a modal on this page: the session plan
-// state (unchecked rows, edited texts) posts in-page and the entry
-// sequence comes back as JSON. The labelled-range filter is on by
-// default: only photos from the first to the last labelled folder
-// show (including unlabelled folders between them); unticking it
-// shows the whole album. Ghost banners show for unchecked rows
-// inside the shown range.
+// The session plan state for one album — edited label texts and
+// unchecked folders — posted with the run request; the server
+// applies it to that run only and stores none of it.
 function sessionPlanState(albumId) {
   const texts = {};
   for (const [key, text] of Object.entries(labelTextEdits)) {
@@ -654,77 +647,10 @@ function sessionPlanState(albumId) {
   return { texts, unchecked };
 }
 
-async function openVisualization(albumId) {
-  visualizeAlbumId = albumId;
-  visualizeView = null;
-  visualizeRangeOnly = true;
-  const dlg = $("visualize-dialog");
-  $("visualize-title").textContent = "Visualization";
-  $("visualize-note").textContent = "Loading…";
-  $("visualize-grid").innerHTML = "";
-  const toggle = $("visualize-range-only");
-  toggle.checked = true;
-  toggle.disabled = false;
-  if (typeof dlg.showModal === "function") {
-    if (!dlg.open) dlg.showModal();
-  } else {
-    dlg.setAttribute("open", "");
-  }
-  const data = await postJSON(`/api/label/albums/${encodeURIComponent(albumId)}/visualization`, sessionPlanState(albumId));
-  if (visualizeAlbumId !== albumId) return; // closed or reopened meanwhile
-  if (!data.ok) {
-    $("visualize-note").textContent = data.error || "Could not load the visualization.";
-    return;
-  }
-  visualizeView = data.view;
-  renderVisualization();
-}
-
-function closeVisualization() {
-  const dlg = $("visualize-dialog");
-  if (typeof dlg.close === "function" && dlg.open) {
-    dlg.close();
-  } else {
-    dlg.removeAttribute("open");
-  }
-  visualizeAlbumId = null;
-  visualizeView = null;
-}
-
-function renderVisualization() {
-  if (!visualizeView) return;
-  const view = visualizeView;
-  $("visualize-title").textContent = `${view.title} — visualization`;
-  const toggle = $("visualize-range-only");
-  toggle.checked = visualizeRangeOnly && view.rangeAvailable;
-  toggle.disabled = !view.rangeAvailable;
-  const rangeOnly = visualizeRangeOnly && view.rangeAvailable;
-  const shown = rangeOnly ? view.rangePhotoCount : view.photoCount;
-  let note = rangeOnly
-    ? `Showing ${shown} of ${view.photoCount} picked photos (the labelled range), newest first, with ${view.enabled} label${view.enabled === 1 ? "" : "s"} the run would add`
-    : `Showing all ${view.photoCount} picked photos, newest first, with ${view.enabled} label${view.enabled === 1 ? "" : "s"} the run would add`;
-  if (view.ghosts) note += ` (${view.ghosts} more shown ghosted — not enabled for this run)`;
-  if (!view.rangeAvailable) note += ". No folders are enabled, so there is no labelled range to filter to";
-  note += ". Nothing is applied from here.";
-  $("visualize-note").textContent = note;
-  let html = "";
-  for (const entry of view.entries || []) {
-    if (rangeOnly && !entry.inRange) continue;
-    if (entry.type === "banner") {
-      html += entry.ghost
-        ? `<div class="visualize-banner visualize-ghost"><span class="visualize-banner-text">${esc(entry.text)}</span> <span class="visualize-ghost-note">not enabled for this run</span></div>`
-        : `<div class="visualize-banner"><span class="visualize-banner-text">${esc(entry.text)}</span></div>`;
-    } else {
-      html += `<figure class="visualize-photo"><img loading="lazy" src="/api/label/albums/${encodeURIComponent(visualizeAlbumId)}/thumb/${encodeURIComponent(entry.itemId)}?w=400" alt="${esc(entry.filename)}" onerror="this.parentElement.classList.add('thumb-missing')"><figcaption>${esc(entry.filename)}</figcaption></figure>`;
-    }
-  }
-  $("visualize-grid").innerHTML = html;
-}
-
 // The walkthrough: one album at a time. The header shows progress
 // and the album; the body is that album's full plan — every folder
 // a row with a checkbox (no-photo rows greyed and locked), editable
-// label text, anchor hover preview, visualization — with per-row
+// label text, anchor hover preview — with per-row
 // run status once its run starts. Navigation: Back to setup (picks
 // and session state preserved), Skip album, Next album (after the
 // run finishes, stopped runs included). After the last album, a
@@ -819,7 +745,6 @@ function renderWalkthrough() {
     if (items.some((i) => i.labelable)) {
       html += `<div class="plan-actions">
         <button type="button" class="primary" data-action="run-album" ${enabled.length === 0 || runStarted || (currentRun() && currentRun().running) ? "disabled" : ""}>Label ${enabled.length} folder${enabled.length === 1 ? "" : "s"} into ${esc(a.title)}</button>
-        <button type="button" data-action="visualize">View visualization</button>
       </div>`;
     } else {
       html += `<p class="hint">Nothing to label: no folder has photos in this album.</p>`;
@@ -1054,10 +979,6 @@ document.addEventListener("click", async (e) => {
     advanceWalk();
     return;
   }
-  if (action === "close-visualize") {
-    closeVisualization();
-    return;
-  }
   if (action === "close-saved-dialog") {
     closeSavedDialog();
     return;
@@ -1152,10 +1073,6 @@ document.addEventListener("click", async (e) => {
   if (action === "open-saved-dialog") {
     const album = (state.albums || []).find((a) => a.id === albumId);
     openSavedDialog(albumId, album ? album.title : "");
-    return;
-  }
-  if (action === "visualize") {
-    await openVisualization(albumId);
     return;
   }
   if (action === "reset-label-text") {
@@ -1312,21 +1229,42 @@ $("saved-action-dialog").addEventListener("click", (e) => {
 $("saved-action-dialog").addEventListener("close", () => {
   pendingSavedAction = null;
 });
-$("visualize-dialog").addEventListener("click", (e) => {
-  if (e.target === e.currentTarget) closeVisualization();
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.closest && e.target.closest(".plan-text-input")) {
+    e.target.blur();
+  }
+  if (e.target.classList && e.target.classList.contains("rename-input")) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      renameSaved(renamingSavedId, e.target.value);
+    } else if (e.key === "Escape") {
+      renamingSavedId = null;
+      renamingSavedDraft = null;
+      renderSavedDialog();
+    }
+  }
 });
-$("visualize-dialog").addEventListener("close", () => {
-  visualizeAlbumId = null;
-  visualizeView = null;
+
+// Backdrop click closes the dialog (a click on the dialog element
+// itself, outside its content); Esc is native for showModal, and
+// handled here for the fallback path.
+$("saved-dialog").addEventListener("click", (e) => {
+  if (e.target === e.currentTarget) closeSavedDialog();
 });
-$("visualize-range-only").addEventListener("change", (e) => {
-  visualizeRangeOnly = e.target.checked;
-  renderVisualization();
+$("saved-dialog").addEventListener("close", () => {
+  savedDialogAlbumId = null;
+  renamingSavedId = null;
+  renamingSavedDraft = null;
+});
+$("saved-action-dialog").addEventListener("click", (e) => {
+  if (e.target === e.currentTarget) closeSavedActionDialog();
+});
+$("saved-action-dialog").addEventListener("close", () => {
+  pendingSavedAction = null;
 });
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if ($("visualize-dialog").open) closeVisualization();
-  else if ($("saved-action-dialog").open) closeSavedActionDialog();
+  if ($("saved-action-dialog").open) closeSavedActionDialog();
   else if ($("saved-dialog").open) closeSavedDialog();
 });
 
