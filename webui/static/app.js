@@ -345,12 +345,10 @@
       return;
     }
     if (d.status === "no-gps") {
-      detail.appendChild(el("p", null, "No photo in this folder has GPS data, so there is nothing to look up. Skipped."));
-      return;
+      detail.appendChild(el("p", null, "No photo in this folder has GPS data, so there is nothing to look up. Name it by hand below — every date folder needs a name before labelling."));
     }
     if (d.status === "empty") {
-      detail.appendChild(el("p", null, "This folder has no photos. Skipped."));
-      return;
+      detail.appendChild(el("p", null, "This folder has no photos. Name it by hand below — every date folder needs a name before labelling."));
     }
     // Skipped folders reopen like pending ones: opening one puts
     // it back in the queue (the server flips it to pending), so
@@ -403,7 +401,13 @@
     // A fresh folder needs at least one pick before it can be
     // renamed; a reopened one already has a name, so confirming
     // keeps (or edits) it.
-    confirm.disabled = d.status === "pending" && !proposedName(d);
+    confirm.disabled = (d.status === "pending" && !proposedName(d)) ||
+      ((d.status === "no-gps" || d.status === "empty") && input.value.trim() === d.date + " -");
+    input.addEventListener("input", function () {
+      if (d.status === "no-gps" || d.status === "empty") {
+        confirm.disabled = input.value.trim() === d.date + " -" || input.value.trim() === d.date;
+      }
+    });
     confirm.addEventListener("click", function () {
       confirmRename(d.id, input.value);
     });

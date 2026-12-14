@@ -602,6 +602,15 @@ func TestNoGPSFolder(t *testing.T) {
 	if places.calls != 0 {
 		t.Errorf("calls = %d, want 0 — no Places lookup for a folder with no GPS", places.calls)
 	}
+	// Gating requires every date folder named before labelling, so
+	// a no-GPS folder must still be nameable by hand.
+	status, out := postJSON(t, s, "/api/folders/2026-11-29/confirm", `{"name":"2026-11-29 - Manual Name","picks":[]}`)
+	if status != http.StatusOK || out["renamed"] != true {
+		t.Errorf("manual confirm of no-GPS folder = %d %v, want renamed", status, out)
+	}
+	if _, err := os.Stat(filepath.Join(root, "2026-11-29 - Manual Name")); err != nil {
+		t.Errorf("renamed folder missing: %v", err)
+	}
 }
 
 func TestThumbServesJPEGAndPlaceholderForHEIC(t *testing.T) {

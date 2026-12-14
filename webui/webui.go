@@ -717,8 +717,12 @@ type folderDetail struct {
 // folders, skipped ones (skipping is a pause, not a finish — opening
 // one puts it back to pending), and renamed ones reopened for more
 // edits. No-GPS and empty folders are finished states.
+// editable reports whether the folder can be confirmed/skipped.
+// No-GPS and empty folders are editable too: gating requires every
+// date folder named before labelling, so they must be nameable by
+// hand (the name box) even though there is nothing to look up.
 func (f *folderState) editable() bool {
-	return f.status == statusPending || f.status == statusSkipped || f.status == statusRenamed || f.status == statusUnchanged
+	return f.status == statusPending || f.status == statusSkipped || f.status == statusRenamed || f.status == statusUnchanged || f.status == statusNoGPS || f.status == statusEmpty
 }
 
 func (s *Server) handleFolder(w http.ResponseWriter, r *http.Request) {
