@@ -1,5 +1,5 @@
-// Shared quota header: the header tallies (Library API today,
-// Places and Geocoding this month) with mini usage bars and a link to the API
+// Shared quota header: the header tallies (Library API today;
+// Places, Geocoding, and Maps JS this month) with mini usage bars and a link to the API
 // quotas page, identical at the top of every page — app steps,
 // Manage Albums, Album diff, the quota page itself, and the
 // standalone/backup tools. Pages carry a
@@ -55,10 +55,12 @@
   function shortLabel(q) {
     if (q.id === "library") return "Library API today";
     if (q.id === "geocoding") return "Geocoding this month";
+    if (q.id === "mapsjs") return "Maps JS this month";
     return "Places this month";
   }
   // The header shows only the tallies marked header (Library,
-  // Places, and Geocoding — pinned Dec 14, 2026).
+  // Places, Geocoding, and Maps JS — the last two pinned
+  // Dec 14, 2026).
   function headerQuotas() {
     return (quotas || []).filter(function (q) { return q.header; });
   }

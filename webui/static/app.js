@@ -521,7 +521,7 @@
     document.head.appendChild(script);
   }
 
-  // Map loads tally server-side (quotas page card); report creations
+  // Map loads tally server-side (quotas card + header bar); report creations
   // in one debounced post per batch.
   function reportMapLoads(n) {
     mapsJS.pendingLoads += n;

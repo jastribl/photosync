@@ -10,9 +10,9 @@ import (
 	"github.com/jastribl/photosync/suggest"
 )
 
-// Map loads tally on the quotas page only (header flag off),
-// seedable like the others, and the load endpoint counts what
-// the page reports.
+// Map loads tally on the quotas page and in the pinned header
+// (header flag on, Dec 14, 2026), seedable like the others, and
+// the load endpoint counts what the page reports.
 func TestQuotaMapsJSCardSeedAndLoad(t *testing.T) {
 	s, _, _ := quotasTestServer(t)
 	_, body := getJSON(t, s, "/api/quotas/state")
@@ -20,8 +20,8 @@ func TestQuotaMapsJSCardSeedAndLoad(t *testing.T) {
 	if mapsjs["limit"] != float64(suggest.MonthlyMapsJSFreeTierLoads) {
 		t.Errorf("mapsjs limit = %v, want %d", mapsjs["limit"], suggest.MonthlyMapsJSFreeTierLoads)
 	}
-	if _, ok := mapsjs["header"]; ok {
-		t.Error("mapsjs must not be in the pinned header")
+	if mapsjs["header"] != true {
+		t.Error("mapsjs must be in the pinned header")
 	}
 	seeded := postQuotasSeed(t, s, `{"quota":"mapsjs","count":7}`)
 	if seeded["ok"] != true || seeded["new"] != float64(7) {

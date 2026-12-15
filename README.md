@@ -194,7 +194,7 @@ hovering a pin shows its name, and clicking a pin selects
 that candidate like its list row; map
 loads tallied in `cache/maps-js-usage.json` against the
 10,000/month Essentials free tier, card on the API quotas page
-only). One-time Google Cloud setup: enable **Maps JavaScript
+and bar in the header). One-time Google Cloud setup: enable **Maps JavaScript
 API** and **Geocoding API** on the key's project and add both to
 the key's API restrictions. (Maps Embed API is no longer used —
 disable it / drop it from the key restrictions if you enabled it
@@ -490,9 +490,9 @@ against 10,000/day (`cache/photos-usage.json`), Places Nearby
 Search calls this month against the 5,000/month free tier
 (`cache/places-usage.json`), Geocoding reverse lookups this
 month against the 10,000/month Essentials tier
-(`cache/geocoding-usage.json`) — those three also show in the
-header — and Maps JavaScript map loads this month against
-10,000/month (`cache/maps-js-usage.json`, page only) — with what
+(`cache/geocoding-usage.json`), and Maps JavaScript map loads
+this month against 10,000/month (`cache/maps-js-usage.json`) —
+all four also show in the header — with what
 counts against each,
 counting-since, a link to each
 API's Google Cloud Console quotas page (select the right

@@ -1,10 +1,9 @@
 package webui
 
 // The API quotas page (Dec 12, 2026, Justin's ask): one place to
-// see the tracked tallies — Library daily, Places monthly
-// and Geocoding monthly (all also in the shared quota
-// header), and Maps JavaScript map loads monthly (page
-// only) — check them
+// see the tracked tallies — Library daily, and Places,
+// Geocoding, and Maps JavaScript map loads monthly (all also
+// in the shared quota header) — check them
 // against the Google
 // Cloud Console, and seed either count to an exact value. Seeding
 // exists for moving the app to a new machine without the cache

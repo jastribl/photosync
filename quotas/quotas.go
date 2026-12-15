@@ -5,11 +5,9 @@
 // the Geocoding reverse-lookup monthly count
 // (cache/geocoding-usage.json, also suggest.Usage), and the
 // Maps JavaScript API map-load monthly count
-// (cache/maps-js-usage.json). The pinned header shows the first
-// three (View.Header; Justin pinned geocoding there Dec 14,
-// 2026 — there is space, may remove later); map loads live on
-// the quotas page only — a fourth bar would clutter every page
-// for a 10,000/month Essentials quota naming barely dents.
+// (cache/maps-js-usage.json). The pinned header shows all four
+// (View.Header; Justin pinned geocoding, then map loads, there
+// Dec 14, 2026 — there is space, may remove later).
 // One state shape feeds the quota header on every page and the
 // API quotas management page, served by the photosync app and by
 // the standalone tools alike so the numbers cannot drift between
@@ -117,8 +115,9 @@ func State(libraryPath, placesPath, geocodingPath, mapsJSPath string, now time.T
 		},
 		{
 			ID:            "mapsjs",
+			Header:        true,
 			Name:          "Maps JavaScript API — map loads",
-			CountsAgainst: "Every cluster map created on the Name step (one per stop shown; re-renders reuse the map and do not count). Shown here only, not in the header.",
+			CountsAgainst: "Every cluster map created on the Name step (one per stop shown; re-renders reuse the map and do not count).",
 			PeriodLabel:   "this month",
 			PeriodDisplay: now.Format("Jan 2006"),
 			Count:         mapsJSMonth,

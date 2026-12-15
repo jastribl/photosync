@@ -17,8 +17,8 @@ import (
 // re-renders so picks don't recount loads.
 //
 // Map loads are Essentials (10,000 free/month), tallied in
-// cache/maps-js-usage.json with a quotas-page card only — a
-// fourth header bar would clutter every page. The page reports
+// cache/maps-js-usage.json with a quotas-page card and a pinned
+// header bar (Dec 14, 2026, Justin). The page reports
 // how many maps it created via POST /api/maps-js/load; the tally
 // is a local count like the others, the console is authoritative.
 //
