@@ -473,11 +473,12 @@
   // so picks never recount a map load. No key, or the API not
   // enabled (gm_authFailure), hides the maps — naming unchanged.
   var mapsJS = { state: "idle", waiters: [], byKey: {}, pendingLoads: 0, loadTimer: null };
-  // Tight fit around the pins shown: small padding on all sides,
-  // refit only when the candidate set changes (5/10/20 re-search).
+  // Tight fit around the pins shown: minimal padding on all
+  // sides (Justin, Dec 14, 2026: 24px read too far out), refit
+  // only when the candidate set changes (5/10/20 re-search).
   // maxZoom caps single/coincident pins short of street level.
-  var MAP_FIT_PADDING = 24;
-  var MAP_MAX_ZOOM = 17;
+  var MAP_FIT_PADDING = 8;
+  var MAP_MAX_ZOOM = 18;
 
   // Full-width maps resize with the window; Google needs an
   // explicit resize trigger or tiles grey out. Center/zoom are
