@@ -118,6 +118,7 @@
         seeding = null;
         if (!body.ok) throw new Error(body.error || "seeding failed");
         quotas = body.quotas || quotas;
+        if (window.photosyncUpdateQuotas) window.photosyncUpdateQuotas(quotas);
         render();
         var done = document.querySelector('[data-seed-done="' + q.id + '"]');
         if (done) {

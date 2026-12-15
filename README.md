@@ -82,8 +82,10 @@ calls today against the 10,000/day limit, Places calls this
 month against the 5,000/month free tier, and Geocoding calls
 this month against the 10,000/month tier, with mini usage bars
 (warning styling past 80%) and a link to the quota page — one
-shared component (`webassets/quotas-header.js`, polling
-`/api/quotas/state`), also on Manage Albums, Album diff, and the
+shared component (`webassets/quotas-header.js`; loaded once
+per page from `/api/quotas/state` and refreshed immediately
+after any action that consumes quota — no polling), also on
+Manage Albums, Album diff, and the
 quota page itself. Everything is dark by default; the
 theme toggle at the bottom left of the sidebar switches to light.
 The choice is a single server-side value in the general website
@@ -187,7 +189,9 @@ Startup flags (on `photosync` itself):
 
 The same key also powers the naming step's multi-pin cluster maps
 (Maps JavaScript API — every candidate pinned beside the average
-photo location, hovering a candidate highlights its pin; map
+photo location; hovering a candidate highlights its pin,
+hovering a pin shows its name, and clicking a pin selects
+that candidate like its list row; map
 loads tallied in `cache/maps-js-usage.json` against the
 10,000/month Essentials free tier, card on the API quotas page
 only). One-time Google Cloud setup: enable **Maps JavaScript
@@ -248,9 +252,10 @@ fallback is needed for them.
 
 The page lists the folders with progress;
 per folder it shows each cluster's photos as thumbnails next to the
-candidate shortlist beside a small embedded map of the stop
-(pinned at the stop, or at the picked candidate; hovering a
-candidate moves the pin to it — name, type, distance — the type is shown
+candidate shortlist beside a small map of the stop (every
+candidate pinned beside the average photo location; hovering
+a candidate highlights its pin, hovering a pin shows its
+name, clicking a pin selects it — name, type, distance — the type is shown
 so a cafe, a restaurant, and a trailhead are easy to tell apart;
 the address is hidden, and a Maps link beside each candidate opens
 its Google listing in a new tab, built from the place ID the search
@@ -539,10 +544,11 @@ The rail warns when stock runs low: at 4 or fewer of 6
 ready, a **⚠ N/6** badge appears beside Manage Albums on every
 page (Manage Albums itself included, where the "N of 6 ready"
 heading also turns warning-colored), linking to the tool. The
-count is recomputed from the album cache and kept live by the
-quota header's state poll, so it appears on a cold start as
-soon as the background cache load lands — no navigation needed
-(a failed refresh keeps the last known count; no warning while
-the count is unknown). The
+count is recomputed from the album cache and refreshed with
+the quota header (page load + after quota actions; no poll),
+so on a cold start it appears at the next action or
+navigation once the cache has loaded (a failed refresh keeps
+the last known count; no warning while the count is
+unknown). The
 check is automated, creation is not — nothing is ever created
 without pressing the button.

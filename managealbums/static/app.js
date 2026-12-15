@@ -38,7 +38,13 @@ function esc(s) {
 
 async function fetchJSON(url, options) {
   const res = await fetch(url, options);
-  return res.json();
+  const data = await res.json();
+  // Create/refresh actions consume Library quota; update the
+  // header bars immediately (no quota poll anymore).
+  if (options && options.method === "POST" && window.photosyncRefreshQuotas) {
+    window.photosyncRefreshQuotas();
+  }
+  return data;
 }
 
 function showError(message) {
@@ -173,7 +179,12 @@ async function loadState() {
       return;
     }
     showError("");
+    const wasRefreshing = !!(state && state.refreshing);
     state = data.state;
+    if (wasRefreshing && !state.refreshing && window.photosyncRefreshQuotas) {
+      // Background album refresh landed (Library quota + stock).
+      window.photosyncRefreshQuotas();
+    }
     render();
     schedulePoll();
   } catch (err) {

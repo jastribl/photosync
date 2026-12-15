@@ -35,6 +35,14 @@
   function api(path, options) {
     return fetch(path, options).then(function (resp) {
       return resp.json().then(function (body) {
+        // Folder loads and re-searches consume Places/Geocoding
+        // quota; refresh the header bars right away instead of
+        // waiting for a poll (there is none).
+        var method = (options && options.method) || "GET";
+        if ((method !== "GET" || path.indexOf("/api/folders/") === 0) &&
+            window.photosyncRefreshQuotas) {
+          window.photosyncRefreshQuotas();
+        }
         if (!resp.ok) throw new Error(body.error || ("request failed: " + resp.status));
         return body;
       });
@@ -456,7 +464,10 @@
   // replaced the single-pin Embed preview Justin found not
   // useful): one map per stop with every candidate pin plus the
   // cluster-average pin; hovering/focusing a candidate highlights
-  // its pin, the picked candidate's pin is distinct. The API
+  // its pin, hovering a pin shows its name (the cluster pin shows
+  // the stop's near label), clicking a candidate pin selects it
+  // exactly like clicking its list row, and the picked
+  // candidate's pin is distinct. The API
   // loads lazily once per page, only when a folder with stops
   // opens; maps are cached per stop and reattached on re-render
   // so picks never recount a map load. No key, or the API not
@@ -499,6 +510,8 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ count: count })
+      }).then(function () {
+        if (window.photosyncRefreshQuotas) window.photosyncRefreshQuotas();
       }).catch(function () { /* tally only; never block naming */ });
     }, 300);
   }
@@ -532,7 +545,7 @@
 
   // clusterMap returns {box, highlight, restore} for one stop, or
   // null when maps are unavailable (no key / no center).
-  function clusterMap(d, cluster, candidates, pick) {
+  function clusterMap(d, cluster, candidates, pick, onPinPick) {
     if (!d.mapsApiKey || !validPin(cluster.centerLat, cluster.centerLong)) return null;
     var cacheKey = d.id + "|" + cluster.key;
     var entry = mapsJS.byKey[cacheKey];
@@ -547,12 +560,24 @@
         box: box, canvas: canvas, map: null, markers: [], sig: ""
       };
     }
+    // Markers are cached across re-renders; keep the click
+    // callback and center label current so a pin click always
+    // acts on the latest render's pick state.
+    entry.onPinPick = onPinPick;
+    entry.centerLabel = cluster.nearLabel || "Average photo location";
     function isPicked(cand) {
       return (pick.mode === "place" && pick.name === cand.name) ||
         (pick.mode === "edited" && pick.place === cand.name);
     }
     function baseKind(i) { return isPicked(candidates[i]) ? "picked" : "candidate"; }
+    function pinLabel(text) {
+      return {
+        text: text, color: "#111827", fontSize: "12px",
+        fontWeight: "bold", className: "cluster-pin-label"
+      };
+    }
     function restore() {
+      if (entry.centerMarker) entry.centerMarker.setLabel(null);
       entry.markers.forEach(function (marker, i) {
         if (!marker) return;
         marker.setIcon(pinIcon(baseKind(i)));
@@ -565,10 +590,7 @@
       if (!marker) return;
       restore();
       marker.setIcon(pinIcon("hover"));
-      marker.setLabel({
-        text: candidates[i].name, color: "#111827",
-        fontSize: "12px", fontWeight: "bold"
-      });
+      marker.setLabel(pinLabel(candidates[i].name));
       marker.setZIndex(999);
     }
     function build() {
@@ -599,8 +621,16 @@
         map: entry.map,
         position: { lat: cluster.centerLat, lng: cluster.centerLong },
         icon: pinIcon("center"),
-        title: "Average photo location",
         zIndex: 30
+      });
+      entry.centerMarker.centerPin = true;
+      // Hovering the cluster pin names the stop (its near label);
+      // clicking it is a no-op.
+      entry.centerMarker.addListener("mouseover", function () {
+        entry.centerMarker.setLabel(pinLabel(entry.centerLabel));
+      });
+      entry.centerMarker.addListener("mouseout", function () {
+        entry.centerMarker.setLabel(null);
       });
       var bounds = new google.maps.LatLngBounds();
       bounds.extend(entry.centerMarker.getPosition());
@@ -610,8 +640,16 @@
           map: entry.map,
           position: { lat: cand.lat, lng: cand.long },
           icon: pinIcon(baseKind(i)),
-          title: cand.name,
+          cursor: "pointer",
           zIndex: baseKind(i) === "picked" ? 20 : 10
+        });
+        marker.candidateName = cand.name;
+        // Pin hover shows the name label (same highlight as list
+        // hover); pin click selects exactly like the list row.
+        marker.addListener("mouseover", function () { highlight(i); });
+        marker.addListener("mouseout", restore);
+        marker.addListener("click", function () {
+          if (entry.onPinPick) entry.onPinPick(i);
         });
         bounds.extend(marker.getPosition());
         return marker;
@@ -683,10 +721,40 @@
 
     var pick = currentPicks[cluster.index] || { mode: "none" };
 
+    // toggleCandidate is the one select/undo path, shared by the
+    // list rows and the map pins so they can never diverge. It
+    // reads the current pick fresh (a cached pin's click may land
+    // after a later render changed the pick).
+    function toggleCandidate(i) {
+      var cand = candidates[i];
+      var cur = currentPicks[cluster.index] || { mode: "none" };
+      var picked = (cur.mode === "place" && cur.name === cand.name) ||
+        (cur.mode === "edited" && cur.place === cand.name);
+      cancelScheduledPick();
+      if (picked) {
+        applyPick(d, cluster.index, { mode: "skip" });
+      } else {
+        applyPick(d, cluster.index, { mode: "place", name: cand.name, place: cand.name });
+      }
+    }
+    function pinPick(i) {
+      toggleCandidate(i);
+      // Sync the list: bring the row into view and focus it (the
+      // focus also re-highlights its pin via the row handler).
+      var clusterEls = document.querySelectorAll(".cluster");
+      var row = clusterEls[cluster.index] &&
+        clusterEls[cluster.index].querySelectorAll(".candidates button")[i];
+      if (row) {
+        if (row.scrollIntoView) row.scrollIntoView({ block: "nearest" });
+        row.focus({ preventScroll: true });
+      }
+    }
+
     // Multi-pin map beside the candidates (clusterMap above):
     // every candidate pinned, average photo location distinct,
-    // hover highlights. Null when no Maps key — naming unchanged.
-    var cmap = clusterMap(d, cluster, candidates, pick);
+    // hover highlights, pin click selects. Null when no Maps
+    // key — naming unchanged.
+    var cmap = clusterMap(d, cluster, candidates, pick, pinPick);
 
     var body = el("div", "cluster-body");
     var main = el("div", "cluster-main");
@@ -718,14 +786,7 @@
           b.addEventListener("focus", function () { cmap.highlight(i); });
           b.addEventListener("blur", cmap.restore);
         }
-        b.addEventListener("click", function () {
-          cancelScheduledPick();
-          if (isPicked) {
-            applyPick(d, cluster.index, { mode: "skip" });
-          } else {
-            applyPick(d, cluster.index, { mode: "place", name: cand.name, place: cand.name });
-          }
-        });
+        b.addEventListener("click", function () { toggleCandidate(i); });
         row.appendChild(b);
         if (cand.id) {
           // The Maps link sits beside the button, not inside it, so

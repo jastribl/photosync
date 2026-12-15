@@ -51,7 +51,11 @@ async function postJSON(url, body) {
     headers: { "Content-Type": "application/json" },
     body: body === undefined ? "{}" : JSON.stringify(body),
   });
-  return res.json();
+  const data = await res.json();
+  // Sort actions can consume Library quota (Picker session,
+  // saved-pick re-list); update the header bars immediately.
+  if (window.photosyncRefreshQuotas) window.photosyncRefreshQuotas();
+  return data;
 }
 
 function esc(s) {
@@ -594,11 +598,14 @@ function startPickPolling() {
       if (!data.ok) {
         stopPickPolling();
         showError(data.error || "The pick failed.");
+        if (window.photosyncRefreshQuotas) window.photosyncRefreshQuotas();
         await loadState();
         return;
       }
       if (data.done) {
         stopPickPolling();
+        // Fetching the picked items consumed Library quota.
+        if (window.photosyncRefreshQuotas) window.photosyncRefreshQuotas();
         await loadState();
       }
     } catch (e) {
