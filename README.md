@@ -78,8 +78,9 @@ steps, **Manage Albums** opens the album-stock tool at
 a step and works before a folder is chosen. The sidebar is the
 same on every page — only the current item differs. Every page
 also carries the same quota header at the top — Library API
-calls today against the 10,000/day limit and Places calls this
-month against the 5,000/month free tier, with mini usage bars
+calls today against the 10,000/day limit, Places calls this
+month against the 5,000/month free tier, and Geocoding calls
+this month against the 10,000/month tier, with mini usage bars
 (warning styling past 80%) and a link to the quota page — one
 shared component (`webassets/quotas-header.js`, polling
 `/api/quotas/state`), also on Manage Albums, Album diff, and the
@@ -194,7 +195,7 @@ Neighborhood, City") and, when Nearby Search finds nothing nearby
 candidate. Reverse lookups are cached 30 days in
 `cache/places-lookups.json` and tallied in
 `cache/geocoding-usage.json` against the 10,000/month Essentials
-free tier (card on the API quotas page, not in the header). If
+free tier (card on the API quotas page and bar in the header). If
 the Geocoding API is not enabled, naming simply has no area
 label or fallback — nothing breaks. The key is visible in the page source
 (the Embed API puts it in the iframe URL), so restrict the key:
@@ -478,8 +479,8 @@ against 10,000/day (`cache/photos-usage.json`), Places Nearby
 Search calls this month against the 5,000/month free tier
 (`cache/places-usage.json`), and Geocoding reverse lookups this
 month against the 10,000/month Essentials tier
-(`cache/geocoding-usage.json`; quotas page only — the header
-shows the first two) — with what counts against each,
+(`cache/geocoding-usage.json`) — all three also show in the
+header — with what counts against each,
 counting-since, a link to each
 API's Google Cloud Console quotas page (select the right
 project there; no project is hardcoded), and a seed/edit control

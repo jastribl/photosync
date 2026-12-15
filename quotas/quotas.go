@@ -4,9 +4,8 @@
 // Search monthly count (cache/places-usage.json, suggest.Usage),
 // and the Geocoding reverse-lookup monthly count
 // (cache/geocoding-usage.json, also suggest.Usage). The pinned
-// header shows only the first two (View.Header); geocoding lives
-// on the quotas page — a third bar would clutter every page for
-// a 10,000/month Essentials quota naming barely dents.
+// header shows all three (View.Header; Justin pinned geocoding
+// there Dec 14, 2026 — there is space, may remove later).
 // One state shape feeds the quota header on every page and the
 // API quotas management page, served by the photosync app and by
 // the standalone tools alike so the numbers cannot drift between
@@ -96,8 +95,9 @@ func State(libraryPath, placesPath, geocodingPath string, now time.Time) []View 
 		},
 		{
 			ID:            "geocoding",
+			Header:        true,
 			Name:          "Geocoding API — reverse lookups",
-			CountsAgainst: "Every real reverse-geocode lookup from the Name step (area label + fallback candidate). Cached lookups do not count. Shown here only, not in the header.",
+			CountsAgainst: "Every real reverse-geocode lookup from the Name step (area label + fallback candidate). Cached lookups do not count.",
 			PeriodLabel:   "this month",
 			PeriodDisplay: now.Format("Jan 2006"),
 			Count:         geocodingMonth,

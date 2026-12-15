@@ -117,7 +117,7 @@ type Server struct {
 	hasFFmpeg bool
 	usagePath string
 	// geocodingUsagePath is the reverse-geocoding tally file
-	// (quotas page card; not in the pinned header).
+	// (quotas page card + pinned header).
 	geocodingUsagePath string
 	// geocodeWarned keeps a geocoding failure (usually the API
 	// not enabled on the key) to one log line per process

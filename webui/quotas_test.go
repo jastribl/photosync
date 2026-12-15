@@ -253,8 +253,8 @@ func TestQuotaHeaderOnEveryPage(t *testing.T) {
 	}
 }
 
-// Geocoding tally: quotas-page card only (header flag off),
-// seedable like the others.
+// Geocoding tally: quotas-page card and pinned header (Dec 14,
+// 2026), seedable like the others.
 func TestQuotaGeocodingCardAndSeed(t *testing.T) {
 	s, _, _ := quotasTestServer(t)
 	_, body := getJSON(t, s, "/api/quotas/state")
@@ -262,8 +262,8 @@ func TestQuotaGeocodingCardAndSeed(t *testing.T) {
 	if geocoding["limit"] != float64(suggest.MonthlyGeocodingFreeTierCalls) {
 		t.Errorf("geocoding limit = %v, want %d", geocoding["limit"], suggest.MonthlyGeocodingFreeTierCalls)
 	}
-	if _, ok := geocoding["header"]; ok {
-		t.Error("geocoding must not be in the pinned header")
+	if geocoding["header"] != true {
+		t.Error("geocoding must be in the pinned header")
 	}
 	if quotaByID(t, body, "library")["header"] != true || quotaByID(t, body, "places")["header"] != true {
 		t.Error("library + places stay in the header")
