@@ -451,6 +451,186 @@
     detail.appendChild(box);
   }
 
+
+  // Multi-pin cluster maps (Maps JavaScript API, Dec 14, 2026 —
+  // replaced the single-pin Embed preview Justin found not
+  // useful): one map per stop with every candidate pin plus the
+  // cluster-average pin; hovering/focusing a candidate highlights
+  // its pin, the picked candidate's pin is distinct. The API
+  // loads lazily once per page, only when a folder with stops
+  // opens; maps are cached per stop and reattached on re-render
+  // so picks never recount a map load. No key, or the API not
+  // enabled (gm_authFailure), hides the maps — naming unchanged.
+  var mapsJS = { state: "idle", waiters: [], byKey: {}, pendingLoads: 0, loadTimer: null };
+
+  function ensureMapsJS(key, cb) {
+    if (mapsJS.state === "ready") { cb(true); return; }
+    if (mapsJS.state === "failed") { cb(false); return; }
+    mapsJS.waiters.push(cb);
+    if (mapsJS.state === "loading") return;
+    mapsJS.state = "loading";
+    window.__photosyncMapsReady = function () {
+      mapsJS.state = "ready";
+      mapsJS.waiters.splice(0).forEach(function (w) { w(true); });
+    };
+    window.gm_authFailure = function () {
+      mapsJS.state = "failed";
+      document.querySelectorAll(".cluster-map").forEach(function (box) { box.remove(); });
+      mapsJS.waiters.splice(0).forEach(function (w) { w(false); });
+    };
+    var script = document.createElement("script");
+    script.src = "https://maps.googleapis.com/maps/api/js?key=" +
+      encodeURIComponent(key) + "&v=weekly&loading=async&callback=__photosyncMapsReady";
+    script.async = true;
+    script.onerror = function () { window.gm_authFailure(); };
+    document.head.appendChild(script);
+  }
+
+  // Map loads tally server-side (quotas page card); report creations
+  // in one debounced post per batch.
+  function reportMapLoads(n) {
+    mapsJS.pendingLoads += n;
+    if (mapsJS.loadTimer) clearTimeout(mapsJS.loadTimer);
+    mapsJS.loadTimer = setTimeout(function () {
+      var count = mapsJS.pendingLoads;
+      mapsJS.pendingLoads = 0;
+      mapsJS.loadTimer = null;
+      fetch("/api/maps-js/load", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ count: count })
+      }).catch(function () { /* tally only; never block naming */ });
+    }, 300);
+  }
+
+  function pinIcon(kind) {
+    var styles = {
+      center: { scale: 9, fillColor: "#ffffff", fillOpacity: 1, strokeColor: "#111827", strokeWeight: 3 },
+      candidate: { scale: 7, fillColor: "#60a5fa", fillOpacity: 1, strokeColor: "#1e3a5f", strokeWeight: 2 },
+      picked: { scale: 10, fillColor: "#4ade80", fillOpacity: 1, strokeColor: "#14532d", strokeWeight: 2 },
+      hover: { scale: 13, fillColor: "#f59e0b", fillOpacity: 1, strokeColor: "#78350f", strokeWeight: 2 }
+    };
+    var icon = styles[kind];
+    icon.path = google.maps.SymbolPath.CIRCLE;
+    return icon;
+  }
+
+  var darkMapStyles = [
+    { elementType: "geometry", stylers: [{ color: "#1f2937" }] },
+    { elementType: "labels.text.stroke", stylers: [{ color: "#111827" }] },
+    { elementType: "labels.text.fill", stylers: [{ color: "#9ca3af" }] },
+    { featureType: "road", elementType: "geometry", stylers: [{ color: "#374151" }] },
+    { featureType: "water", elementType: "geometry", stylers: [{ color: "#0f2a44" }] },
+    { featureType: "poi", elementType: "labels", stylers: [{ visibility: "off" }] }
+  ];
+
+  function validPin(lat, lng) {
+    return typeof lat === "number" && typeof lng === "number" &&
+      isFinite(lat) && isFinite(lng) && !(lat === 0 && lng === 0) &&
+      Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+  }
+
+  // clusterMap returns {box, highlight, restore} for one stop, or
+  // null when maps are unavailable (no key / no center).
+  function clusterMap(d, cluster, candidates, pick) {
+    if (!d.mapsApiKey || !validPin(cluster.centerLat, cluster.centerLong)) return null;
+    var cacheKey = d.id + "|" + cluster.key;
+    var entry = mapsJS.byKey[cacheKey];
+    if (!entry) {
+      var box = el("div", "cluster-map");
+      var canvas = el("div", "cluster-map-canvas");
+      canvas.setAttribute("role", "img");
+      canvas.setAttribute("aria-label", "Map of stop " + (cluster.index + 1) +
+        " with candidate places pinned");
+      box.appendChild(canvas);
+      entry = mapsJS.byKey[cacheKey] = {
+        box: box, canvas: canvas, map: null, markers: [], sig: ""
+      };
+    }
+    function isPicked(cand) {
+      return (pick.mode === "place" && pick.name === cand.name) ||
+        (pick.mode === "edited" && pick.place === cand.name);
+    }
+    function baseKind(i) { return isPicked(candidates[i]) ? "picked" : "candidate"; }
+    function restore() {
+      entry.markers.forEach(function (marker, i) {
+        if (!marker) return;
+        marker.setIcon(pinIcon(baseKind(i)));
+        marker.setLabel(null);
+        marker.setZIndex(baseKind(i) === "picked" ? 20 : 10);
+      });
+    }
+    function highlight(i) {
+      var marker = entry.markers[i];
+      if (!marker) return;
+      restore();
+      marker.setIcon(pinIcon("hover"));
+      marker.setLabel({
+        text: candidates[i].name, color: "#111827",
+        fontSize: "12px", fontWeight: "bold"
+      });
+      marker.setZIndex(999);
+    }
+    function build() {
+      var dark = document.documentElement.dataset.theme !== "light";
+      if (!entry.map) {
+        entry.map = new google.maps.Map(entry.canvas, {
+          center: { lat: cluster.centerLat, lng: cluster.centerLong },
+          zoom: 16,
+          styles: dark ? darkMapStyles : [],
+          mapTypeControl: false,
+          streetViewControl: false,
+          fullscreenControl: false
+        });
+        reportMapLoads(1);
+      } else if (entry.map.setOptions) {
+        entry.map.setOptions({ styles: dark ? darkMapStyles : [] });
+      }
+      // Rebuild markers when candidates/pick changed (re-search,
+      // new pick); the map itself is reused, so no new load.
+      var sig = candidates.map(function (c) {
+        return c.name + "@" + c.lat + "," + c.long + (isPicked(c) ? "*" : "");
+      }).join("|");
+      if (sig === entry.sig) return;
+      entry.sig = sig;
+      entry.markers.forEach(function (m) { if (m) m.setMap(null); });
+      if (entry.centerMarker) entry.centerMarker.setMap(null);
+      entry.centerMarker = new google.maps.Marker({
+        map: entry.map,
+        position: { lat: cluster.centerLat, lng: cluster.centerLong },
+        icon: pinIcon("center"),
+        title: "Average photo location",
+        zIndex: 30
+      });
+      var bounds = new google.maps.LatLngBounds();
+      bounds.extend(entry.centerMarker.getPosition());
+      entry.markers = candidates.map(function (cand, i) {
+        if (!validPin(cand.lat, cand.long)) return null;
+        var marker = new google.maps.Marker({
+          map: entry.map,
+          position: { lat: cand.lat, lng: cand.long },
+          icon: pinIcon(baseKind(i)),
+          title: cand.name,
+          zIndex: baseKind(i) === "picked" ? 20 : 10
+        });
+        bounds.extend(marker.getPosition());
+        return marker;
+      });
+      entry.map.fitBounds(bounds, 28);
+      google.maps.event.addListenerOnce(entry.map, "idle", function () {
+        if (entry.map.getZoom() > 17) entry.map.setZoom(17);
+      });
+    }
+    ensureMapsJS(d.mapsApiKey, function (ok) {
+      if (!ok) { entry.box.remove(); return; }
+      // Deferred: on a re-render the box is not attached yet when
+      // this runs synchronously (API already ready), and building
+      // into a detached canvas sizes the map at zero.
+      setTimeout(function () { if (entry.box.isConnected) build(); }, 0);
+    });
+    return { box: entry.box, highlight: highlight, restore: restore };
+  }
+
   function renderCluster(d, cluster) {
     var div = el("div", "cluster");
     // Defensive: the server now always sends arrays, but a null here
@@ -503,44 +683,15 @@
 
     var pick = currentPicks[cluster.index] || { mode: "none" };
 
-    // Embedded map preview beside the candidates: pinned at the
-    // stop by default (or at the picked candidate), hovering a
-    // candidate moves the pin to it so the spot can be verified
-    // visually. No URL from the server (no Maps key configured)
-    // means no map at all — naming is unchanged.
-    var mapFrame = null;
-    var defaultMapURL = cluster.mapEmbedUrl || "";
-    candidates.forEach(function (cand) {
-      var isPicked = (pick.mode === "place" && pick.name === cand.name) ||
-        (pick.mode === "edited" && pick.place === cand.name);
-      if (isPicked && cand.mapEmbedUrl) defaultMapURL = cand.mapEmbedUrl;
-    });
-    var mapTimer = null;
-    function showOnMap(url) {
-      if (!mapFrame || !url) return;
-      if (mapTimer) clearTimeout(mapTimer);
-      // Debounced: sweeping the mouse down the candidate list
-      // must not reload the iframe per row.
-      mapTimer = setTimeout(function () {
-        mapTimer = null;
-        if (mapFrame.src !== url) mapFrame.src = url;
-      }, 200);
-    }
-    function restoreMap() { showOnMap(defaultMapURL); }
+    // Multi-pin map beside the candidates (clusterMap above):
+    // every candidate pinned, average photo location distinct,
+    // hover highlights. Null when no Maps key — naming unchanged.
+    var cmap = clusterMap(d, cluster, candidates, pick);
 
     var body = el("div", "cluster-body");
     var main = el("div", "cluster-main");
     body.appendChild(main);
-    if (defaultMapURL) {
-      var mapBox = el("div", "cluster-map");
-      mapFrame = document.createElement("iframe");
-      mapFrame.src = defaultMapURL;
-      mapFrame.title = "Map of stop " + (cluster.index + 1);
-      mapFrame.loading = "lazy";
-      mapFrame.setAttribute("allowfullscreen", "");
-      mapBox.appendChild(mapFrame);
-      body.appendChild(mapBox);
-    }
+    if (cmap) body.appendChild(cmap.box);
 
     if (cluster.lookupErr) {
       main.appendChild(el("p", "error", "Places lookup failed: " + cluster.lookupErr));
@@ -561,11 +712,11 @@
         meta.appendChild(document.createTextNode(
           cand.isArea ? "reverse-geocoded locality" : cand.distanceM + " m"));
         b.appendChild(meta);
-        if (cand.mapEmbedUrl) {
-          b.addEventListener("mouseenter", function () { showOnMap(cand.mapEmbedUrl); });
-          b.addEventListener("mouseleave", restoreMap);
-          b.addEventListener("focus", function () { showOnMap(cand.mapEmbedUrl); });
-          b.addEventListener("blur", restoreMap);
+        if (cmap && validPin(cand.lat, cand.long)) {
+          b.addEventListener("mouseenter", function () { cmap.highlight(i); });
+          b.addEventListener("mouseleave", cmap.restore);
+          b.addEventListener("focus", function () { cmap.highlight(i); });
+          b.addEventListener("blur", cmap.restore);
         }
         b.addEventListener("click", function () {
           cancelScheduledPick();

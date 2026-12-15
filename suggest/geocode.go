@@ -32,8 +32,13 @@ const (
 	// Essentials free tier: 10,000 calls/month, then $5/1,000.
 	MonthlyGeocodingFreeTierCalls = 10000
 	DefaultGeocodingUsagePath     = "cache/geocoding-usage.json"
-	geocodingBaseURL              = "https://maps.googleapis.com"
-	geocodeEndpoint               = "/maps/api/geocode/json"
+	// MonthlyMapsJSFreeTierLoads is the Maps JavaScript API
+	// Essentials free tier (map loads/month) for the naming
+	// step's multi-pin cluster maps.
+	MonthlyMapsJSFreeTierLoads = 10000
+	DefaultMapsJSUsagePath     = "cache/maps-js-usage.json"
+	geocodingBaseURL           = "https://maps.googleapis.com"
+	geocodeEndpoint            = "/maps/api/geocode/json"
 )
 
 // ErrGeocodingUnavailable marks a reverse lookup refused because

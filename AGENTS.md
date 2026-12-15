@@ -32,16 +32,26 @@ Essentials; quotas-page card + seed, and pinned in the header
 REQUEST_DENIED → `ErrGeocodingUnavailable` → silent, one log line
 per process, naming as before.
 
-Maps Embed cluster preview: place-mode iframe per stop
-(`webui/mapsembed.go` builds URLs; pin = cluster center or picked
-candidate, hover/focus a candidate swaps the pin debounced 200ms,
-leave restores). Unlimited free, no tally. Key rides in the iframe
-URL (visible in page source — inherent to Embed; README setup
-recommends referrer restriction to 127.0.0.1/localhost + API
-restriction list). No key configured → no URLs → no map rendered.
-Embed API not enabled → Google's error inside the frame, layout
-holds; there is no reliable cross-origin way to detect it, so do
-not add probing. Justin ruled out location/map enrichments, album
+Multi-pin cluster maps (Dec 14, 2026, replaced the single-pin
+Embed preview Justin found not useful): Maps JavaScript API map
+per stop (`webui/mapsjs.go` + app.js `clusterMap`) — every
+candidate pin + distinct cluster-average pin, hover/focus a
+candidate highlights its pin (scale/color/label/z-index), picked
+pin distinct, fit-bounds (zoom capped 17), dark styles when
+theme is dark. API lazy-loaded once per page with the Places
+key (detail carries `mapsApiKey`, candidates carry lat/long);
+maps cached per stop and reattached on re-render, markers
+rebuilt on candidate/pick change, so re-renders never recount a
+load. Map loads tallied `cache/maps-js-usage.json` vs
+10,000/month Essentials via `POST /api/maps-js/load` (page
+reports creations, debounced) — quotas-page card + seed only,
+NOT in the header (fourth bar clutter). No key → no maps; API
+not enabled → `gm_authFailure` hides map boxes, naming
+unaffected. Key visible in page source — README setup recommends
+referrer restriction to 127.0.0.1/localhost + API restriction
+list (Places, Maps JavaScript, Geocoding; Embed no longer
+needed).
+Justin ruled out location/map enrichments, album
 rename, Text Search/Autocomplete, Place Details, Cloud Vision
 (Dec 14, 2026 API research) — do not re-propose.
 

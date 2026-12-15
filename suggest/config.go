@@ -9,10 +9,13 @@ type Config struct {
 	RadiusM   float64
 	Places    PlacesClient
 	// MapsAPIKey is the Google Maps API key used for the naming
-	// step's embedded cluster map preview (Maps Embed API). It
+	// step's multi-pin cluster maps (Maps JavaScript API). It
 	// is the same key as Places in the app. Empty hides the
-	// preview; naming works without it.
+	// maps; naming works without it.
 	MapsAPIKey string
+	// MapsJSUsagePath is the Maps JavaScript API map-load tally
+	// file. Empty means DefaultMapsJSUsagePath.
+	MapsJSUsagePath string
 	// Geocoder reverse-geocodes cluster centers for the sanity
 	// label and area fallback candidate. Nil disables both;
 	// naming works without it.

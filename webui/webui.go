@@ -119,6 +119,9 @@ type Server struct {
 	// geocodingUsagePath is the reverse-geocoding tally file
 	// (quotas page card + pinned header).
 	geocodingUsagePath string
+	// mapsJSUsagePath is the Maps JavaScript API map-load tally
+	// file (quotas page card only, not in the pinned header).
+	mapsJSUsagePath string
 	// geocodeWarned keeps a geocoding failure (usually the API
 	// not enabled on the key) to one log line per process
 	// instead of one per cluster.
@@ -208,10 +211,6 @@ type clusterView struct {
 	// the spot can be looked at by hand.
 	CenterLat  float64 `json:"centerLat"`
 	CenterLong float64 `json:"centerLong"`
-	// MapEmbedURL is the embedded-map preview pinned at the
-	// center (mapsembed.go); empty when no Maps key is
-	// configured, and the page renders no map then.
-	MapEmbedURL string `json:"mapEmbedUrl,omitempty"`
 	// NearLabel is the reverse-geocoded sanity line ("near
 	// Neighborhood, City"); empty when geocoding is off,
 	// unavailable, or found nothing.
@@ -249,9 +248,12 @@ type placeView struct {
 	Type      string `json:"type"`
 	DistanceM int    `json:"distanceM"`
 	Address   string `json:"address"`
-	// MapEmbedURL pins this candidate on the cluster's embedded
-	// map (hover preview); empty without a Maps key or place ID.
-	MapEmbedURL string `json:"mapEmbedUrl,omitempty"`
+	// Lat/Long is the candidate's location from the Nearby
+	// Search response, for its pin on the cluster map
+	// (mapsjs.go). Zero for the area candidate, which has no
+	// single point.
+	Lat  float64 `json:"lat,omitempty"`
+	Long float64 `json:"long,omitempty"`
 	// IsArea marks the reverse-geocoded locality fallback
 	// candidate (no place ID, no distance): pickable like any
 	// candidate, shown with an "area" badge.
@@ -301,6 +303,10 @@ func NewServer(cfg suggest.Config) (*Server, error) {
 	s.geocodingUsagePath = cfg.GeocodingUsagePath
 	if s.geocodingUsagePath == "" {
 		s.geocodingUsagePath = suggest.DefaultGeocodingUsagePath
+	}
+	s.mapsJSUsagePath = cfg.MapsJSUsagePath
+	if s.mapsJSUsagePath == "" {
+		s.mapsJSUsagePath = suggest.DefaultMapsJSUsagePath
 	}
 	s.convertImage = convertWithSips
 	if _, err := exec.LookPath("sips"); err == nil {
@@ -522,6 +528,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/preferences", s.handlePreferences)
 	s.mux.HandleFunc("GET /api/state", s.handleState)
 	s.mux.HandleFunc("POST /api/refresh", s.handleRefresh)
+	s.mux.HandleFunc("POST /api/maps-js/load", s.handleMapsJSLoad)
 	s.mux.HandleFunc("GET /api/folders/{id}", s.handleFolder)
 	s.mux.HandleFunc("POST /api/folders/{id}/research", s.handleResearch)
 	s.mux.HandleFunc("POST /api/folders/{id}/confirm", s.handleConfirm)
@@ -743,12 +750,17 @@ type folderDetail struct {
 	// root is usually the same path ("to sort") with different
 	// pictures each batch, so same path + same folder name must not
 	// inherit a previous batch's picks.
-	ContentSig   string        `json:"contentSig"`
-	ID           string        `json:"id"`
-	Name         string        `json:"name"`
-	Date         string        `json:"date"`
-	Status       string        `json:"status"`
-	LoadErr      string        `json:"loadErr,omitempty"`
+	ContentSig string `json:"contentSig"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Date       string `json:"date"`
+	Status     string `json:"status"`
+	LoadErr    string `json:"loadErr,omitempty"`
+	// MapsAPIKey loads the Maps JavaScript API for the cluster
+	// maps (mapsjs.go); empty hides them. The key is visible in
+	// the page either way — setup docs recommend referrer +
+	// API restrictions.
+	MapsAPIKey   string        `json:"mapsApiKey,omitempty"`
 	Clusters     []clusterView `json:"clusters"`
 	Picks        []pickState   `json:"picks"`
 	ProposedName string        `json:"proposedName"`
@@ -840,11 +852,10 @@ func (s *Server) loadFolderLocked(f *folderState) {
 			// and every cluster after it never rendered (Dec 2026:
 			// a 10-stop folder showed only its first 2 stops, the
 			// third having zero Nearby Search results).
-			Photos:      []photoView{},
-			Candidates:  []placeView{},
-			CenterLat:   cluster.CenterLat,
-			CenterLong:  cluster.CenterLong,
-			MapEmbedURL: clusterMapEmbedURL(s.cfg.MapsAPIKey, cluster.CenterLat, cluster.CenterLong),
+			Photos:     []photoView{},
+			Candidates: []placeView{},
+			CenterLat:  cluster.CenterLat,
+			CenterLong: cluster.CenterLong,
 		}
 		for _, p := range cluster.Photos {
 			pv := photoView{
@@ -971,12 +982,13 @@ func (s *Server) searchClusterLocked(view *clusterView, count int) {
 			kind = place.Types[0]
 		}
 		view.Candidates = append(view.Candidates, placeView{
-			ID:          place.ID,
-			Name:        place.Name,
-			Type:        kind,
-			DistanceM:   int(suggest.HaversineM(view.CenterLat, view.CenterLong, place.Lat, place.Long) + 0.5),
-			Address:     place.Address,
-			MapEmbedURL: candidateMapEmbedURL(s.cfg.MapsAPIKey, place.ID, view.CenterLat, view.CenterLong),
+			ID:        place.ID,
+			Name:      place.Name,
+			Type:      kind,
+			DistanceM: int(suggest.HaversineM(view.CenterLat, view.CenterLong, place.Lat, place.Long) + 0.5),
+			Address:   place.Address,
+			Lat:       place.Lat,
+			Long:      place.Long,
 		})
 	}
 	s.appendAreaCandidate(view)
@@ -1053,6 +1065,7 @@ func (s *Server) detailLocked(f *folderState) folderDetail {
 	}
 	picks := derivePicks(f)
 	return folderDetail{
+		MapsAPIKey:   s.cfg.MapsAPIKey,
 		Root:         s.rootDir,
 		ContentSig:   f.contentSig,
 		ID:           f.id,

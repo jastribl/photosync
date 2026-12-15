@@ -3,7 +3,8 @@ package webui
 // The API quotas page (Dec 12, 2026, Justin's ask): one place to
 // see the tracked tallies — Library daily, Places monthly
 // and Geocoding monthly (all also in the shared quota
-// header) — check them
+// header), and Maps JavaScript map loads monthly (page
+// only) — check them
 // against the Google
 // Cloud Console, and seed either count to an exact value. Seeding
 // exists for moving the app to a new machine without the cache
@@ -40,7 +41,7 @@ func (s *Server) libraryUsagePath() string {
 // quotasState is the shared tally view (quotas.State) over this
 // server's tally files.
 func (s *Server) quotasState(now time.Time) []quotas.View {
-	return quotas.State(s.libraryUsagePath(), s.usagePath, s.geocodingUsagePath, now)
+	return quotas.State(s.libraryUsagePath(), s.usagePath, s.geocodingUsagePath, s.mapsJSUsagePath, now)
 }
 
 func (s *Server) handleQuotasIndex(w http.ResponseWriter, r *http.Request) {
@@ -61,7 +62,7 @@ func (s *Server) handleQuotasCSS(w http.ResponseWriter, r *http.Request) {
 // stock badge, auth-expired banner) the header poll reads.
 func (s *Server) handleQuotasState(w http.ResponseWriter, r *http.Request) {
 	quotasURL := "/quotas"
-	quotas.Handler(s.libraryUsagePath(), s.usagePath, s.geocodingUsagePath, quotasURL, s.stockView, s.authExpired)(w, r)
+	quotas.Handler(s.libraryUsagePath(), s.usagePath, s.geocodingUsagePath, s.mapsJSUsagePath, quotasURL, s.stockView, s.authExpired)(w, r)
 }
 
 // handleQuotasSeed sets one tally's current-period count to an
@@ -105,6 +106,12 @@ func (s *Server) handleQuotasSeed(w http.ResponseWriter, r *http.Request) {
 	case "geocoding":
 		old = suggest.LoadUsage(s.geocodingUsagePath).MonthCount(now)
 		if _, err := suggest.SeedUsage(s.geocodingUsagePath, int(count), now); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": fmt.Sprintf("could not save the tally: %v", err)})
+			return
+		}
+	case "mapsjs":
+		old = suggest.LoadUsage(s.mapsJSUsagePath).MonthCount(now)
+		if _, err := suggest.SeedUsage(s.mapsJSUsagePath, int(count), now); err != nil {
 			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": fmt.Sprintf("could not save the tally: %v", err)})
 			return
 		}

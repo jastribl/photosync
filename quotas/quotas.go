@@ -1,11 +1,15 @@
-// Package quotas is the shared view of the three tracked API
+// Package quotas is the shared view of the four tracked API
 // tallies — the Photos Library API daily count
 // (cache/photos-usage.json, photos.Usage), the Places Nearby
 // Search monthly count (cache/places-usage.json, suggest.Usage),
-// and the Geocoding reverse-lookup monthly count
-// (cache/geocoding-usage.json, also suggest.Usage). The pinned
-// header shows all three (View.Header; Justin pinned geocoding
-// there Dec 14, 2026 — there is space, may remove later).
+// the Geocoding reverse-lookup monthly count
+// (cache/geocoding-usage.json, also suggest.Usage), and the
+// Maps JavaScript API map-load monthly count
+// (cache/maps-js-usage.json). The pinned header shows the first
+// three (View.Header; Justin pinned geocoding there Dec 14,
+// 2026 — there is space, may remove later); map loads live on
+// the quotas page only — a fourth bar would clutter every page
+// for a 10,000/month Essentials quota naming barely dents.
 // One state shape feeds the quota header on every page and the
 // API quotas management page, served by the photosync app and by
 // the standalone tools alike so the numbers cannot drift between
@@ -33,10 +37,11 @@ const (
 	LibraryConsoleURL   = "https://console.cloud.google.com/apis/api/photoslibrary.googleapis.com/quotas"
 	PlacesConsoleURL    = "https://console.cloud.google.com/apis/api/places.googleapis.com/quotas"
 	GeocodingConsoleURL = "https://console.cloud.google.com/apis/api/geocoding-backend.googleapis.com/quotas"
+	MapsJSConsoleURL    = "https://console.cloud.google.com/apis/api/maps-backend.googleapis.com/quotas"
 )
 
 type View struct {
-	ID string `json:"id"` // "library", "places", or "geocoding"
+	ID string `json:"id"` // "library", "places", "geocoding", or "mapsjs"
 	// Header marks the tallies the pinned header shows; the
 	// quotas page shows all of them.
 	Header        bool   `json:"header,omitempty"`
@@ -54,7 +59,7 @@ type View struct {
 
 // State reads the tallies fresh from disk, so every display shows
 // what is stored right now.
-func State(libraryPath, placesPath, geocodingPath string, now time.Time) []View {
+func State(libraryPath, placesPath, geocodingPath, mapsJSPath string, now time.Time) []View {
 	library := photos.LoadUsage(libraryPath)
 	libraryToday := library.DayCount(now)
 
@@ -63,6 +68,9 @@ func State(libraryPath, placesPath, geocodingPath string, now time.Time) []View 
 
 	geocoding := suggest.LoadUsage(geocodingPath)
 	geocodingMonth := geocoding.MonthCount(now)
+
+	mapsJS := suggest.LoadUsage(mapsJSPath)
+	mapsJSMonth := mapsJS.MonthCount(now)
 
 	return []View{
 		{
@@ -107,6 +115,19 @@ func State(libraryPath, placesPath, geocodingPath string, now time.Time) []View 
 			ConsoleURL:    GeocodingConsoleURL,
 			SinceDisplay:  geocoding.SinceDisplay(),
 		},
+		{
+			ID:            "mapsjs",
+			Name:          "Maps JavaScript API — map loads",
+			CountsAgainst: "Every cluster map created on the Name step (one per stop shown; re-renders reuse the map and do not count). Shown here only, not in the header.",
+			PeriodLabel:   "this month",
+			PeriodDisplay: now.Format("Jan 2006"),
+			Count:         mapsJSMonth,
+			Limit:         suggest.MonthlyMapsJSFreeTierLoads,
+			Warning:       mapsJSMonth >= suggest.MonthlyMapsJSFreeTierLoads*4/5,
+			CacheFile:     filepath.Base(mapsJSPath),
+			ConsoleURL:    MapsJSConsoleURL,
+			SinceDisplay:  mapsJS.SinceDisplay(),
+		},
 	}
 }
 
@@ -136,7 +157,7 @@ type Stock struct {
 // badge appears on a later poll without navigation. authExpired
 // supplies the sign-in-expired banner state (photos.Client);
 // nil means never expired here.
-func Handler(libraryPath, placesPath, geocodingPath, quotasURL string, stock func() Stock, authExpired func() bool) http.HandlerFunc {
+func Handler(libraryPath, placesPath, geocodingPath, mapsJSPath, quotasURL string, stock func() Stock, authExpired func() bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		st := Stock{}
 		if stock != nil {
@@ -145,7 +166,7 @@ func Handler(libraryPath, placesPath, geocodingPath, quotasURL string, stock fun
 		expired := authExpired != nil && authExpired()
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
-			"ok": true, "quotas": State(libraryPath, placesPath, geocodingPath, time.Now()), "quotasUrl": quotasURL,
+			"ok": true, "quotas": State(libraryPath, placesPath, geocodingPath, mapsJSPath, time.Now()), "quotasUrl": quotasURL,
 			"stock": st, "authExpired": expired,
 		})
 	}

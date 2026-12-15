@@ -185,10 +185,16 @@ Startup flags (on `photosync` itself):
 - `--radius-m 200` — Places search radius in meters around each stop.
 - Places API key — set `"places-api-key"` in `config/config.json` (see `config/example-config.json`); the app errors out at startup if it is missing.
 
-The same key also powers the naming step's embedded map preview
-(Maps Embed API, unlimited free — no tally). One-time Google Cloud
-setup: enable **Maps Embed API** and **Geocoding API** on the key's
-project and add both to the key's API restrictions. Geocoding
+The same key also powers the naming step's multi-pin cluster maps
+(Maps JavaScript API — every candidate pinned beside the average
+photo location, hovering a candidate highlights its pin; map
+loads tallied in `cache/maps-js-usage.json` against the
+10,000/month Essentials free tier, card on the API quotas page
+only). One-time Google Cloud setup: enable **Maps JavaScript
+API** and **Geocoding API** on the key's project and add both to
+the key's API restrictions. (Maps Embed API is no longer used —
+disable it / drop it from the key restrictions if you enabled it
+for the earlier preview.) Geocoding
 powers the reverse-geocoded area label under each stop ("near
 Neighborhood, City") and, when Nearby Search finds nothing nearby
 (trailheads, viewpoints, rural stops), a pickable locality
@@ -198,12 +204,12 @@ candidate. Reverse lookups are cached 30 days in
 free tier (card on the API quotas page and bar in the header). If
 the Geocoding API is not enabled, naming simply has no area
 label or fallback — nothing breaks. The key is visible in the page source
-(the Embed API puts it in the iframe URL), so restrict the key:
-HTTP-referrer restriction to `127.0.0.1/*` and `localhost/*`, plus
-an API restriction list naming only the APIs Photosync uses
-(Places API (New), Maps Embed API, Geocoding API). Without the
-Embed API enabled the map frame shows Google's "API not activated"
-message; naming itself is unaffected.
+(the JavaScript API loads with it in the script URL), so restrict
+the key: HTTP-referrer restriction to `127.0.0.1/*` and
+`localhost/*`, plus an API restriction list naming only the APIs
+Photosync uses (Places API (New), Maps JavaScript API, Geocoding
+API). Without the JavaScript API enabled the maps simply don't
+appear; naming itself is unaffected.
 
 Per folder it groups photos into clusters — photos near each other in
 space and time are one stop — then makes one Google Places Nearby Search per
@@ -477,10 +483,12 @@ The **API quotas** link in the quota header opens `/quotas` (same-tab): all
 tracked tallies in one place — Photos Library API calls today
 against 10,000/day (`cache/photos-usage.json`), Places Nearby
 Search calls this month against the 5,000/month free tier
-(`cache/places-usage.json`), and Geocoding reverse lookups this
+(`cache/places-usage.json`), Geocoding reverse lookups this
 month against the 10,000/month Essentials tier
-(`cache/geocoding-usage.json`) — all three also show in the
-header — with what counts against each,
+(`cache/geocoding-usage.json`) — those three also show in the
+header — and Maps JavaScript map loads this month against
+10,000/month (`cache/maps-js-usage.json`, page only) — with what
+counts against each,
 counting-since, a link to each
 API's Google Cloud Console quotas page (select the right
 project there; no project is hardcoded), and a seed/edit control

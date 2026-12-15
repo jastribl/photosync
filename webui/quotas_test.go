@@ -28,6 +28,7 @@ func quotasTestServer(t *testing.T) (*Server, string, string) {
 	s.label.usagePath = libraryPath
 	s.usagePath = placesPath
 	s.geocodingUsagePath = filepath.Join(dir, "geocoding-usage.json")
+	s.mapsJSUsagePath = filepath.Join(dir, "maps-js-usage.json")
 
 	now := time.Now()
 	days := map[string]int{}
