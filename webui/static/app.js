@@ -541,17 +541,28 @@
     }, 300);
   }
 
+  // Trial (Dec 14, 2026, Justin): Google's classic teardrop
+  // place pins instead of our custom dots — blue candidates,
+  // green picked, orange hover, red cluster-average (the
+  // default Google pin; the hosted set has no white/grey).
+  // Kept in this one function so reverting to dots is a
+  // single-commit revert.
   function pinIcon(kind) {
     var styles = {
-      center: { scale: 9, fillColor: "#ffffff", fillOpacity: 1, strokeColor: "#111827", strokeWeight: 3 },
-      candidate: { scale: 7, fillColor: "#60a5fa", fillOpacity: 1, strokeColor: "#1e3a5f", strokeWeight: 2 },
-      picked: { scale: 10, fillColor: "#4ade80", fillOpacity: 1, strokeColor: "#14532d", strokeWeight: 2 },
-      pickedHover: { scale: 13, fillColor: "#4ade80", fillOpacity: 1, strokeColor: "#14532d", strokeWeight: 2 },
-      hover: { scale: 13, fillColor: "#f59e0b", fillOpacity: 1, strokeColor: "#78350f", strokeWeight: 2 }
+      center: { file: "red-dot", size: 32 },
+      candidate: { file: "blue-dot", size: 28 },
+      picked: { file: "green-dot", size: 36 },
+      pickedHover: { file: "green-dot", size: 42 },
+      hover: { file: "orange-dot", size: 42 }
     };
-    var icon = styles[kind];
-    icon.path = google.maps.SymbolPath.CIRCLE;
-    return icon;
+    var s = styles[kind];
+    return {
+      url: "https://maps.google.com/mapfiles/ms/icons/" + s.file + ".png",
+      scaledSize: new google.maps.Size(s.size, s.size),
+      // Pin tip at the position; name label above the pin head.
+      anchor: new google.maps.Point(s.size / 2, s.size),
+      labelOrigin: new google.maps.Point(s.size / 2, 0)
+    };
   }
 
   var darkMapStyles = [

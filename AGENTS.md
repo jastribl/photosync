@@ -36,7 +36,10 @@ Multi-pin cluster maps (Dec 14, 2026, replaced the single-pin
 Embed preview Justin found not useful): Maps JavaScript API map
 per stop (`webui/mapsjs.go` + app.js `clusterMap`) — every
 candidate pin + distinct cluster-average pin, hover/focus a
-candidate highlights its pin (scale/color/label/z-index),
+candidate highlights its pin (larger pin/label/z-index);
+pins are Google's classic teardrop icons (blue candidate,
+green picked, orange hover, red cluster-average — trial
+Dec 14, 2026, Justin may revert to the custom dots),
 hovering a pin shows its name label (cluster pin: the stop's
 near label; click is a no-op), clicking a candidate pin
 selects/undoes it exactly like its list row (shared
