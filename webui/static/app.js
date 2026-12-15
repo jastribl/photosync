@@ -474,6 +474,25 @@
   // enabled (gm_authFailure), hides the maps — naming unchanged.
   var mapsJS = { state: "idle", waiters: [], byKey: {}, pendingLoads: 0, loadTimer: null };
 
+  // Full-width maps resize with the window; Google needs an
+  // explicit resize trigger or tiles grey out. Center/zoom are
+  // preserved — resizing never moves the viewport.
+  var mapsResizeTimer = null;
+  window.addEventListener("resize", function () {
+    if (mapsResizeTimer) clearTimeout(mapsResizeTimer);
+    mapsResizeTimer = setTimeout(function () {
+      mapsResizeTimer = null;
+      if (mapsJS.state !== "ready") return;
+      Object.keys(mapsJS.byKey).forEach(function (k) {
+        var entry = mapsJS.byKey[k];
+        if (!entry.map || !entry.box.isConnected) return;
+        var center = entry.map.getCenter && entry.map.getCenter();
+        google.maps.event.trigger(entry.map, "resize");
+        if (center && entry.map.setCenter) entry.map.setCenter(center);
+      });
+    }, 150);
+  });
+
   function ensureMapsJS(key, cb) {
     if (mapsJS.state === "ready") { cb(true); return; }
     if (mapsJS.state === "failed") { cb(false); return; }

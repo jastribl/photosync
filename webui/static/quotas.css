@@ -3,10 +3,13 @@
 
 header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .app-main { overflow-y: auto; }
-main { max-width: 900px; margin: 0 auto; padding: 8px 24px 24px; }
+main { padding: 8px 24px 24px; }
+/* Cards side by side when the window is wide instead of one
+   stretched column. */
+#quotas { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 16px; align-items: start; }
 .quotas-intro { margin: 8px 0 16px; }
 #error { margin: 0 0 16px; }
-.quota-card { margin-bottom: 16px; }
+.quota-card { margin-bottom: 0; }
 .quota-card h3 { font-size: 14px; margin: 14px 0 4px; }
 .quota-count { margin-top: 10px; font-size: 15px; }
 .quota-count.warn { color: var(--warn-text); }

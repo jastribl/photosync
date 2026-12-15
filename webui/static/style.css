@@ -86,7 +86,7 @@ header #refresh { margin-top: 8px; padding: 5px 11px; font-size: 13px; }
 /* Folder list and detail pane scroll independently inside the
    shell; the header above them never moves, so the empty-state
    hint cannot be scrolled away under it. */
-#layout { display: flex; align-items: stretch; flex: 1; min-height: 0; width: 100%; max-width: 1240px; margin: 0 auto; }
+#layout { display: flex; align-items: stretch; flex: 1; min-height: 0; width: 100%; }
 
 /* Folder list: its own scrollbar when it overflows. */
 #folders {
@@ -115,7 +115,7 @@ header #refresh { margin-top: 8px; padding: 5px 11px; font-size: 13px; }
 #folders button .status { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
 #folders button.done .status { color: var(--ok); }
 
-#detail { flex: 1; padding: 20px 24px 40px; min-width: 0; min-height: 0; max-width: 920px; overflow-y: auto; }
+#detail { flex: 1; padding: 20px 24px 40px; min-width: 0; min-height: 0; overflow-y: auto; }
 #detail h2 { margin: 0 0 4px; font-size: 21px; letter-spacing: -0.01em; }
 .hint { color: var(--muted); font-size: 13px; }
 .error { color: var(--danger); background: var(--danger-soft); border: 1px solid var(--danger-border); border-radius: 8px; padding: 8px 12px; }
@@ -162,8 +162,10 @@ header #refresh { margin-top: 8px; padding: 5px 11px; font-size: 13px; }
 /* Candidates beside the multi-pin cluster map; stacks on narrow
    widths so the map never squeezes the candidate names. */
 .cluster-body { display: flex; gap: 16px; align-items: flex-start; }
-.cluster-main { flex: 1; min-width: 0; }
-.cluster-map { flex: 0 0 320px; max-width: 100%; }
+.cluster-main { flex: 1 1 420px; min-width: 0; }
+/* Map shares the extra width with the candidate list instead of
+   staying at a fixed 320px (full-width layout, Dec 14, 2026). */
+.cluster-map { flex: 1 1 400px; max-width: 720px; }
 /* Pin name label shown on pin hover / candidate hover: a pill
    above the pin, readable on light and dark map styles. */
 .cluster-pin-label {
@@ -176,7 +178,7 @@ header #refresh { margin-top: 8px; padding: 5px 11px; font-size: 13px; }
 }
 .cluster-map-canvas {
   width: 100%;
-  height: 260px;
+  height: clamp(260px, 32vw, 440px);
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
@@ -432,7 +434,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 @media (max-width: 760px) {
   #layout { flex-direction: column; }
   #folders { width: 100%; flex-shrink: 1; max-height: 40%; padding: 12px 16px 0; }
-  #detail { padding: 12px 16px 32px; max-width: none; }
+  #detail { padding: 12px 16px 32px; }
   .lightbox-nav.prev { left: 4px; }
   .lightbox-nav.next { right: 4px; }
 }

@@ -59,6 +59,13 @@ unaffected. Key visible in page source — README setup recommends
 referrer restriction to 127.0.0.1/localhost + API restriction
 list (Places, Maps JavaScript, Geocoding; Embed no longer
 needed).
+Layout is full width on every page (Dec 14, 2026, Justin):
+no content max-width caps (shell, naming layout/detail,
+sort/label sections, diff/manage/quotas mains); pages keep
+24px padding, dialogs/lightboxes keep their caps, quota
+cards grid side by side when wide, and the naming map flexes
+wider/taller with the window (resize trigger preserves
+center/zoom).
 Justin ruled out location/map enrichments, album
 rename, Text Search/Autocomplete, Place Details, Cloud Vision
 (Dec 14, 2026 API research) — do not re-propose.

@@ -11,12 +11,12 @@
 .nav-link { display: inline-block; margin-top: 8px; font-size: 13px; color: var(--accent); text-decoration: none; }
 .nav-link:hover { text-decoration: underline; }
 
-.hint { margin: 12px 24px; max-width: 900px; }
+.hint { margin: 12px 24px; }
 section .hint { margin: 12px 0; }
 .error { margin: 12px 24px; }
 section .error { margin: 12px 0; }
 
-section { max-width: 1100px; margin: 0 auto; padding: 8px 24px; }
+section { padding: 8px 24px; }
 section h2 { font-size: 16px; margin: 16px 0 6px; }
 
 .sort-actions { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
@@ -29,7 +29,7 @@ section h2 { font-size: 16px; margin: 16px 0 6px; }
 }
 .unsorted-list li, .result-list li { padding: 1px 0; word-break: break-all; }
 
-footer { max-width: 1100px; margin: 0 auto; padding: 16px 24px 32px; }
+footer { padding: 16px 24px 32px; }
 .continue { font-size: 14px; font-weight: 600; color: var(--accent); text-decoration: none; }
 .continue:hover { text-decoration: underline; }
 .continue.disabled { color: var(--muted); opacity: 0.55; cursor: not-allowed; text-decoration: none; }
