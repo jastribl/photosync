@@ -41,7 +41,9 @@ hovering a pin shows its name label (cluster pin: the stop's
 near label; click is a no-op), clicking a candidate pin
 selects/undoes it exactly like its list row (shared
 toggleCandidate; row scrolled into view + focused), picked
-pin distinct, fit-bounds (zoom capped 17), dark styles when
+pin distinct, tight fit-bounds (24px padding all sides,
+native maxZoom 17 so single/coincident pins don't street-zoom;
+refit on candidate-set change only), dark styles when
 theme is dark. API lazy-loaded once per page with the Places
 key (detail carries `mapsApiKey`, candidates carry lat/long);
 maps cached per stop and reattached on re-render, markers

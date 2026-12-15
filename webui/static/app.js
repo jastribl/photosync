@@ -473,6 +473,11 @@
   // so picks never recount a map load. No key, or the API not
   // enabled (gm_authFailure), hides the maps — naming unchanged.
   var mapsJS = { state: "idle", waiters: [], byKey: {}, pendingLoads: 0, loadTimer: null };
+  // Tight fit around the pins shown: small padding on all sides,
+  // refit only when the candidate set changes (5/10/20 re-search).
+  // maxZoom caps single/coincident pins short of street level.
+  var MAP_FIT_PADDING = 24;
+  var MAP_MAX_ZOOM = 17;
 
   // Full-width maps resize with the window; Google needs an
   // explicit resize trigger or tiles grey out. Center/zoom are
@@ -637,6 +642,7 @@
         entry.map = new google.maps.Map(entry.canvas, {
           center: { lat: cluster.centerLat, lng: cluster.centerLong },
           zoom: 16,
+          maxZoom: MAP_MAX_ZOOM,
           styles: dark ? darkMapStyles : [],
           // Preview map: a pin click must never move the
           // viewport, and double-click zoom reads as the map
@@ -700,9 +706,9 @@
         bounds.extend(marker.getPosition());
         return marker;
       });
-      entry.map.fitBounds(bounds, 28);
-      google.maps.event.addListenerOnce(entry.map, "idle", function () {
-        if (entry.map.getZoom() > 17) entry.map.setZoom(17);
+      entry.map.fitBounds(bounds, {
+        top: MAP_FIT_PADDING, right: MAP_FIT_PADDING,
+        bottom: MAP_FIT_PADDING, left: MAP_FIT_PADDING
       });
     }
     ensureMapsJS(d.mapsApiKey, function (ok) {
