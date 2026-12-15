@@ -521,6 +521,7 @@
       center: { scale: 9, fillColor: "#ffffff", fillOpacity: 1, strokeColor: "#111827", strokeWeight: 3 },
       candidate: { scale: 7, fillColor: "#60a5fa", fillOpacity: 1, strokeColor: "#1e3a5f", strokeWeight: 2 },
       picked: { scale: 10, fillColor: "#4ade80", fillOpacity: 1, strokeColor: "#14532d", strokeWeight: 2 },
+      pickedHover: { scale: 13, fillColor: "#4ade80", fillOpacity: 1, strokeColor: "#14532d", strokeWeight: 2 },
       hover: { scale: 13, fillColor: "#f59e0b", fillOpacity: 1, strokeColor: "#78350f", strokeWeight: 2 }
     };
     var icon = styles[kind];
@@ -565,18 +566,26 @@
     // acts on the latest render's pick state.
     entry.onPinPick = onPinPick;
     entry.centerLabel = cluster.nearLabel || "Average photo location";
+    // Latest candidates/pick on the entry: cached markers'
+    // listeners close over an older render's highlight/restore,
+    // so those must read current state from here, not the closure.
+    entry.candidates = candidates;
+    entry.pick = pick;
     function isPicked(cand) {
-      return (pick.mode === "place" && pick.name === cand.name) ||
-        (pick.mode === "edited" && pick.place === cand.name);
+      var p = entry.pick || { mode: "none" };
+      return (p.mode === "place" && p.name === cand.name) ||
+        (p.mode === "edited" && p.place === cand.name);
     }
-    function baseKind(i) { return isPicked(candidates[i]) ? "picked" : "candidate"; }
+    function baseKind(i) { return isPicked(entry.candidates[i]) ? "picked" : "candidate"; }
     function pinLabel(text) {
       return {
         text: text, color: "#111827", fontSize: "12px",
         fontWeight: "bold", className: "cluster-pin-label"
       };
     }
-    function restore() {
+    // refreshPins repaints icons/labels from current pick +
+    // hover state. It never touches the map viewport.
+    function refreshPins() {
       if (entry.centerMarker) entry.centerMarker.setLabel(null);
       entry.markers.forEach(function (marker, i) {
         if (!marker) return;
@@ -584,14 +593,24 @@
         marker.setLabel(null);
         marker.setZIndex(baseKind(i) === "picked" ? 20 : 10);
       });
+      var hovered = entry.markers[entry.hoverIndex];
+      if (hovered) {
+        // Hovered picked pin stays green (selection confirmed)
+        // but enlarges with its label like any hover.
+        hovered.setIcon(pinIcon(
+          baseKind(entry.hoverIndex) === "picked" ? "pickedHover" : "hover"));
+        hovered.setLabel(pinLabel(entry.candidates[entry.hoverIndex].name));
+        hovered.setZIndex(999);
+      }
+    }
+    function restore() {
+      entry.hoverIndex = null;
+      refreshPins();
     }
     function highlight(i) {
-      var marker = entry.markers[i];
-      if (!marker) return;
-      restore();
-      marker.setIcon(pinIcon("hover"));
-      marker.setLabel(pinLabel(candidates[i].name));
-      marker.setZIndex(999);
+      if (!entry.markers[i]) return;
+      entry.hoverIndex = i;
+      refreshPins();
     }
     function build() {
       var dark = document.documentElement.dataset.theme !== "light";
@@ -600,6 +619,10 @@
           center: { lat: cluster.centerLat, lng: cluster.centerLong },
           zoom: 16,
           styles: dark ? darkMapStyles : [],
+          // Preview map: a pin click must never move the
+          // viewport, and double-click zoom reads as the map
+          // jumping around while picking.
+          disableDoubleClickZoom: true,
           mapTypeControl: false,
           streetViewControl: false,
           fullscreenControl: false
@@ -608,12 +631,16 @@
       } else if (entry.map.setOptions) {
         entry.map.setOptions({ styles: dark ? darkMapStyles : [] });
       }
-      // Rebuild markers when candidates/pick changed (re-search,
-      // new pick); the map itself is reused, so no new load.
-      var sig = candidates.map(function (c) {
-        return c.name + "@" + c.lat + "," + c.long + (isPicked(c) ? "*" : "");
-      }).join("|");
-      if (sig === entry.sig) return;
+      // Rebuild markers + refit bounds only when the candidate
+      // set changed (re-search). A pick change just repaints pin
+      // icons — refitting on select made the map zoom in and
+      // back out on every pin click (Dec 14, 2026). The map
+      // itself is reused either way, so no new load.
+      var sig = cluster.centerLat + "," + cluster.centerLong + "|" +
+        candidates.map(function (c) {
+          return c.name + "@" + c.lat + "," + c.long;
+        }).join("|");
+      if (sig === entry.sig) { refreshPins(); return; }
       entry.sig = sig;
       entry.markers.forEach(function (m) { if (m) m.setMap(null); });
       if (entry.centerMarker) entry.centerMarker.setMap(null);

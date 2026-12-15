@@ -45,8 +45,12 @@ pin distinct, fit-bounds (zoom capped 17), dark styles when
 theme is dark. API lazy-loaded once per page with the Places
 key (detail carries `mapsApiKey`, candidates carry lat/long);
 maps cached per stop and reattached on re-render, markers
-rebuilt on candidate/pick change, so re-renders never recount a
-load. Map loads tallied `cache/maps-js-usage.json` vs
+rebuilt + bounds refit only on candidate-set change
+(re-search); a pick change only repaints pin icons and never
+moves center/zoom, double-click zoom disabled (Dec 14, 2026:
+pin click zoomed in/out — the pick was in the marker
+signature, so selecting refit bounds). Re-renders never
+recount a load. Map loads tallied `cache/maps-js-usage.json` vs
 10,000/month Essentials via `POST /api/maps-js/load` (page
 reports creations, debounced) — quotas-page card + seed only,
 NOT in the header (fourth bar clutter). No key → no maps; API
