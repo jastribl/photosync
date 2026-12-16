@@ -78,11 +78,14 @@ steps, **Manage Albums** opens the album-stock tool at
 a step and works before a folder is chosen. The sidebar is the
 same on every page — only the current item differs. Every page
 also carries the same quota header at the top — Library API
-calls today against the 10,000/day limit and Places calls this
-month against the 5,000/month free tier, with mini usage bars
+calls today against the 10,000/day limit, Places calls this
+month against the 5,000/month free tier, and Geocoding calls
+this month against the 10,000/month tier, with mini usage bars
 (warning styling past 80%) and a link to the quota page — one
-shared component (`webassets/quotas-header.js`, polling
-`/api/quotas/state`), also on Manage Albums, Album diff, and the
+shared component (`webassets/quotas-header.js`; loaded once
+per page from `/api/quotas/state` and refreshed immediately
+after any action that consumes quota — no polling), also on
+Manage Albums, Album diff, and the
 quota page itself. Everything is dark by default; the
 theme toggle at the bottom left of the sidebar switches to light.
 The choice is a single server-side value in the general website
@@ -184,6 +187,34 @@ Startup flags (on `photosync` itself):
 - `--radius-m 200` — Places search radius in meters around each stop.
 - Places API key — set `"places-api-key"` in `config/config.json` (see `config/example-config.json`); the app errors out at startup if it is missing.
 
+The same key also powers the naming step's multi-pin cluster maps
+(Maps JavaScript API — every candidate pinned beside the average
+photo location; hovering a candidate highlights its pin,
+hovering a pin shows its name, and clicking a pin selects
+that candidate like its list row; map
+loads tallied in `cache/maps-js-usage.json` against the
+10,000/month Essentials free tier, card on the API quotas page
+and bar in the header). One-time Google Cloud setup: enable **Maps JavaScript
+API** and **Geocoding API** on the key's project and add both to
+the key's API restrictions. (Maps Embed API is no longer used —
+disable it / drop it from the key restrictions if you enabled it
+for the earlier preview.) Geocoding
+powers the reverse-geocoded area label under each stop ("near
+Neighborhood, City") and, when Nearby Search finds nothing nearby
+(trailheads, viewpoints, rural stops), a pickable locality
+candidate. Reverse lookups are cached 30 days in
+`cache/places-lookups.json` and tallied in
+`cache/geocoding-usage.json` against the 10,000/month Essentials
+free tier (card on the API quotas page and bar in the header). If
+the Geocoding API is not enabled, naming simply has no area
+label or fallback — nothing breaks. The key is visible in the page source
+(the JavaScript API loads with it in the script URL), so restrict
+the key: HTTP-referrer restriction to `127.0.0.1/*` and
+`localhost/*`, plus an API restriction list naming only the APIs
+Photosync uses (Places API (New), Maps JavaScript API, Geocoding
+API). Without the JavaScript API enabled the maps simply don't
+appear; naming itself is unaffected.
+
 Per folder it groups photos into clusters — photos near each other in
 space and time are one stop — then makes one Google Places Nearby Search per
 cluster (5 results, nearest first). The proposed name is
@@ -221,7 +252,10 @@ fallback is needed for them.
 
 The page lists the folders with progress;
 per folder it shows each cluster's photos as thumbnails next to the
-candidate shortlist (name, type, distance — the type is shown
+candidate shortlist beside a small map of the stop (every
+candidate pinned beside the average photo location; hovering
+a candidate highlights its pin, hovering a pin shows its
+name, clicking a pin selects it — name, type, distance — the type is shown
 so a cafe, a restaurant, and a trailhead are easy to tell apart;
 the address is hidden, and a Maps link beside each candidate opens
 its Google listing in a new tab, built from the place ID the search
@@ -450,11 +484,16 @@ interval between Library calls) is still parked.
 
 ## API quotas
 
-The **API quotas** link in the quota header opens `/quotas` (same-tab): both
+The **API quotas** link in the quota header opens `/quotas` (same-tab): all
 tracked tallies in one place — Photos Library API calls today
-against 10,000/day (`cache/photos-usage.json`) and Places Nearby
+against 10,000/day (`cache/photos-usage.json`), Places Nearby
 Search calls this month against the 5,000/month free tier
-(`cache/places-usage.json`) — with what counts against each,
+(`cache/places-usage.json`), Geocoding reverse lookups this
+month against the 10,000/month Essentials tier
+(`cache/geocoding-usage.json`), and Maps JavaScript map loads
+this month against 10,000/month (`cache/maps-js-usage.json`) —
+all four also show in the header — with what
+counts against each,
 counting-since, a link to each
 API's Google Cloud Console quotas page (select the right
 project there; no project is hardcoded), and a seed/edit control
@@ -505,10 +544,11 @@ The rail warns when stock runs low: at 4 or fewer of 6
 ready, a **⚠ N/6** badge appears beside Manage Albums on every
 page (Manage Albums itself included, where the "N of 6 ready"
 heading also turns warning-colored), linking to the tool. The
-count is recomputed from the album cache and kept live by the
-quota header's state poll, so it appears on a cold start as
-soon as the background cache load lands — no navigation needed
-(a failed refresh keeps the last known count; no warning while
-the count is unknown). The
+count is recomputed from the album cache and refreshed with
+the quota header (page load + after quota actions; no poll),
+so on a cold start it appears at the next action or
+navigation once the cache has loaded (a failed refresh keeps
+the last known count; no warning while the count is
+unknown). The
 check is automated, creation is not — nothing is ever created
 without pressing the button.

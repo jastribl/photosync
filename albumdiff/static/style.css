@@ -5,8 +5,6 @@ header { display: flex; align-items: center; justify-content: space-between; gap
 
 
 main {
-  max-width: 1100px;
-  margin: 0 auto;
   padding: 16px 24px 40px;
   display: flex;
   flex-direction: column;

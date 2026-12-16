@@ -1,4 +1,4 @@
-// API quotas page: renders both tracked tallies from
+// API quotas page: renders all tracked tallies from
 // /api/quotas/state and seeds either current-period count to an
 // exact value (confirmed old → new first), for moving machines
 // without the cache files or correcting against the Cloud Console.
@@ -118,6 +118,7 @@
         seeding = null;
         if (!body.ok) throw new Error(body.error || "seeding failed");
         quotas = body.quotas || quotas;
+        if (window.photosyncUpdateQuotas) window.photosyncUpdateQuotas(quotas);
         render();
         var done = document.querySelector('[data-seed-done="' + q.id + '"]');
         if (done) {

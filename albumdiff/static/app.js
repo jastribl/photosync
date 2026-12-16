@@ -120,6 +120,13 @@ function stopPolling(side) {
   delete pollTimers[side];
 }
 
+// Header quotas have no poll: refresh immediately after any
+// request that could consume Library quota (Picker starts,
+// saved-pick loads, pick fetches completing).
+function refreshQuotas() {
+  if (window.photosyncRefreshQuotas) window.photosyncRefreshQuotas();
+}
+
 async function loadState() {
   const params = new URLSearchParams();
   if (excludeFrom) params.set('from', excludeFrom);
@@ -584,6 +591,7 @@ async function startAlbum(endpoint, buttonEl) {
     return;
   }
   const data = await res.json();
+  refreshQuotas();
   window.PhotosyncPicker.navigate(tab, data.pickerUri, $('album-link'), $('album-picker'));
   startPolling('album', pollAlbum, $('album-status'), 'Picker open…', 'Your pick is ready — fetching the album photos…');
 }
@@ -610,6 +618,7 @@ async function pollAlbum() {
   if (!res.ok) return 'Could not check the Picker session: ' + (await res.text()) + ' Try picking the album again.';
   const data = await res.json();
   if (data.done) {
+    refreshQuotas();
     await loadState();
     if (data.count === 0) {
       // loadState re-rendered the (now truthful) diff; the warning
@@ -634,6 +643,7 @@ async function startPictures() {
     return;
   }
   const data = await res.json();
+  refreshQuotas();
   window.PhotosyncPicker.navigate(tab, data.pickerUri, $('pictures-link'), $('pictures-picker'));
   startPolling('pictures', pollPictures, $('pictures-status'), 'Picker open…', 'Your pick is ready — fetching the pictures…');
 }
@@ -643,6 +653,7 @@ async function pollPictures() {
   if (!res.ok) return 'Could not check the Picker session: ' + (await res.text()) + ' Try picking the pictures again.';
   const data = await res.json();
   if (data.done) {
+    refreshQuotas();
     await loadState();
     return true;
   }
@@ -667,6 +678,7 @@ async function reselectPictures() {
     return;
   }
   const data = await res.json();
+  refreshQuotas();
   window.PhotosyncPicker.navigate(tab, data.pickerUri, $('pictures-link'), $('pictures-picker'));
   startPolling('pictures', pollPictures, $('pictures-status'), 'Picker open…', 'Your pick is ready — fetching the pictures…');
 }
@@ -750,6 +762,7 @@ async function loadSaved(id, side, name) {
     err = 'the server could not be reached';
   }
   savedLoading[side] = null;
+  refreshQuotas();
   if (err) {
     savedErrors[side] = 'Could not load: ' + err;
     render();

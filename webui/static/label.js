@@ -116,7 +116,11 @@ async function postJSON(url, body) {
     headers: { "Content-Type": "application/json" },
     body: body === undefined ? "{}" : JSON.stringify(body),
   });
-  return res.json();
+  const data = await res.json();
+  // Label actions can consume Library quota (Picker session,
+  // saved-pick re-list, run start); update the header at once.
+  if (window.photosyncRefreshQuotas) window.photosyncRefreshQuotas();
+  return data;
 }
 
 function esc(s) {
@@ -134,7 +138,13 @@ async function loadState() {
       return;
     }
     showError("");
+    const wasRefreshing = !!(state && state.albumsRefreshing);
     state = data.state;
+    if (wasRefreshing && !state.albumsRefreshing && window.photosyncRefreshQuotas) {
+      // The background album refresh landed: it consumed Library
+      // quota and may have changed the low-stock badge.
+      window.photosyncRefreshQuotas();
+    }
     if (window.photosyncUpdateStepGate) window.photosyncUpdateStepGate(state.gate);
     // Gating is dynamic: loose pictures or a bare folder
     // reappearing sends labelling back to the earliest
@@ -172,8 +182,8 @@ async function loadState() {
       render();
       refreshPlans();
     }
-    // The rail low-stock badge is kept live by the shared
-    // header poll (quotas-header.js) on every page.
+    // The rail low-stock badge updates with the shared header
+    // (quotas-header.js): page load + after quota actions.
     // A run already in flight (page reloaded mid-run) keeps its
     // progress polling; recordRunOutcome folds a finished run
     // into the session's done marks either way.
@@ -794,6 +804,7 @@ async function pollPickStatus(albumId) {
     }
     if (data.done) {
       stopPickPoller(albumId);
+      if (window.photosyncRefreshQuotas) window.photosyncRefreshQuotas();
       await loadState();
     }
   } catch (e) {
@@ -844,6 +855,10 @@ async function pollRunStatus() {
     const data = await res.json();
     if (!data.ok) return;
     runView = data.run;
+    // Each label added consumes Library quota; keep the header
+    // live as the run progresses (refresh coalesces and only
+    // re-renders on change).
+    if (window.photosyncRefreshQuotas) window.photosyncRefreshQuotas();
     if (runView && runView.running) runNotificationAlbumId = runView.albumId;
     recordRunOutcome(runView);
     render();

@@ -35,6 +35,14 @@
   function api(path, options) {
     return fetch(path, options).then(function (resp) {
       return resp.json().then(function (body) {
+        // Folder loads and re-searches consume Places/Geocoding
+        // quota; refresh the header bars right away instead of
+        // waiting for a poll (there is none).
+        var method = (options && options.method) || "GET";
+        if ((method !== "GET" || path.indexOf("/api/folders/") === 0) &&
+            window.photosyncRefreshQuotas) {
+          window.photosyncRefreshQuotas();
+        }
         if (!resp.ok) throw new Error(body.error || ("request failed: " + resp.status));
         return body;
       });
@@ -370,10 +378,18 @@
     var keptName = nameEdited && prevInput ? prevInput.value : null;
     var fresh = lastDetailId !== d.id;
     lastDetailId = d.id;
+    // Preserve the scroll position across a same-folder
+    // re-render (pick, 5/10/20 re-search): emptying the pane
+    // collapses its height, so the browser clamps scrollTop to
+    // 0 and the page jumps to the top (Justin, Dec 15, 2026).
+    // A fresh folder still starts at the top — openFolder
+    // scrolls there explicitly.
+    var keptScroll = fresh ? 0 : detail.scrollTop;
     detail.innerHTML = "";
     detail.appendChild(el("h2", null, d.name));
     if (d.loadErr) {
       detail.appendChild(el("p", "error", "Could not load this folder: " + d.loadErr));
+      detail.scrollTop = keptScroll;
       return;
     }
     if (d.status === "no-gps") {
@@ -449,6 +465,281 @@
     actions.appendChild(skip);
     box.appendChild(actions);
     detail.appendChild(box);
+    detail.scrollTop = keptScroll;
+  }
+
+
+  // Multi-pin cluster maps (Maps JavaScript API, Dec 14, 2026 —
+  // replaced the single-pin Embed preview Justin found not
+  // useful): one map per stop with every candidate pin plus the
+  // cluster-average pin; hovering/focusing a candidate highlights
+  // its pin, hovering a pin shows its name (the cluster pin shows
+  // the stop's near label), clicking a candidate pin selects it
+  // exactly like clicking its list row, and the picked
+  // candidate's pin is distinct. The API
+  // loads lazily once per page, only when a folder with stops
+  // opens; maps are cached per stop and reattached on re-render
+  // so picks never recount a map load. No key, or the API not
+  // enabled (gm_authFailure), hides the maps — naming unchanged.
+  var mapsJS = { state: "idle", waiters: [], byKey: {}, pendingLoads: 0, loadTimer: null };
+  // Tight fit around the pins shown: minimal padding on all
+  // sides (Justin, Dec 14, 2026: 24px read too far out), refit
+  // only when the candidate set changes (5/10/20 re-search).
+  // maxZoom caps single/coincident pins short of street level.
+  var MAP_FIT_PADDING = 8;
+  var MAP_MAX_ZOOM = 18;
+
+  // Full-width maps resize with the window; Google needs an
+  // explicit resize trigger or tiles grey out. Center/zoom are
+  // preserved — resizing never moves the viewport.
+  var mapsResizeTimer = null;
+  window.addEventListener("resize", function () {
+    if (mapsResizeTimer) clearTimeout(mapsResizeTimer);
+    mapsResizeTimer = setTimeout(function () {
+      mapsResizeTimer = null;
+      if (mapsJS.state !== "ready") return;
+      Object.keys(mapsJS.byKey).forEach(function (k) {
+        var entry = mapsJS.byKey[k];
+        if (!entry.map || !entry.box.isConnected) return;
+        var center = entry.map.getCenter && entry.map.getCenter();
+        google.maps.event.trigger(entry.map, "resize");
+        if (center && entry.map.setCenter) entry.map.setCenter(center);
+      });
+    }, 150);
+  });
+
+  function ensureMapsJS(key, cb) {
+    if (mapsJS.state === "ready") { cb(true); return; }
+    if (mapsJS.state === "failed") { cb(false); return; }
+    mapsJS.waiters.push(cb);
+    if (mapsJS.state === "loading") return;
+    mapsJS.state = "loading";
+    window.__photosyncMapsReady = function () {
+      mapsJS.state = "ready";
+      mapsJS.waiters.splice(0).forEach(function (w) { w(true); });
+    };
+    window.gm_authFailure = function () {
+      mapsJS.state = "failed";
+      document.querySelectorAll(".cluster-map").forEach(function (box) { box.remove(); });
+      mapsJS.waiters.splice(0).forEach(function (w) { w(false); });
+    };
+    var script = document.createElement("script");
+    script.src = "https://maps.googleapis.com/maps/api/js?key=" +
+      encodeURIComponent(key) + "&v=weekly&loading=async&callback=__photosyncMapsReady";
+    script.async = true;
+    script.onerror = function () { window.gm_authFailure(); };
+    document.head.appendChild(script);
+  }
+
+  // Map loads tally server-side (quotas card + header bar); report creations
+  // in one debounced post per batch.
+  function reportMapLoads(n) {
+    mapsJS.pendingLoads += n;
+    if (mapsJS.loadTimer) clearTimeout(mapsJS.loadTimer);
+    mapsJS.loadTimer = setTimeout(function () {
+      var count = mapsJS.pendingLoads;
+      mapsJS.pendingLoads = 0;
+      mapsJS.loadTimer = null;
+      fetch("/api/maps-js/load", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ count: count })
+      }).then(function () {
+        if (window.photosyncRefreshQuotas) window.photosyncRefreshQuotas();
+      }).catch(function () { /* tally only; never block naming */ });
+    }, 300);
+  }
+
+  // Trial (Dec 14, 2026, Justin): Google's classic teardrop
+  // place pins instead of our custom dots — blue candidates,
+  // green picked, orange hover, red cluster-average (the
+  // default Google pin; the hosted set has no white/grey).
+  // Kept in this one function so reverting to dots is a
+  // single-commit revert.
+  function pinIcon(kind) {
+    var styles = {
+      center: { file: "red-dot", size: 32 },
+      candidate: { file: "blue-dot", size: 28 },
+      picked: { file: "green-dot", size: 36 },
+      pickedHover: { file: "green-dot", size: 42 },
+      hover: { file: "orange-dot", size: 42 }
+    };
+    var s = styles[kind];
+    return {
+      url: "https://maps.google.com/mapfiles/ms/icons/" + s.file + ".png",
+      scaledSize: new google.maps.Size(s.size, s.size),
+      // Pin tip at the position; name label above the pin head.
+      anchor: new google.maps.Point(s.size / 2, s.size),
+      labelOrigin: new google.maps.Point(s.size / 2, 0)
+    };
+  }
+
+  var darkMapStyles = [
+    { elementType: "geometry", stylers: [{ color: "#1f2937" }] },
+    { elementType: "labels.text.stroke", stylers: [{ color: "#111827" }] },
+    { elementType: "labels.text.fill", stylers: [{ color: "#9ca3af" }] },
+    { featureType: "road", elementType: "geometry", stylers: [{ color: "#374151" }] },
+    { featureType: "water", elementType: "geometry", stylers: [{ color: "#0f2a44" }] },
+    { featureType: "poi", elementType: "labels", stylers: [{ visibility: "off" }] }
+  ];
+
+  function validPin(lat, lng) {
+    return typeof lat === "number" && typeof lng === "number" &&
+      isFinite(lat) && isFinite(lng) && !(lat === 0 && lng === 0) &&
+      Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+  }
+
+  // clusterMap returns {box, highlight, restore} for one stop, or
+  // null when maps are unavailable (no key / no center).
+  function clusterMap(d, cluster, candidates, pick, onPinPick) {
+    if (!d.mapsApiKey || !validPin(cluster.centerLat, cluster.centerLong)) return null;
+    var cacheKey = d.id + "|" + cluster.key;
+    var entry = mapsJS.byKey[cacheKey];
+    if (!entry) {
+      var box = el("div", "cluster-map");
+      var canvas = el("div", "cluster-map-canvas");
+      canvas.setAttribute("role", "img");
+      canvas.setAttribute("aria-label", "Map of stop " + (cluster.index + 1) +
+        " with candidate places pinned");
+      box.appendChild(canvas);
+      entry = mapsJS.byKey[cacheKey] = {
+        box: box, canvas: canvas, map: null, markers: [], sig: ""
+      };
+    }
+    // Markers are cached across re-renders; keep the click
+    // callback and center label current so a pin click always
+    // acts on the latest render's pick state.
+    entry.onPinPick = onPinPick;
+    entry.centerLabel = cluster.nearLabel || "Average photo location";
+    // Latest candidates/pick on the entry: cached markers'
+    // listeners close over an older render's highlight/restore,
+    // so those must read current state from here, not the closure.
+    entry.candidates = candidates;
+    entry.pick = pick;
+    function isPicked(cand) {
+      var p = entry.pick || { mode: "none" };
+      return (p.mode === "place" && p.name === cand.name) ||
+        (p.mode === "edited" && p.place === cand.name);
+    }
+    function baseKind(i) { return isPicked(entry.candidates[i]) ? "picked" : "candidate"; }
+    function pinLabel(text) {
+      return {
+        text: text, color: "#111827", fontSize: "12px",
+        fontWeight: "bold", className: "cluster-pin-label"
+      };
+    }
+    // refreshPins repaints icons/labels from current pick +
+    // hover state. It never touches the map viewport.
+    function refreshPins() {
+      if (entry.centerMarker) entry.centerMarker.setLabel(null);
+      entry.markers.forEach(function (marker, i) {
+        if (!marker) return;
+        marker.setIcon(pinIcon(baseKind(i)));
+        marker.setLabel(null);
+        marker.setZIndex(baseKind(i) === "picked" ? 20 : 10);
+      });
+      var hovered = entry.markers[entry.hoverIndex];
+      if (hovered) {
+        // Hovered picked pin stays green (selection confirmed)
+        // but enlarges with its label like any hover.
+        hovered.setIcon(pinIcon(
+          baseKind(entry.hoverIndex) === "picked" ? "pickedHover" : "hover"));
+        hovered.setLabel(pinLabel(entry.candidates[entry.hoverIndex].name));
+        hovered.setZIndex(999);
+      }
+    }
+    function restore() {
+      entry.hoverIndex = null;
+      refreshPins();
+    }
+    function highlight(i) {
+      if (!entry.markers[i]) return;
+      entry.hoverIndex = i;
+      refreshPins();
+    }
+    function build() {
+      var dark = document.documentElement.dataset.theme !== "light";
+      if (!entry.map) {
+        entry.map = new google.maps.Map(entry.canvas, {
+          center: { lat: cluster.centerLat, lng: cluster.centerLong },
+          zoom: 16,
+          maxZoom: MAP_MAX_ZOOM,
+          styles: dark ? darkMapStyles : [],
+          // Preview map: a pin click must never move the
+          // viewport, and double-click zoom reads as the map
+          // jumping around while picking.
+          disableDoubleClickZoom: true,
+          mapTypeControl: false,
+          streetViewControl: false,
+          fullscreenControl: false
+        });
+        reportMapLoads(1);
+      } else if (entry.map.setOptions) {
+        entry.map.setOptions({ styles: dark ? darkMapStyles : [] });
+      }
+      // Rebuild markers + refit bounds only when the candidate
+      // set changed (re-search). A pick change just repaints pin
+      // icons — refitting on select made the map zoom in and
+      // back out on every pin click (Dec 14, 2026). The map
+      // itself is reused either way, so no new load.
+      var sig = cluster.centerLat + "," + cluster.centerLong + "|" +
+        candidates.map(function (c) {
+          return c.name + "@" + c.lat + "," + c.long;
+        }).join("|");
+      if (sig === entry.sig) { refreshPins(); return; }
+      entry.sig = sig;
+      entry.markers.forEach(function (m) { if (m) m.setMap(null); });
+      if (entry.centerMarker) entry.centerMarker.setMap(null);
+      entry.centerMarker = new google.maps.Marker({
+        map: entry.map,
+        position: { lat: cluster.centerLat, lng: cluster.centerLong },
+        icon: pinIcon("center"),
+        zIndex: 30
+      });
+      entry.centerMarker.centerPin = true;
+      // Hovering the cluster pin names the stop (its near label);
+      // clicking it is a no-op.
+      entry.centerMarker.addListener("mouseover", function () {
+        entry.centerMarker.setLabel(pinLabel(entry.centerLabel));
+      });
+      entry.centerMarker.addListener("mouseout", function () {
+        entry.centerMarker.setLabel(null);
+      });
+      var bounds = new google.maps.LatLngBounds();
+      bounds.extend(entry.centerMarker.getPosition());
+      entry.markers = candidates.map(function (cand, i) {
+        if (!validPin(cand.lat, cand.long)) return null;
+        var marker = new google.maps.Marker({
+          map: entry.map,
+          position: { lat: cand.lat, lng: cand.long },
+          icon: pinIcon(baseKind(i)),
+          cursor: "pointer",
+          zIndex: baseKind(i) === "picked" ? 20 : 10
+        });
+        marker.candidateName = cand.name;
+        // Pin hover shows the name label (same highlight as list
+        // hover); pin click selects exactly like the list row.
+        marker.addListener("mouseover", function () { highlight(i); });
+        marker.addListener("mouseout", restore);
+        marker.addListener("click", function () {
+          if (entry.onPinPick) entry.onPinPick(i);
+        });
+        bounds.extend(marker.getPosition());
+        return marker;
+      });
+      entry.map.fitBounds(bounds, {
+        top: MAP_FIT_PADDING, right: MAP_FIT_PADDING,
+        bottom: MAP_FIT_PADDING, left: MAP_FIT_PADDING
+      });
+    }
+    ensureMapsJS(d.mapsApiKey, function (ok) {
+      if (!ok) { entry.box.remove(); return; }
+      // Deferred: on a re-render the box is not attached yet when
+      // this runs synchronously (API already ready), and building
+      // into a detached canvas sizes the map at zero.
+      setTimeout(function () { if (entry.box.isConnected) build(); }, 0);
+    });
+    return { box: entry.box, highlight: highlight, restore: restore };
   }
 
   function renderCluster(d, cluster) {
@@ -479,6 +770,9 @@
       head.appendChild(mapLink);
     }
     div.appendChild(head);
+    if (cluster.nearLabel) {
+      div.appendChild(el("p", "hint cluster-near", cluster.nearLabel));
+    }
 
     var strip = el("div", "photos");
     photos.forEach(function (photo, i) {
@@ -499,10 +793,52 @@
     div.appendChild(strip);
 
     var pick = currentPicks[cluster.index] || { mode: "none" };
+
+    // toggleCandidate is the one select/undo path, shared by the
+    // list rows and the map pins so they can never diverge. It
+    // reads the current pick fresh (a cached pin's click may land
+    // after a later render changed the pick).
+    function toggleCandidate(i) {
+      var cand = candidates[i];
+      var cur = currentPicks[cluster.index] || { mode: "none" };
+      var picked = (cur.mode === "place" && cur.name === cand.name) ||
+        (cur.mode === "edited" && cur.place === cand.name);
+      cancelScheduledPick();
+      if (picked) {
+        applyPick(d, cluster.index, { mode: "skip" });
+      } else {
+        applyPick(d, cluster.index, { mode: "place", name: cand.name, place: cand.name });
+      }
+    }
+    function pinPick(i) {
+      toggleCandidate(i);
+      // Sync the list: bring the row into view and focus it (the
+      // focus also re-highlights its pin via the row handler).
+      var clusterEls = document.querySelectorAll(".cluster");
+      var row = clusterEls[cluster.index] &&
+        clusterEls[cluster.index].querySelectorAll(".candidates button")[i];
+      if (row) {
+        if (row.scrollIntoView) row.scrollIntoView({ block: "nearest" });
+        row.focus({ preventScroll: true });
+      }
+    }
+
+    // Multi-pin map beside the candidates (clusterMap above):
+    // every candidate pinned, average photo location distinct,
+    // hover highlights, pin click selects. Null when no Maps
+    // key — naming unchanged.
+    var cmap = clusterMap(d, cluster, candidates, pick, pinPick);
+
+    var body = el("div", "cluster-body");
+    var main = el("div", "cluster-main");
+    body.appendChild(main);
+    if (cmap) body.appendChild(cmap.box);
+
     if (cluster.lookupErr) {
-      div.appendChild(el("p", "error", "Places lookup failed: " + cluster.lookupErr));
-    } else if (candidates.length === 0) {
-      div.appendChild(el("p", null, "No places found nearby."));
+      main.appendChild(el("p", "error", "Places lookup failed: " + cluster.lookupErr));
+    }
+    if (candidates.length === 0) {
+      if (!cluster.lookupErr) main.appendChild(el("p", null, "No places found nearby."));
     } else {
       var ul = el("ul", "candidates");
       candidates.forEach(function (cand, i) {
@@ -514,16 +850,16 @@
         b.textContent = cand.name;
         var meta = el("span", "meta");
         meta.appendChild(el("span", "type-badge", cand.type));
-        meta.appendChild(document.createTextNode(cand.distanceM + " m"));
+        meta.appendChild(document.createTextNode(
+          cand.isArea ? "reverse-geocoded locality" : cand.distanceM + " m"));
         b.appendChild(meta);
-        b.addEventListener("click", function () {
-          cancelScheduledPick();
-          if (isPicked) {
-            applyPick(d, cluster.index, { mode: "skip" });
-          } else {
-            applyPick(d, cluster.index, { mode: "place", name: cand.name, place: cand.name });
-          }
-        });
+        if (cmap && validPin(cand.lat, cand.long)) {
+          b.addEventListener("mouseenter", function () { cmap.highlight(i); });
+          b.addEventListener("mouseleave", cmap.restore);
+          b.addEventListener("focus", function () { cmap.highlight(i); });
+          b.addEventListener("blur", cmap.restore);
+        }
+        b.addEventListener("click", function () { toggleCandidate(i); });
         row.appendChild(b);
         if (cand.id) {
           // The Maps link sits beside the button, not inside it, so
@@ -571,7 +907,7 @@
         }
         ul.appendChild(li);
       });
-      div.appendChild(ul);
+      main.appendChild(ul);
     }
 
     var countBox = el("div", "count-control");
@@ -585,7 +921,7 @@
       countBox.appendChild(b);
     });
     countBox.appendChild(el("span", "hint", " — re-searches this stop with more options."));
-    div.appendChild(countBox);
+    main.appendChild(countBox);
 
     var actions = el("div", "cluster-actions");
     var custom = el("input");
@@ -609,7 +945,8 @@
     });
     actions.appendChild(custom);
     actions.appendChild(el("span", "hint", "Click a place to select it — click again to undo. Or just type a name: typing sets the pick, clearing it removes it."));
-    div.appendChild(actions);
+    main.appendChild(actions);
+    div.appendChild(body);
     return div;
   }
 
@@ -785,7 +1122,9 @@
       t = document.getElementById(focusId);
     }
     if (t) {
-      t.focus();
+      // preventScroll: the field is already where the user is
+      // typing; a plain focus() can yank the pane to it.
+      t.focus({ preventScroll: true });
       if (t.setSelectionRange) {
         try {
           var pos = activeStart === null ? t.value.length : Math.min(activeStart, t.value.length);

@@ -1460,7 +1460,7 @@ func TestQuotaErrorShowsFriendlyMessage(t *testing.T) {
 func TestShellScrollStructure(t *testing.T) {
 	// The shell/rail rules live once in shared.css (Dec 13,
 	// 2026); page stylesheets keep only their scrolling rule.
-	if !strings.Contains(string(webassets.SharedCSS), ".app-layout { display: flex; align-items: stretch; max-width: 1440px; margin: 0 auto; height: 100vh; height: 100dvh; }") {
+	if !strings.Contains(string(webassets.SharedCSS), ".app-layout { display: flex; align-items: stretch; width: 100%; height: 100vh; height: 100dvh; }") {
 		t.Error("shared.css: app shell should be exactly viewport height")
 	}
 	for name, css := range map[string][]byte{
@@ -1480,7 +1480,7 @@ func TestShellScrollStructure(t *testing.T) {
 	for _, want := range []string{
 		".app-main { display: flex; flex-direction: column; overflow: hidden; }",
 		"#layout { display: flex; align-items: stretch; flex: 1; min-height: 0;",
-		"#detail { flex: 1; padding: 20px 24px 40px; min-width: 0; min-height: 0; max-width: 920px; overflow-y: auto; }",
+		"#detail { flex: 1; padding: 20px 24px 40px; min-width: 0; min-height: 0; overflow-y: auto; }",
 	} {
 		if !strings.Contains(naming, want) {
 			t.Errorf("style.css: missing %q", want)
@@ -1494,6 +1494,19 @@ func TestShellScrollStructure(t *testing.T) {
 	for name, css := range map[string][]byte{"sort.css": sortCSS, "label.css": labelCSS} {
 		if !strings.Contains(string(css), ".app-main { overflow-y: auto; }") {
 			t.Errorf("%s: main column should be the scroll region", name)
+		}
+	}
+	// Full width on every page (Dec 14, 2026): the old content
+	// caps stay gone from the shell and page stylesheets.
+	for name, css := range map[string]string{
+		"shared.css": string(webassets.SharedCSS), "style.css": naming,
+		"sort.css": string(sortCSS), "label.css": string(labelCSS),
+	} {
+		for _, cap := range []string{"max-width: 1440px", "max-width: 1240px",
+			"max-width: 1100px", "max-width: 920px", "max-width: 900px"} {
+			if strings.Contains(css, cap) {
+				t.Errorf("%s: content cap %q is back; layout is full width", name, cap)
+			}
 		}
 	}
 }

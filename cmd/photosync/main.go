@@ -122,15 +122,21 @@ func main() {
 	if key == "" {
 		log.Fatal("no Places API key: put \"places-api-key\" in config/config.json")
 	}
-	placesClient := suggest.CachingClient(suggest.CountingClient(suggest.NewRESTClient(key), suggest.DefaultUsagePath), suggest.DefaultLookupCachePath)
+	placesClient, geocoder := suggest.CachingClients(
+		suggest.CountingClient(suggest.NewRESTClient(key), suggest.DefaultUsagePath),
+		suggest.CountingGeocoder(suggest.NewRESTGeocoder(key), suggest.DefaultGeocodingUsagePath),
+		suggest.DefaultLookupCachePath)
 
 	suggestCfg := suggest.Config{
-		RootDir:   opts.rootDir,
-		TimeGap:   opts.timeGap,
-		DistanceM: opts.distanceM,
-		RadiusM:   opts.radiusM,
-		Places:    placesClient,
-		UsagePath: suggest.DefaultUsagePath,
+		RootDir:            opts.rootDir,
+		TimeGap:            opts.timeGap,
+		DistanceM:          opts.distanceM,
+		RadiusM:            opts.radiusM,
+		Places:             placesClient,
+		MapsAPIKey:         key,
+		Geocoder:           geocoder,
+		UsagePath:          suggest.DefaultUsagePath,
+		GeocodingUsagePath: suggest.DefaultGeocodingUsagePath,
 	}
 	if err := webui.ServePhotosync(suggestCfg, photosClient, opts.port, opts.noOpen); err != nil {
 		log.Fatal(err)

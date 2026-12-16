@@ -1,10 +1,10 @@
-// Shared quota header: both tracked tallies (Library API today,
-// Places this month) with mini usage bars and a link to the API
+// Shared quota header: the header tallies (Library API today;
+// Places, Geocoding, and Maps JS this month) with mini usage bars and a link to the API
 // quotas page, identical at the top of every page — app steps,
 // Manage Albums, Album diff, the quota page itself, and the
 // standalone/backup tools. Pages carry a
 // <div data-quota-header></div> placeholder and load this script;
-// it renders into the placeholder and polls the quota state
+// it renders into the placeholder from the quota state
 // endpoint beside this script (the app serves
 // /quotas-header.js + /api/quotas/state, mounted/standalone tools
 // quotas-header.js + api/quotas/state), so counts stay live
@@ -12,13 +12,19 @@
 // carries quotasUrl — where the link opens the management page
 // ("/quotas" in the app, the app's URL from standalone tools) —
 // and stock, the pre-created album count behind the rail's
-// low-stock badge beside Manage Albums. The badge is kept live
-// here, on every page, from the same poll: server renders show
-// it when the album cache is already loaded, and on a cold
-// start the first polls report the count unknown (no badge,
-// never a false warning) until the background cache load lands
-// and a later poll inserts it — no navigation needed. The poll
-// runs immediately on page load, then every 10s.
+// low-stock badge beside Manage Albums. There is NO polling
+// (Dec 14, 2026, Justin): the header loads once on page load
+// from the local tallies, and pages call
+// window.photosyncRefreshQuotas() immediately after any
+// request that could change quotas (naming load/re-search,
+// map-load report, sort/label/diff/manage-albums API actions,
+// label-run progress, quota seeding). Tradeoff accepted: a
+// tally changed by another tab/process, or the low-stock
+// badge on a cold start (stock unknown until the album cache
+// loads), shows on the next action or navigation, not on a
+// timer. Refreshes coalesce while one is in flight, and a
+// state that did not change does not re-render (no flicker,
+// no aria-live re-announcement).
 (function () {
   "use strict";
   var script = document.currentScript;
@@ -34,6 +40,9 @@
   var authExpired = false;
   var reauthBusy = false;
   var reauthError = "";
+  var loadInFlight = false;
+  var loadPending = false;
+  var renderedSig = null;
 
   function fmt(n) { return Number(n).toLocaleString(); }
   function esc(s) {
@@ -44,7 +53,16 @@
   // Short labels for the compact header; full names live on the
   // management page.
   function shortLabel(q) {
-    return q.id === "library" ? "Library API today" : "Places this month";
+    if (q.id === "library") return "Library API today";
+    if (q.id === "geocoding") return "Geocoding this month";
+    if (q.id === "mapsjs") return "Maps JS this month";
+    return "Places this month";
+  }
+  // The header shows only the tallies marked header (Library,
+  // Places, Geocoding, and Maps JS — the last two pinned
+  // Dec 14, 2026).
+  function headerQuotas() {
+    return (quotas || []).filter(function (q) { return q.header; });
   }
 
   function render() {
@@ -55,7 +73,7 @@
         el.innerHTML = '<span class="quota-header-item">API quotas…</span>';
         return;
       }
-      var parts = quotas.map(function (q) {
+      var parts = headerQuotas().map(function (q) {
         var pct = q.limit > 0 ? Math.min(100, (q.count / q.limit) * 100) : 0;
         return '<span class="quota-header-item' + (q.warning ? " warn" : "") + '">' +
           esc(shortLabel(q)) + ": <strong>" + fmt(q.count) + " / " + fmt(q.limit) + "</strong>" +
@@ -144,7 +162,20 @@
       " pre-created albums left — create more";
   }
 
+  // renderAll re-renders header + badge + banner only when the
+  // state actually changed, so live refreshes never flicker
+  // the header or re-announce it to aria-live.
+  function renderAll() {
+    var sig = JSON.stringify([quotas, quotasURL, stock, authExpired, reauthBusy, reauthError]);
+    if (sig === renderedSig) return;
+    renderedSig = sig;
+    render();
+    renderStock();
+  }
+
   function load() {
+    if (loadInFlight) { loadPending = true; return; }
+    loadInFlight = true;
     fetch(stateURL)
       .then(function (r) { return r.json(); })
       .then(function (body) {
@@ -153,11 +184,20 @@
         if (body.quotasUrl) quotasURL = body.quotasUrl;
         if (body.stock) stock = body.stock;
         authExpired = !!body.authExpired;
-        render();
-        renderStock();
+        renderAll();
       })
-      .catch(function () { /* keep the last render; next poll retries */ });
+      .catch(function () { /* keep the last render; next action retries */ })
+      .then(function () {
+        loadInFlight = false;
+        if (loadPending) { loadPending = false; load(); }
+      });
   }
+
+  // Live refresh hook: pages call this immediately after any
+  // request that may have changed quotas, so the header
+  // reflects the new tally at once. This plus the page-load
+  // fetch are the only updates — there is no poll.
+  window.photosyncRefreshQuotas = function () { load(); };
 
   // Pages whose own state already carries quota data may push it
   // here instead of waiting for the poll.
@@ -165,8 +205,7 @@
     if (next) quotas = next;
     if (url) quotasURL = url;
     if (nextStock) stock = nextStock;
-    render();
-    renderStock();
+    renderAll();
   };
 
   // Rail Quit button: stop the server from the page, however it
@@ -201,7 +240,6 @@
   document.addEventListener("DOMContentLoaded", function () {
     render();
     load();
-    setInterval(load, 10000);
     wireQuit();
   });
 })();
