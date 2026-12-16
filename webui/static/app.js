@@ -378,10 +378,18 @@
     var keptName = nameEdited && prevInput ? prevInput.value : null;
     var fresh = lastDetailId !== d.id;
     lastDetailId = d.id;
+    // Preserve the scroll position across a same-folder
+    // re-render (pick, 5/10/20 re-search): emptying the pane
+    // collapses its height, so the browser clamps scrollTop to
+    // 0 and the page jumps to the top (Justin, Dec 15, 2026).
+    // A fresh folder still starts at the top — openFolder
+    // scrolls there explicitly.
+    var keptScroll = fresh ? 0 : detail.scrollTop;
     detail.innerHTML = "";
     detail.appendChild(el("h2", null, d.name));
     if (d.loadErr) {
       detail.appendChild(el("p", "error", "Could not load this folder: " + d.loadErr));
+      detail.scrollTop = keptScroll;
       return;
     }
     if (d.status === "no-gps") {
@@ -457,6 +465,7 @@
     actions.appendChild(skip);
     box.appendChild(actions);
     detail.appendChild(box);
+    detail.scrollTop = keptScroll;
   }
 
 
@@ -1113,7 +1122,9 @@
       t = document.getElementById(focusId);
     }
     if (t) {
-      t.focus();
+      // preventScroll: the field is already where the user is
+      // typing; a plain focus() can yank the pane to it.
+      t.focus({ preventScroll: true });
       if (t.setSelectionRange) {
         try {
           var pos = activeStart === null ? t.value.length : Math.min(activeStart, t.value.length);

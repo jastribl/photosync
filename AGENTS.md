@@ -39,7 +39,7 @@ candidate pin + distinct cluster-average pin, hover/focus a
 candidate highlights its pin (larger pin/label/z-index);
 pins are Google's classic teardrop icons (blue candidate,
 green picked, orange hover, red cluster-average — trial
-Dec 14, 2026, Justin may revert to the custom dots),
+Dec 14, 2026, kept Dec 15, 2026 after testing),
 hovering a pin shows its name label (cluster pin: the stop's
 near label; click is a no-op), clicking a candidate pin
 selects/undoes it exactly like its list row (shared
@@ -70,7 +70,11 @@ sort/label sections, diff/manage/quotas mains); pages keep
 24px padding, dialogs/lightboxes keep their caps, quota
 cards grid side by side when wide, and the naming map flexes
 wider/taller with the window (resize trigger preserves
-center/zoom).
+center/zoom). Naming re-renders preserve the detail pane's
+scroll position (Dec 15, 2026: emptying the pane collapsed
+its height and clamped scrollTop to 0, so 5/10/20 re-search
+jumped to the top); a fresh folder still starts at the top,
+and pin click still scrolls its row into view.
 Justin ruled out location/map enrichments, album
 rename, Text Search/Autocomplete, Place Details, Cloud Vision
 (Dec 14, 2026 API research) — do not re-propose.
